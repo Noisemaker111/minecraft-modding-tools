@@ -6,8 +6,10 @@ name: Cloud jar scoreboard
 # the summary job joins them into the all-updates table (python bench/exposure.py join). A job downloads about 1 GB (the
 # game, its loader, 150 mods) in under a minute, so only small kept answers are cached: each release's registry report
 # (its data generator), and the ports and Exposure answers of the sweep before, each under the content of everything it
-# reads. A sweep of main ports every mod and asks Exposure everything again (--verify) and fails where a kept answer with
-# the same key differs: the check that the cache is exact.
+# reads. The published files the porter downloads (intermediary, Mojang's mappings, Fabric API) are kept one cache entry
+# each (.github/actions/downloads): Fabric's maven reset connections when a sweep's jobs all downloaded them at once. A
+# sweep of main ports every mod and asks Exposure everything again (--verify) and fails where a kept answer with the same
+# key differs: the check that the cache is exact.
 #
 # It runs only when started: by hand (tools/cloud-run exposure, or Actions > Run workflow) and by each release
 # (release.yml). It is 72 jobs and hundreds of runner-minutes, and ran about 3 times per merged pull request when every PR
@@ -72,6 +74,7 @@ jobs:
         run: |
           echo "prefix=exposure-kept-${UPDATE%:*}:" >> "$GITHUB_OUTPUT"
           echo "job=exposure-kept-${UPDATE//,/+}" >> "$GITHUB_OUTPUT"
+          echo "downloads=exposure-${UPDATE//,/+}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         with:
           path: |
@@ -87,6 +90,11 @@ jobs:
       - name: Mark the restored cache entries used
         shell: bash
         run: if [ -d ~/.mmt/exposure ]; then find ~/.mmt/exposure -mindepth 3 -maxdepth 3 -name used -exec touch {} +; fi
+      # The published files the porter downloads (intermediary, Mojang's mappings and jars, Fabric API), one cache entry each.
+      - uses: ./.github/actions/downloads
+        with:
+          mode: restore
+          job: ${{ steps.release.outputs.downloads }}
       - name: Port and link this job's mods
         # Under the job's 40 so the save below still runs when the port runs out of time.
         timeout-minutes: 36
@@ -96,6 +104,11 @@ jobs:
           IFS=: read -r LOADER FROM TO <<< "$UPDATE"
           mkdir -p summary
           python bench/exposure.py jars $VERIFY --loader "$LOADER" --from "$FROM" --to "$TO" --out summary | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/downloads
+        if: always()
+        with:
+          mode: save
+          job: ${{ steps.release.outputs.downloads }}
       # Saved when the port fails or runs out of time too: the route maps and finished ports are right either way, and a
       # long port that never finished never kept them, so every run after it started cold and ran out of time again.
       - uses: actions/cache/save@v4
