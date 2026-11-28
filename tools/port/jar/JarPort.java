@@ -56,6 +56,7 @@ public final class JarPort {
     final RuleCode ruleCode = new RuleCode(this);
     final Conversions conversions = new Conversions(this);
     final EveryStart everyStart = new EveryStart(this);
+    final CarriedLibraries libraries = new CarriedLibraries(this);
 
     final GameDiff.Snap a, b;
     String loader; // "neoforge" or "fabric": the loader ported for, which a rule may name
@@ -145,6 +146,7 @@ public final class JarPort {
         });
         for (String name : carried) {
             b.classes.carry(name, a.classes);
+            libraries.carried(name, a.classes.library(name));
         }
         classMap.putAll(route.classes);
         for (var e : route.classRewrites.entrySet()) {
@@ -984,6 +986,7 @@ public final class JarPort {
         boolean outermost = grants == null;
         if (outermost) {
             standIn.typesUsed = false;
+            libraries.used.clear();
             olderJava.treeStandins.clear();
             Map<String, List<byte[]>> all = new HashMap<>();
             carried(entries, name, all);
@@ -1134,7 +1137,9 @@ public final class JarPort {
                 continue;
             }
             String foreignName = own ? JarEntries.notIn(e.getValue(), a.classes::containsKey) : null;
-            if (foreignName != null) {
+            if (n.startsWith(CarriedLibraries.HOME)) {
+                portedNested.put(n, e.getValue()); // a library an earlier step carried: not the mod's code, nothing in it to port
+            } else if (foreignName != null) {
                 portedNested.put(n, e.getValue());
                 mod.change("jar its own code renames at start left as it came: " + n + " names " + Exposure.dotted(foreignName) + ", which " + a.version + " lacks");
             } else if ((nested.contains(n) || n.startsWith("META-INF/jarjar/") && n.endsWith(".jar")) && modMetadata.platformModule(e.getValue()) == null) {
@@ -1204,6 +1209,9 @@ public final class JarPort {
             if (mod.lowered > 0 && n.endsWith(".json") && !n.equals("fabric.mod.json")) {
                 data = OlderJava.mixinLevel(data, mod.lowered);
             }
+            if (n.endsWith(".class")) {
+                libraries.scan(data);
+            }
             written.put(n, data);
         }
         if (typesPath != null) {
@@ -1211,8 +1219,17 @@ public final class JarPort {
             if (written.containsKey(typesPath)) {
                 throw new ZipException("duplicate entry: " + typesPath);
             }
-            written.put(typesPath, standIn.typesJar());
+            byte[] types = standIn.typesJar();
+            libraries.scanJar(types, typesPath);
+            written.put(typesPath, types);
             times.put(typesPath, 0L);
+        }
+        if (outermost) {
+            try {
+                libraries.nest(mod, written, times, fmj != null);
+            } catch (RuntimeException unreadable) {
+                mod.unlinked.add("library not carried: the jar's metadata cannot be read (" + unreadable.getMessage() + ")");
+            }
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("jar", name);

@@ -607,6 +607,11 @@ public final class GameDiff {
             }
         }
 
+        /** The library a class is of, or null for the release's own class. */
+        Library library(String name) {
+            return slots.get(name) instanceof Unread u ? u.jar.library : null;
+        }
+
         /** Adds another release's class as that release has it: the one class in both, read once, when either asks. */
         void carry(String name, Classes from) {
             slots.put(name, from.slots.get(name));
