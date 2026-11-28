@@ -1641,6 +1641,55 @@ public final class JarPort {
         }
     }
 
+    /** The internal name of a method's last parameter's class, or "" when it is not a class. */
+    static String lastParam(String desc) {
+        Type[] params = Type.getArgumentTypes(desc);
+        Type last = params[params.length - 1];
+        return last.getSort() == Type.OBJECT ? last.getInternalName() : "";
+    }
+
+    /**
+     * A method that takes a value of a class whose stand-in narrows a broader one last and gives nothing (an event
+     * listener, or the body of a lambda passed as one) returns at once for a value the old class did not mean: 1.20.4
+     * posts TickEvent.ClientTickEvent at both phases, where 1.20.5 posted ClientTickEvent.Pre and Post apart.
+     */
+    static final class Narrowed extends MethodVisitor {
+
+        final String test;
+        final int slot;
+
+        Narrowed(MethodVisitor mv, String test, boolean isStatic, String desc) {
+            super(Opcodes.ASM9, mv);
+            this.test = test;
+            Type[] params = Type.getArgumentTypes(desc);
+            int at = isStatic ? 0 : 1;
+            for (int i = 0; i < params.length - 1; i++) {
+                at += params[i].getSize();
+            }
+            this.slot = at;
+        }
+
+        @Override
+        public void visitCode() {
+            super.visitCode();
+            Label go = new Label();
+            super.visitVarInsn(Opcodes.ALOAD, slot);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, test, "isInstance", "(Ljava/lang/Object;)Z", false);
+            super.visitJumpInsn(Opcodes.IFNE, go);
+            super.visitInsn(Opcodes.RETURN);
+            super.visitLabel(go);
+            // The frame here is the method's first one, its parameters as declared; the nop keeps it apart from a frame
+            // the body may have at its own first instruction.
+            super.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+            super.visitInsn(Opcodes.NOP);
+        }
+
+        @Override
+        public void visitMaxs(int maxStack, int maxLocals) {
+            super.visitMaxs(Math.max(maxStack, 1), maxLocals);
+        }
+    }
+
     byte[] rewrite(Mod mod, byte[] bytes) {
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(0) {
@@ -1818,6 +1867,11 @@ public final class JarPort {
                     MethodVisitor code = super.visitMethod(handed ? body | Opcodes.ACC_STATIC : body, name + "$mmt", handed ? Split.bodyDesc(adapter, desc) : desc, handed ? null : originalSignature, exceptions);
                     mv = new Split(JarPort.this, mv, staticized ? new Staticize(code) : code, self[0], name, desc, access, adapter, mod.selfInterface);
                     mod.change("mixin handler re-declared for its target's new parameters");
+                }
+                String test = mv == null || name.startsWith("<") || !desc.endsWith(")V") ? null : standIn.narrowed.get(Type.getArgumentTypes(desc).length == 0 ? "" : lastParam(desc));
+                if (test != null) {
+                    mv = new Narrowed(mv, test, (access & Opcodes.ACC_STATIC) != 0, desc);
+                    mod.change("listener of an event the old release split runs only for its part");
                 }
                 return mv == null ? null : new Sites(JarPort.this, mod, mv, locals, targets, callers, key, where);
             }
