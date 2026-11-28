@@ -26,6 +26,13 @@ final class StandinClasses {
 
     final Map<String, byte[]> standins = new HashMap<>(); // stand-in class (internal, unrelocated) -> its bytes
 
+    /**
+     * Gone classes whose stand-in narrows a class the new release has (old class -> stand-in): the old class is that one
+     * where the stand-in's isInstance holds. 1.20.5's ClientTickEvent.Post is 1.20.4's TickEvent.ClientTickEvent of
+     * phase END, which the loader posts for both phases, so a listener the port moves to it starts with that test.
+     */
+    final Map<String, String> narrowed = new HashMap<>();
+
     /** The stand-ins' answers for old members, apart from the rules: a call they answer takes them even where the route links it elsewhere. */
     final Map<String, List<JarPort.Fix>> answers = new HashMap<>();
 
@@ -59,7 +66,11 @@ final class StandinClasses {
                 // type (1.21.11's PermissionSource, on PermissionSetSupplier); otherwise the stand-in is the class.
                 // Settled before any member is matched, so a stand-in method taking another gone class matches in any order.
                 String became = becameType(old, e.getValue());
-                String to = became != null ? became : name;
+                String narrows = became == null ? narrowedType(e.getValue()) : null;
+                if (narrows != null) {
+                    narrowed.put(old, name);
+                }
+                String to = became != null ? became : narrows != null ? narrows : name;
                 port.classMap.put(old, to);
                 port.inverse.putIfAbsent(to, old);
             }
@@ -263,6 +274,29 @@ final class StandinClasses {
             }
         }
         return moved ? type : null;
+    }
+
+    /**
+     * The new class a gone class's stand-in narrows, or null: the stand-in extends a class of the new release, has no
+     * constructor a mod can call and no public instance method, and says by isInstance(Object) which values of that
+     * class the old class meant. Its public static methods answer the old class's members on that class.
+     */
+    String narrowedType(byte[] bytes) {
+        ClassModel cm = ClassFile.of().parse(bytes);
+        String sup = cm.superclass().map(c -> c.asInternalName()).orElse("java/lang/Object");
+        if (sup.equals("java/lang/Object") || sup.startsWith(STANDIN) || !port.b.classes.containsKey(sup)) {
+            return null;
+        }
+        boolean tests = false;
+        for (MethodModel mm : cm.methods()) {
+            int flags = mm.flags().flagsMask();
+            String n = mm.methodName().stringValue();
+            if ((flags & (Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED)) != 0 && (flags & Opcodes.ACC_STATIC) == 0 && (flags & Opcodes.ACC_SYNTHETIC) == 0) {
+                return null;
+            }
+            tests |= n.equals("isInstance") && mm.methodType().stringValue().equals("(Ljava/lang/Object;)Z") && (flags & Opcodes.ACC_STATIC) != 0;
+        }
+        return tests ? sup : null;
     }
 
     /**
@@ -714,6 +748,9 @@ final class StandinClasses {
             Deque<String> todo = new ArrayDeque<>();
             for (String name : standins.keySet()) {
                 String outer = name.contains("$") ? name.substring(0, name.indexOf('$')) : name;
+                if (!standins.containsKey(outer)) {
+                    outer = name; // a stand-in for a nested class whose outer one has none (1.20.5's ClientTickEvent.Post)
+                }
                 String old = outer.substring(STANDIN.length());
                 boolean dropped = port.a.classes.containsKey(old) && !port.b.classes.containsKey(old) && becameType(old, standins.get(outer)) == null;
                 if (port.classMap.containsValue(name) || port.classMap.containsValue(outer) || dropped) {
