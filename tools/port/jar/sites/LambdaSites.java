@@ -31,7 +31,7 @@ final class LambdaSites {
             .filter(r -> r.impl().equals(impl) && r.iface().equals(iface) && r.sam().equals(sam.getDescriptor())).findFirst().orElse(null);
         if (ref != null && now[1].equals(name)) {
             Object[] made = args.clone();
-            made[0] = Type.getMethodType(sites.port.oldDesc(now[2]));
+            made[0] = Type.getMethodType(sites.port.oldDesc(ref.now()));
             made[1] = new Handle(Opcodes.H_INVOKESTATIC, sites.mod.self, ref.name(), sites.port.oldDesc(ref.desc()), sites.mod.selfInterface);
             made[2] = made[0];
             sites.emitInvokeDynamicInsn(name, desc, bsm, made);

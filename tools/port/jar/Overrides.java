@@ -28,7 +28,8 @@ final class Overrides {
      * old one from them (via, as for a moved body) and calls the referenced method. desc in new names, its first caps
      * parameters what the lambda captures; iface and sam the interface method as the jar names it.
      */
-    record Reference(Handle impl, String iface, String sam, String name, String desc, int caps, int[] from, String[][] via) {}
+    /** A method reference's adapter: now is the interface method it is made for, back the steps that turn the method's result into that one's. */
+    record Reference(Handle impl, String iface, String sam, String now, String name, String desc, int caps, int[] from, String[][] via, String[] back) {}
 
     /**
      * The game method a mod method overrides, found through the mod's own parents up to the game (ModChild.foo over
@@ -161,10 +162,20 @@ final class Overrides {
             }
             String[] moved = port.route.method(iface, name, sam);
             GameDiff.Cls holder = Exposure.declaring(port.b, port.cls(iface), 'm', moved[1], moved[2]);
+            String[] back = null;
+            Type gave = Type.getReturnType(port.desc(sam)), gives = Type.getReturnType(moved[2]);
+            if (holder != null && moved[1].equals(name) && !gave.equals(gives) && !port.links.usable(gave, gives)) {
+                String step = returnStep(gave, gives);
+                if (step == null) {
+                    mod.unlinked.add("lambda for a changed method: " + Exposure.dotted(iface) + "." + name + sam + " (in " + Exposure.dotted(rc.name) + ")");
+                    continue;
+                }
+                back = new String[] { step };
+            }
             String where = Exposure.dotted(iface) + "." + name + sam + " (in " + Exposure.dotted(rc.name) + ")";
-            Bridge body = holder == null || !moved[1].equals(name) || !sam.equals(l[5]) ? null : lambdaBody(mod, rc, impl, captured, iface, name, sam, moved);
+            Bridge body = holder == null || back != null || !moved[1].equals(name) || !sam.equals(l[5]) ? null : lambdaBody(mod, rc, impl, captured, iface, name, sam, moved);
             if (body == null) {
-                Reference ref = holder == null || !moved[1].equals(name) || !sam.equals(l[5]) ? null : reference(mod, rc, impl, captured, iface, name, sam, moved);
+                Reference ref = holder == null || !moved[1].equals(name) || !sam.equals(l[5]) ? null : reference(mod, rc, impl, captured, iface, name, sam, moved, back);
                 if (ref == null) {
                     mod.unlinked.add("lambda for a changed method: " + where);
                 } else {
@@ -227,7 +238,41 @@ final class Overrides {
      * is captured, of an unbound one the first parameter. Each old parameter is a new one of the same type or one the game's
      * code works out from a new one (Retype); there is no body to say a parameter goes unread.
      */
-    Reference reference(JarPort.Mod mod, GameDiff.RawCls rc, Handle impl, String captured, String iface, String name, String sam, String[] moved) {
+    /**
+     * The step that turns a value of the type an interface method gave into the type it now gives, where the old type has
+     * one public no-argument method that gives the new one (DataFixerUpper 7's MapCodec, which 1.20.5's
+     * StructureProcessorType.codec() gives, to the Codec 1.20.4's gives: MapCodec.codec(), which a dispatch reads in place,
+     * as 1.20.5's dispatch reads the map codec); or null.
+     */
+    String returnStep(Type was, Type wanted) {
+        if (was.getSort() != Type.OBJECT || wanted.getSort() != Type.OBJECT) {
+            return null;
+        }
+        String step = null;
+        Deque<String> todo = new ArrayDeque<>(List.of(was.getInternalName()));
+        Set<String> seen = new HashSet<>();
+        while (!todo.isEmpty()) {
+            GameDiff.Cls c = port.b.classes.get(todo.poll());
+            if (c == null || !seen.add(c.name)) {
+                continue;
+            }
+            for (GameDiff.Meth m : c.methods.values()) {
+                if (m.desc.equals("()" + wanted.getDescriptor()) && (m.flags & (Opcodes.ACC_STATIC | Opcodes.ACC_PUBLIC)) == Opcodes.ACC_PUBLIC) {
+                    if (step != null && !step.endsWith("." + m.name + m.desc)) {
+                        return null;
+                    }
+                    step = step != null ? step : "m:" + c.name + "." + m.name + m.desc;
+                }
+            }
+            if (c.sup != null) {
+                todo.add(c.sup);
+            }
+            todo.addAll(c.ifaces);
+        }
+        return step;
+    }
+
+    Reference reference(JarPort.Mod mod, GameDiff.RawCls rc, Handle impl, String captured, String iface, String name, String sam, String[] moved, String[] back) {
         int tag = impl.getTag();
         if (tag != Opcodes.H_INVOKEINTERFACE && tag != Opcodes.H_INVOKEVIRTUAL && tag != Opcodes.H_INVOKESTATIC || !mod.classes.containsKey(impl.getOwner())
             || mod.bytes.get(rc.name) == null || (new ClassReader(mod.bytes.get(rc.name)).readShort(6) & 0xFFFF) < Opcodes.V1_8) {
@@ -241,7 +286,7 @@ final class Overrides {
         Type[] caps = Type.getArgumentTypes(captured), was = Type.getArgumentTypes(port.desc(sam)), now = Type.getArgumentTypes(moved[2]);
         int receiver = tag == Opcodes.H_INVOKESTATIC ? 0 : 1;
         if (Type.getArgumentTypes(impl.getDesc()).length + receiver != caps.length + was.length
-            || !Type.getReturnType(port.desc(sam)).equals(Type.getReturnType(moved[2]))) {
+            || back == null && !Type.getReturnType(port.desc(sam)).equals(Type.getReturnType(moved[2]))) {
             return null;
         }
         int[] paired = pair(now, was);
@@ -260,8 +305,9 @@ final class Overrides {
         // The adapter gives what the method gives, and the lambda factory adapts it to the interface's result as it did
         // for the reference (a value a void callback drops). It calls the method as it was, so a body that moves for
         // another reference (lambdaBody) stays too.
-        Type result = Type.getType(port.desc(Type.getReturnType(impl.getDesc()).getDescriptor()));
-        Reference ref = new Reference(impl, iface, sam, "mmt$ref$" + impl.getName() + "$" + own.size(), Type.getMethodDescriptor(result, params), caps.length, from, steps);
+        // With back, the adapter gives the interface method's new type, made from the method's result.
+        Type result = back != null ? Type.getReturnType(moved[2]) : Type.getType(port.desc(Type.getReturnType(impl.getDesc()).getDescriptor()));
+        Reference ref = new Reference(impl, iface, sam, moved[2], "mmt$ref$" + impl.getName() + "$" + own.size(), Type.getMethodDescriptor(result, params), caps.length, from, steps, back);
         own.add(ref);
         mod.kept.add(impl.getName() + impl.getDesc());
         return ref;
@@ -286,7 +332,13 @@ final class Overrides {
         Handle h = ref.impl();
         int op = h.getTag() == Opcodes.H_INVOKESTATIC ? Opcodes.INVOKESTATIC : h.getTag() == Opcodes.H_INVOKEINTERFACE ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL;
         mv.visitMethodInsn(op, h.getOwner(), h.getName(), h.getDesc(), h.isInterface());
-        Type ret = Type.getReturnType(h.getDesc());
+        if (ref.back() != null) {
+            if (Type.getReturnType(h.getDesc()).getSort() == Type.OBJECT) {
+                mv.visitTypeInsn(Opcodes.CHECKCAST, port.inverse.getOrDefault(Retype.step(ref.back()[0])[1], Retype.step(ref.back()[0])[1]));
+            }
+            port.conversions.steps(mv, ref.back());
+        }
+        Type ret = Type.getReturnType(port.oldDesc(ref.desc()));
         mv.visitInsn(ret.getOpcode(Opcodes.IRETURN));
         int locals = params.length == 0 ? 0 : slots[params.length - 1] + params[params.length - 1].getSize();
         mv.visitMaxs(Math.max(stack + 2, ret.getSize()), locals);
