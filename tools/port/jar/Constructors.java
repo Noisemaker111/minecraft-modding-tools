@@ -141,6 +141,53 @@ final class Constructors {
     }
 
     /**
+     * The new release's constructor (new names) a game class's old constructor (old names) becomes when the old one took
+     * values of classes the new release has not got (on a port back: 1.19.3's Button(x, y, w, h, message, onPress,
+     * createNarration), whose Button.CreateNarration 1.19.2 lacks, is 1.19.2's Button(x, y, w, h, message, onPress)):
+     * the class's one constructor taking the old parameters in order with only those left out. What the left-out values
+     * would set has no place in the new release, so they are not passed. Null when the old one still links, or none or
+     * several fit.
+     */
+    String droppedConstructor(String owner, String desc) {
+        GameDiff.Cls holder = port.b.classes.get(port.cls(owner));
+        String now = port.desc(desc);
+        if (!port.a.classes.containsKey(owner) || holder == null || holder.methods.containsKey("<init>" + now)) {
+            return null;
+        }
+        Type[] was = Type.getArgumentTypes(now);
+        String found = null;
+        for (GameDiff.Meth k : holder.methods.values()) {
+            if (!k.name.equals("<init>") || (k.flags & Opcodes.ACC_PRIVATE) != 0) {
+                continue;
+            }
+            int[] keep = MixinRetargets.kept(now, k.desc);
+            if (keep == null || keep.length == was.length) {
+                continue;
+            }
+            Set<Integer> kept = new HashSet<>();
+            for (int i : keep) {
+                kept.add(i);
+            }
+            boolean onlyGone = true;
+            for (int i = 0; i < was.length && onlyGone; i++) {
+                onlyGone = kept.contains(i) || was[i].getSort() == Type.OBJECT && gone(was[i].getInternalName());
+            }
+            if (onlyGone) {
+                if (found != null) {
+                    return null;
+                }
+                found = k.desc;
+            }
+        }
+        return found;
+    }
+
+    /** Whether the new release has no class by this name (new names): the old one is gone, stood in or not. */
+    boolean gone(String internal) {
+        return !port.b.classes.containsKey(internal) || internal.startsWith(StandinClasses.STANDIN);
+    }
+
+    /**
      * How the new release reads a value of type old from the value of type now that a game constructor takes in its place
      * (steps as Retype gives them, new names): what the class's own two constructor bodies show, else its game
      * superclass's, which it hands the value to (MobRenderer passes the context on; EntityRenderer reads
