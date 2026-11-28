@@ -57,6 +57,17 @@ final class JarPortRetypeTest {
         // A factory interface whose method's argument became another type altogether (a pose, now a key).
         JarPortTest.snap(a, "g6/Maker", Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, null, "make(" + POSE + ")V");
         JarPortTest.snap(b, "g6/Maker", Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, null, "make(" + KEY + ")V");
+        // 1.20.5 -> 1.20.4's StructureProcessorType.codec(): a MapCodec then, a Codec now, which MapCodec.codec() makes.
+        for (GameDiff.Snap s : List.of(a, b)) {
+            JarPortTest.snap(s, "g6/Cod", 0, null, "<init>()V");
+            JarPortTest.snap(s, "g6/MapC", 0, null, "<init>()V", "codec()Lg6/Cod;");
+        }
+        JarPortTest.snap(a, "g6/Typer", Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, null, "codec()Lg6/MapC;");
+        JarPortTest.snap(b, "g6/Typer", Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, null, "codec()Lg6/Cod;");
+        // A nested class the new release folds into its outer one (DataFixerUpper 7's DataResult.Error, a failed 6.0 DataResult).
+        JarPortTest.snap(a, "g6/Outer", 0, null);
+        JarPortTest.snap(a, "g6/Outer$In", 0, null);
+        JarPortTest.snap(b, "g6/Outer", 0, null);
         JarPortTest.snap(a, "g6/Loc", 0, null);
         JarPortTest.snap(a, "g6/Lam", 0, null);
         JarPortTest.snap(b, "g6/Lam", 0, null);
@@ -69,7 +80,7 @@ final class JarPortRetypeTest {
         JarPortTest.snap(b, "g6/ModelLoc", 0, null);
         Path map = scratch.resolve("route-retype.json");
         Files.writeString(map, """
-            {"classes": [{"from": "g6.Part", "to": "g6.Graphics"}],
+            {"classes": [{"from": "g6.Part", "to": "g6.Graphics"}, {"from": "g6.Outer$In", "to": "g6.Outer"}],
              "signatures": [{"owner": "g6.Screen", "from": "render", "desc": "(Lg6/Pose;I)V", "to": "render", "newDesc": "(Lg6/Graphics;I)V"},
                             {"owner": "g6.Screen", "from": "back", "desc": "(Lg6/Pose;)V", "to": "back", "newDesc": "(Lg6/Graphics;)V"},
                             {"owner": "g6.Screen", "from": "key", "desc": "(III)Z", "to": "key", "newDesc": "(Lg6/Key;)Z"},
@@ -79,7 +90,8 @@ final class JarPortRetypeTest {
                             {"owner": "g6.Screen", "from": "scroll", "desc": "(III)Z", "to": "scroll", "newDesc": "(IIII)Z"},
                             {"owner": "g6.Row", "from": "render", "desc": "(Lg6/Pose;I)V", "to": "render", "newDesc": "(Lg6/Graphics;I)V"},
                             {"owner": "g6.Hud", "from": "draw", "desc": "(Lg6/Pose;I)V", "to": "draw", "newDesc": "(Lg6/Graphics;I)V"},
-                            {"owner": "g6.Maker", "from": "make", "desc": "(Lg6/Pose;)V", "to": "make", "newDesc": "(Lg6/Key;)V"}],
+                            {"owner": "g6.Maker", "from": "make", "desc": "(Lg6/Pose;)V", "to": "make", "newDesc": "(Lg6/Key;)V"},
+                            {"owner": "g6.Typer", "from": "codec", "desc": "()Lg6/MapC;", "to": "codec", "newDesc": "()Lg6/Cod;"}],
              "retyped": [{"step": "1.0 -> 2.0", "owner": "g6.Screen", "from": "tip", "desc": "(Lg6/Pose;I)V", "at": 1, "as": "Lg6/Graphics;",
                           "expr": "$1.tip2($0.font, $2)", "votes": 3, "of": 3}],
              "rewrites": [{"owner": "g6.Gui", "from": "fill", "desc": "(Lg6/Pose;I)V", "static": true, "toOwner": "g6.Graphics", "to": "fill",
@@ -368,6 +380,36 @@ final class JarPortRetypeTest {
         // the old argument (graphics.pose()) and calls it as the reference did.
         JarPortTest.expect(refUnlinked.isEmpty() && refTrace.equals("push;H;"),
             "a method reference to a public method, which cannot move, is made through an adapter that calls it with graphics.pose(): " + refUnlinked + " " + refTrace);
+
+        List<Map<String, Object>> typerRuns = new ArrayList<>();
+        Map<String, byte[]> typerJar = JarPortTest.entries(port.port(JarPortTest.jar(Map.of("m6/Types.class", types())), "types.jar", typerRuns));
+        List<String> typerUnlinked = Json.array(typerRuns.get(0).get("unlinked")).stream().map(String::valueOf).toList();
+        classes.put("m6/Types", typerJar.get("m6/Types.class"));
+        classes.putAll(codecGame());
+        String typerTrace;
+        try {
+            ClassLoader fresh = JarPortStandinTest.loader(classes);
+            StringBuilder log = (StringBuilder) fresh.loadClass("g2.Log").getField("out").get(null);
+            int before = log.length();
+            Object typer = fresh.loadClass("m6.Types").getMethod("make").invoke(null);
+            Object made = fresh.loadClass("g6.Typer").getMethod("codec").invoke(typer);
+            typerTrace = log.substring(before) + made.getClass().getName();
+        } catch (ReflectiveOperationException | LinkageError failed) {
+            typerTrace = "failed: " + (failed.getCause() == null ? failed : failed.getCause());
+        }
+        // The interface method now gives another type: the lambda is made for it through an adapter that turns what the
+        // body gives (a MapC) into what the method gives now, with the old type's own method (MapC.codec()).
+        JarPortTest.expect(typerUnlinked.isEmpty() && typerTrace.equals("T;C;g6.Cod"),
+            "a lambda whose interface method now gives another type is made through an adapter that converts its result: " + typerUnlinked + " " + typerTrace);
+
+        Map<String, byte[]> nestJar = JarPortTest.entries(port.port(JarPortTest.jar(Map.of("m6/Nests.class", nests())), "nests.jar", new ArrayList<>()));
+        String nestLoad;
+        try {
+            nestLoad = JarPortStandinTest.loader(Map.of("m6/Nests", nestJar.get("m6/Nests.class"))).loadClass("m6.Nests").getName();
+        } catch (ReflectiveOperationException | LinkageError failed) {
+            nestLoad = "failed: " + failed;
+        }
+        JarPortTest.expect(nestLoad.equals("m6.Nests"), "a class naming a nested class the new release folded into its outer one still loads: " + nestLoad);
 
         List<Map<String, Object>> modelRuns = new ArrayList<>();
         port.port(JarPortTest.jar(Map.of("m6/MyModel.class", JarPortTest.real("m6/MyModel", "java/lang/Object", 0, new String[] { "g6/Model" },
@@ -837,6 +879,64 @@ final class JarPortRetypeTest {
 
     static final Handle FACTORY = new Handle(Opcodes.H_INVOKESTATIC, "java/lang/invoke/LambdaMetafactory", "metafactory",
         "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;", false);
+
+    /** m6.Nests, for 1.0: take(Outer.In) and the inner-class entry javac writes for g6.Outer$In. */
+    static byte[] nests() {
+        ClassWriter w = writer("m6/Nests", "java/lang/Object");
+        w.visitInnerClass("g6/Outer$In", "g6/Outer", "In", Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC);
+        MethodVisitor m = w.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "take", "(Lg6/Outer$In;)V", null, null);
+        m.visitCode();
+        m.visitInsn(Opcodes.RETURN);
+        m.visitMaxs(0, 1);
+        m.visitEnd();
+        w.visitEnd();
+        return w.toByteArray();
+    }
+
+    /** m6.Types, for 1.0: make() gives the lambda () -> { log T; return new MapC(); } for Typer.codec(). */
+    static byte[] types() {
+        ClassWriter w = writer("m6/Types", "java/lang/Object");
+        MethodVisitor m = w.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "make", "()Lg6/Typer;", null, null);
+        m.visitCode();
+        m.visitInvokeDynamicInsn("codec", "()Lg6/Typer;", FACTORY, Type.getType("()Lg6/MapC;"),
+            new Handle(Opcodes.H_INVOKESTATIC, "m6/Types", "lambda$make$0", "()Lg6/MapC;", false), Type.getType("()Lg6/MapC;"));
+        m.visitInsn(Opcodes.ARETURN);
+        m.visitMaxs(0, 0);
+        m.visitEnd();
+        MethodVisitor l = w.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, "lambda$make$0", "()Lg6/MapC;", null, null);
+        l.visitCode();
+        JarPortTest.append(l, "T;");
+        l.visitTypeInsn(Opcodes.NEW, "g6/MapC");
+        l.visitInsn(Opcodes.DUP);
+        l.visitMethodInsn(Opcodes.INVOKESPECIAL, "g6/MapC", "<init>", "()V", false);
+        l.visitInsn(Opcodes.ARETURN);
+        l.visitMaxs(0, 0);
+        l.visitEnd();
+        w.visitEnd();
+        return w.toByteArray();
+    }
+
+    /** 2.0's g6.Typer (codec() gives a Cod), g6.Cod, and g6.MapC whose codec() logs C and makes a Cod. */
+    static Map<String, byte[]> codecGame() {
+        ClassWriter typer = new ClassWriter(0);
+        typer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT, "g6/Typer", null, "java/lang/Object", null);
+        typer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "codec", "()Lg6/Cod;", null, null).visitEnd();
+        typer.visitEnd();
+        ClassWriter cod = writer("g6/Cod", "java/lang/Object");
+        cod.visitEnd();
+        ClassWriter map = writer("g6/MapC", "java/lang/Object");
+        MethodVisitor m = map.visitMethod(Opcodes.ACC_PUBLIC, "codec", "()Lg6/Cod;", null, null);
+        m.visitCode();
+        JarPortTest.append(m, "C;");
+        m.visitTypeInsn(Opcodes.NEW, "g6/Cod");
+        m.visitInsn(Opcodes.DUP);
+        m.visitMethodInsn(Opcodes.INVOKESPECIAL, "g6/Cod", "<init>", "()V", false);
+        m.visitInsn(Opcodes.ARETURN);
+        m.visitMaxs(0, 0);
+        m.visitEnd();
+        map.visitEnd();
+        return Map.of("g6/Typer", typer.toByteArray(), "g6/Cod", cod.toByteArray(), "g6/MapC", map.toByteArray());
+    }
 
     /** m6.Overlay, for 1.0: make() gives the lambda (pose, x) -> { pose.push(); log H }. */
     static byte[] overlay() {

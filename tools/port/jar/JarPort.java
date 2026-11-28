@@ -1649,7 +1649,17 @@ public final class JarPort {
                 return "java/lang/Object";
             }
         };
-        ClassVisitor remap = new ClassRemapper(writer, new SimpleRemapper(Opcodes.ASM9, classMap));
+        ClassVisitor nests = new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override
+            public void visitInnerClass(String name, String outerName, String innerName, int access) {
+                // A nested class that became its outer class (DataFixerUpper 7's DataResult.Error is a failed 6.0
+                // DataResult) names one class as both, which the JVM refuses to load.
+                if (!name.equals(outerName)) {
+                    super.visitInnerClass(name, outerName, innerName, access);
+                }
+            }
+        };
+        ClassVisitor remap = new ClassRemapper(nests, new SimpleRemapper(Opcodes.ASM9, classMap));
         String[] self = new String[1];
         ClassVisitor sites = new ClassVisitor(Opcodes.ASM9, remap) {
             List<String> targets = List.of();
