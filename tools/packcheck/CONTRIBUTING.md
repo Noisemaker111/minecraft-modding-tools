@@ -20,6 +20,16 @@ first start writes into a new folder, made once per installed loader and linked 
 turns off a window the loader opens itself) and `refusedInLog` (what its resolver logs when it refuses jars and its
 client still goes on to the window to show them). Its tests: `StartCheckTest` and `bench/test_start_check.py`.
 
+Start-check is the proof for a mod, ported or not; a game start is not part of anyone's loop (Jon, 2026-11-25: "Anyone
+creating any modding content … shouldn't need to launch the game to test anything. We need our suite to be what we
+need."). Its target is under 10 s, reached by making the work smaller, never by a cache, a daemon or a game kept
+loaded (same day: "not cache or warm solutions"). Port proofs never come back to Jon's PC either: a start there is
+fine alone but fails or crawls beside other sessions and his games, which is why they went to GitHub's runners
+(#169). Measured 2026-11-26 (#238): it agrees with 1,951 of 2,015 saved game verdicts (96.8%) and takes 16 s cold
+for one mod, about 9 s of it the game's own Bootstrap. A real cold start can't answer in 10 s (Fabric needs ~13 s to
+open a world on a server, ~17 s in a client, before any probe), and about 130 of 180 failures in 32 saved game
+proofs were decided before a world existed (loader dependency refusals ~70, mixins that fail to apply 55, newer Java 5).
+
 Every start-check start runs behind a wall the operating system puts up (`tools/cli/StartWall.java`), because JVM
 proxy settings stop only the classes that read them. On Windows that is an AppContainer with no capability on a desktop
 of its own, started by `tools/nogame/MmtWall.java` on a Java 22 or later; the container reads the Java it runs on, the
