@@ -50,7 +50,7 @@ final class CarriedLibraries {
         for (String pkg : packages) {
             for (int at = text.indexOf(pkg); at >= 0; at = text.indexOf(pkg, at + 1)) {
                 int end = at + pkg.length();
-                while (end < text.length() && (Character.isJavaIdentifierPart(text.charAt(end)) || text.charAt(end) == '/') && text.charAt(end) < 128) {
+                while (end < text.length() && nameChar(text.charAt(end))) {
                     end++;
                 }
                 GameDiff.Library library = classes.get(text.substring(at, end));
@@ -59,6 +59,11 @@ final class CarriedLibraries {
                 }
             }
         }
+    }
+
+    /** A character of a class name as a class file writes it (the bytes around a name are lengths and tags, not letters). */
+    static boolean nameChar(char c) {
+        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c == '/';
     }
 
     /** scan, over every class of a jar (a nested jar the tree carries already ported). */

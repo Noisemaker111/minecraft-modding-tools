@@ -182,9 +182,9 @@ final class Constructors {
         return found;
     }
 
-    /** Whether the new release has no class by this name (new names): the old one is gone, stood in or not. */
+    /** Whether a class of the old release (its game, loader or libraries) is one the new release has not got, stood in or not. */
     boolean gone(String internal) {
-        return !port.b.classes.containsKey(internal) || internal.startsWith(StandinClasses.STANDIN);
+        return port.a.classes.containsKey(internal) && !port.b.classes.containsKey(internal) || internal.startsWith(StandinClasses.STANDIN);
     }
 
     /**
