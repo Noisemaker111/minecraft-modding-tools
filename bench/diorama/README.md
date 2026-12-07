@@ -5,6 +5,23 @@ client through `mmt eval`. They target Diorama 0.10.1, commit
 `7aa1484cd5dfe4ec19d246a58fb23bbc48a8bc6e`, on Fabric / Minecraft 1.21.1.
 They require that source checkout and its JDK 25 build environment.
 
+## Jon's rules for Diorama
+
+- Diorama is the flagship performance case: as lean as Java allows, with no loss of feature, quality or
+  UI, and spending a lot of compute on it is fine. **Never download, read or benchmark another map mod**
+  (Xaero's, JourneyMap, …): no bias and no comparisons, only Diorama against itself.
+- Diorama is the training ground, not the product. A Diorama-only win that leaves no general pattern
+  (`knowledge/perf-patterns.json`), tool, script or skill change behind is a partial result; no mod-named
+  rules, repairs or gates anywhere else.
+- Rejoin redraw (Jon, 2026-11-16): after rejoining a world, the saved-chunk import redraws every chunk
+  seen live last session (1,760 chunks against 19 really left, measured then; ~0.5–1.6 s a tile in the
+  background, and the `saved-chunks` game test is slow because of it). Joining must stay cheap however
+  much the player explored. Rejected: noting the leave time after the final quit save, and keeping the
+  work at a lower priority. Objected to: reading every chunk on join to compare fingerprints, since that
+  is still all-at-once work on join. Possibly: nothing on join, with a chunk redrawn when the player goes
+  near it or looks at it on the map (optionally with a fingerprint check only for those). Propose only
+  nothing-on-join designs; none is built yet.
+
 ## Measure ordinary play and decide a change
 
 `play/` measures what Diorama costs while a player flies over new land with the minimap
