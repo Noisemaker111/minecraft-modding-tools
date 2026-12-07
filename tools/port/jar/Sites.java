@@ -322,13 +322,6 @@ final class Sites extends MethodVisitor {
                 super.visitMethodInsn(opcode, port.inverse.getOrDefault(moved[0], moved[0]), moved[1], port.oldDesc(moved[2]), itf);
                 return;
             }
-            String dropped = name.equals("<init>") && opcode == Opcodes.INVOKESPECIAL ? port.constructors.droppedConstructor(decl.owner(), desc) : null;
-            if (dropped != null) {
-                drop(desc, MixinRetargets.kept(port.desc(desc), dropped));
-                mod.change("constructor arguments of classes " + port.to + " lacks left out");
-                super.visitMethodInsn(opcode, owner, name, port.oldDesc(dropped), itf);
-                return;
-            }
             if (port.removals.containsKey(decl.owner() + "." + name + desc) && Type.getReturnType(desc) == Type.VOID_TYPE) {
                 drop(desc, new int[0]);
                 if (opcode != Opcodes.INVOKESTATIC) {
@@ -350,6 +343,13 @@ final class Sites extends MethodVisitor {
             }
             if (opcode == Opcodes.INVOKESPECIAL && name.equals("<init>") && ruleAnswers.made(owner, decl.owner(), desc)) {
                 mod.change("constructor replaced by a factory");
+                return;
+            }
+            String dropped = name.equals("<init>") && opcode == Opcodes.INVOKESPECIAL ? port.constructors.droppedConstructor(decl.owner(), desc) : null;
+            if (dropped != null) {
+                drop(desc, MixinRetargets.kept(port.desc(desc), dropped));
+                mod.change("constructor arguments of classes " + port.to + " lacks left out");
+                super.visitMethodInsn(opcode, owner, name, port.oldDesc(dropped), itf);
                 return;
             }
             if (opcode != Opcodes.INVOKESPECIAL) {
