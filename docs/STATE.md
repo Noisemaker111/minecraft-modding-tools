@@ -8,7 +8,7 @@ Last checked: 2026-12-08 6:38 PM EST, main at `a5a2d025` (#255–#258 all merged
 
 ## Resume here (fresh Lead after restart)
 
-- **Landed today on `main` (`#255`–`#258`):** OS event waits (`bench/events.py`) and live timed `exposure.py jars` (#255); honest roadmap state (19 stale `doing` -> 0), live `measures.json` receipts, and 22 hot-file `repo-map` comments (#256); fast per-file Bun test runner `bench/run-tests.ts` (rule edit `104 s -> 4.5 s`), 52 `jar-port` tests in 1 single JVM (`TestMains.java`), `port-check.yml` off PR pushes, and stale PR/coordinator/PC-ban rituals lifted from `AGENTS.md` (#257); `mmt why` error extractor (`tools/cli/Why.java`) and self-diagnosing Bun `tools/cloud-run.ts` retiring `tools/cloud-run.py` (#258).
+- **Landed today on `main` (`#255`–`#258`):** OS event waits (`bench/events.py`) and live timed `exposure.py jars` (#255); honest roadmap state (19 stale `doing` -> 0), live `measures.json` receipts, and 22 hot-file `repo-map` comments (#256); fast per-file Bun test runner `bench/run-tests.ts` (rule edit `104 s -> 4.5 s`), 52 `jar-port` tests in 1 single JVM (`TestMains.java`), `port-check.yml` off PR pushes, and stale PR/coordinator/PC-ban rituals lifted from `AGENTS.md` (#257); `mmt why` error extractor (`tools/cli/Why.java`) and self-diagnosing Bun `tools/cloud-run.ts` retiring the old Python cloud runner (#258).
 - **Immediate next steps (in order):**
   1. Pull in the MMT rule slice from `~/4thwall/docs/skill-migrations.md` (ready after restart).
   2. Wire `mmt why` into `bench/run-tests.ts` failure output, migrate remaining Python runners (`bench/exposure.py`) to Bun + TypeScript, and check `integration.yml` (still 10–15 min when `tools/cli/**` changes) to hit the <=3 min PR bar.
