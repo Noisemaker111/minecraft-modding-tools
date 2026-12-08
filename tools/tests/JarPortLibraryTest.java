@@ -33,7 +33,7 @@ final class JarPortLibraryTest {
         JarPortTest.expect(Exposure.part(a, "l9.Result$Partial.message()Ljava/lang/String;").equals("library"),
             "the scoreboard labels a library member as the library's, not the game's or the loader's");
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("jar-port: library references checked");
     }

@@ -10,7 +10,7 @@ import org.objectweb.asm.*;
  * and ui.Widget.press() (Screen.render calls Gui.paint(int) and ui.Widget.tap(String) instead) and the library method
  * org.lib.Codec.old() (render calls Codec.fresh()). Gui.keep(int) is in every release.
  *
- *   java -cp asm.jar:CLASSES GameAnswersTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameAnswersTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameAnswersTest {
 
@@ -82,7 +82,7 @@ final class GameAnswersTest {
             "under the very references the report ranks, so the scoreboard finds each one: " + ranked);
 
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-answers: checks passed");
     }

@@ -85,7 +85,7 @@ public final class ModNamesTest {
 
         if (failures > 0) {
             System.out.println(failures + " ModNames checks failed");
-            System.exit(1);
+            throw new AssertionError(failures + " check(s) failed");
         }
         System.out.println("ModNames: every check passed");
     }

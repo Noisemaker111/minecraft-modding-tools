@@ -207,13 +207,14 @@ public final class PackageAcceptanceTest {
 
     /**
      * A new package's first commands, started together on a fresh user folder, all unpack it and run: on Windows one
-     * used to fail replacing a file another had just written.
+     * used to fail replacing a file another had just written (#209: two mmt at once). Two is the race; it started one
+     * per core, 24 JVMs at once on a 24-thread PC, beside the other checks' JVMs, and froze it (2026-12-08).
      */
     static void firstLaunchesTogether(Path extracted, Path outside) throws Exception {
         Path home = Files.createTempDirectory(outside, "fresh-home-");
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         List<Process> started = new ArrayList<>();
-        int count = Math.max(2, Runtime.getRuntime().availableProcessors());
+        int count = 2;
         for (int i = 0; i < count; i++) started.add(
             new ProcessBuilder(java, "-Duser.home=" + home, "-jar", extracted.resolve("mmt.jar").toString(), "discover", "--root",
                 extracted.resolve("mmt.jar").toString())

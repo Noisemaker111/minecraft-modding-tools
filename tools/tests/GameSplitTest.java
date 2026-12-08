@@ -12,7 +12,7 @@ import org.objectweb.asm.*;
  * a literal and Id.parse(s) where it passed a call's result: a mod's argument is a value no one can see in advance, so
  * it is Id.parse. The learned lines are applied by JarPort to a mod that then runs on this JVM.
  *
- *   java -cp asm.jar:CLASSES GameSplitTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameSplitTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameSplitTest {
 
@@ -43,7 +43,7 @@ final class GameSplitTest {
         String trace = run(a, b, map, newGame);
         JarPortTest.expect(trace.equals("truefalseXb"), "the mod's calls run on the new game: " + trace);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-split: 6 checks passed");
     }

@@ -43,6 +43,18 @@ public final class RuntimeNativesTest {
         Files.createDirectories(source.getParent());
         Files.writeString(source, "package demo; public class Native { }\n");
 
+        try {
+            check(home, jar, root);
+        } finally {
+            // The throwaway project's Gradle daemon would outlive the test (seen running 10 minutes after a check run).
+            run(home, jar, root, "game-stop");
+            try (var walk = Files.walk(root)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
+        }
+    }
+
+    static void check(Path home, Path jar, Path root) throws Exception {
         Run setup = run(home, jar, root, "setup");
         if (setup.exit() != 0) throw new AssertionError("setup stopped on a runtime-only file:\n" + setup.output());
         String model = Files.readString(root.resolve(".mmt/portable/model.json"), StandardCharsets.UTF_8);
@@ -57,7 +69,7 @@ public final class RuntimeNativesTest {
         if (
             compile.exit() != 0 || !Files.isRegularFile(root.resolve("build/classes/java/main/demo/Native.class"))
         ) throw new AssertionError("compile did not build the class:\n" + compile.output());
-        System.out.println("PASS compile builds past a runtime-only file; fixture " + root);
+        System.out.println("PASS compile builds past a runtime-only file");
     }
 
     static Run run(Path home, Path jar, Path root, String verb) throws Exception {

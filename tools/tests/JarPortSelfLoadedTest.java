@@ -74,7 +74,7 @@ final class JarPortSelfLoadedTest {
         JarPortTest.expect(Arrays.equals(readOut.get("own.jar"), JarEntries.entries(read, "self.jar", new HashMap<>()).get("own.jar")),
             "read in Mojang's names first, the port writes it as it was given");
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("jar-port: jars a mod loads itself checked");
     }

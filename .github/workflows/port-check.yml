@@ -1,51 +1,57 @@
 name: Port check
-# A pull request's check of the ports its change can move: python bench/exposure.py
-# check-plan reads the files the PR changed (against main), the "Port check:" line of its description and main's jar
-# scoreboard (the generated branch), and picks the ports: the ones the description names (only its mods, or the mods a
-# type of break holds back on main), the update whose stand-ins or pinned mods changed, the updates a changed change index
-# makes, and, when the porter, its rules or the change index changed, which every port reads, a sample per loader (the
-# fewest ports that would have caught every time a sweep of main found mods that stopped linking: portcheck.sample),
-# never every port; its output says which and why. Each port is two jobs side by side, each on a runner of its own: one
-# ports and links those mods (jars --mods) with the pull request, the other with its base commit (jars --at HEAD^1). Run
-# one after the other in one job they took 4 to 6 minutes, the base's port alone 50 to 140 s of it. The gate job then
-# fails when a mod that links on the base stops linking with the pull request (gate --base; main's saved table is remade
-# only by hand or at a release, so it is not what main does after a later merge), and names the mods that newly link.
-# It starts no game: starting the freed mods on a real server and client here took 26 minutes and more for one port (39
-# mods, 2026-11-25) and ran again on every push, so pull requests sat waiting on it; tools/cloud-run load starts them by
-# hand. The whole scoreboard (cloud-exposure.yml) runs only by hand and with each release.
+# A branch's check of the ports its change can move, started by hand when a porter or rule change needs real mods
+# ported and linked: gh workflow run port-check.yml --ref BRANCH [-f ports="LOADER:FROM:TO mods=SLUG,..."]. It runs on no
+# pull request: on every push it ran 131 times by 2026-12-08 (p90 33 min, 21% cancelled), and a docs-only pull request
+# (#255) started 16 of its jobs. A pull request's own check of the porter is the offline one (bun bench/run-tests.ts runs
+# the porter's tests and self-test's port suites for a porter change, in minutes); the whole scoreboard runs with each
+# release (cloud-exposure.yml).
 #
-# Started by the PR's own events: marked ready, or a push to a ready PR; a draft starts nothing, and a newer push
-# replaces the run of the older head. A pull_request run from a fork runs the fork's copy of this file with a read-only
-# token, so it uses no secret. Every run ports both sides from the jars and the game: nothing is kept between runs.
+# python bench/exposure.py check-plan reads the files the branch changed against the base, the ports named here, and
+# main's jar scoreboard (the generated branch), and picks the ports: the ones named (only their mods, or the mods a type
+# of break holds back on main), the update whose stand-ins or pinned mods changed, the updates a changed change index
+# makes, and, when the porter, its rules or the change index changed, a sample per loader (the fewest ports that would
+# have caught every time a sweep of main found mods that stopped linking: portcheck.sample), never every port; its
+# output says which and why. Each port is two jobs side by side: one ports and links those mods with the branch, the
+# other with the base. The gate job fails when a mod that links on the base stops linking on the branch, and names the
+# mods that newly link. It starts no game; tools/cloud-run load starts freed mods by hand. Nothing is kept between runs.
+run-name: "Port check: ${{ github.ref_name }} ${{ inputs.ports }}"
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, reopened, ready_for_review, synchronize]
+  workflow_dispatch:
+    inputs:
+      ports:
+        description: 'Ports to check, as LOADER:FROM:TO [mods=SLUG,...] [type=TEXT] (empty: the ports the change can move)'
+        default: ''
+      base:
+        description: The branch compared with
+        default: main
 concurrency:
-  group: port-check-${{ github.event.pull_request.number }}
+  group: port-check-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   plan:
-    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
+      base: ${{ steps.plan.outputs.base }}
     steps:
-      # The merge with main and its first parent, main: what the PR changes against main as it is now.
+      # The whole history: the base is where the branch left it.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - id: plan
         env:
-          BODY: ${{ github.event.pull_request.body }}
+          PORTS: ${{ inputs.ports }}
+          BASE: ${{ inputs.base }}
         run: |
           set -o pipefail
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-          printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
-          python3 bench/exposure.py check-plan --changed "$RUNNER_TEMP/changed.txt" --body "$RUNNER_TEMP/body.md" --base HEAD^1 > "$RUNNER_TEMP/plan.json"
+          base=$(git merge-base "origin/$BASE" HEAD)
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
+          printf '%s' "${PORTS:+Port check: $PORTS}" > "$RUNNER_TEMP/body.md"
+          python3 bench/exposure.py check-plan --changed "$RUNNER_TEMP/changed.txt" --body "$RUNNER_TEMP/body.md" --base "$base" > "$RUNNER_TEMP/plan.json"
           python3 -c "import json,sys; print('\n'.join(json.load(open(sys.argv[1]))['why']))" "$RUNNER_TEMP/plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "jobs=$(python3 -c "import json,sys; print(json.dumps(json.load(open(sys.argv[1]))['jobs']))" "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
   port:
@@ -56,7 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
-        side: [pull request, base]
+        side: [branch, base]
     runs-on: ubuntu-latest
     timeout-minutes: 45  # the longest of its last 40 runs took 10 min: a hung port stops here, not at GitHub's 6 h
     env:
@@ -65,10 +71,9 @@ jobs:
       TO: ${{ matrix.job.to }}
       MODS: ${{ matrix.job.mods }}
     steps:
-      # The merge with main and its first parent, main as the pull request is compared with: the base of the comparison.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -80,7 +85,7 @@ jobs:
       - name: Port and link
         shell: bash
         env:
-          AT: ${{ matrix.side == 'base' && '--at HEAD^1' || '' }}
+          AT: ${{ matrix.side == 'base' && format('--at {0}', needs.plan.outputs.base) || '' }}
           MMT_HEAP_GB: '6'
         run: |
           mkdir -p out
@@ -88,12 +93,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: "port-${{ matrix.job.loader }}-${{ matrix.job.from }}-${{ matrix.job.to }}-${{ matrix.side == 'base' && 'base' || 'pr' }}"
+          name: "port-${{ matrix.job.loader }}-${{ matrix.job.from }}-${{ matrix.job.to }}-${{ matrix.side == 'base' && 'base' || 'branch' }}"
           path: out/
           if-no-files-found: ignore
           overwrite: true
           retention-days: 14
-  # Each port's verdict: the pull request's summary against the base's, the same mods of the same pair.
+  # Each port's verdict: the branch's summary against the base's, the same mods of the same pair.
   gate:
     needs: [plan, port]
     if: needs.plan.outputs.jobs != '[]'
@@ -101,8 +106,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
       - uses: actions/download-artifact@v4
         with:
           pattern: port-*
@@ -111,11 +114,12 @@ jobs:
         shell: bash
         env:
           JOBS: ${{ needs.plan.outputs.jobs }}
+          BASE: ${{ needs.plan.outputs.base }}
         run: |
           set -o pipefail
-          base="main at $(git rev-parse --short=10 HEAD^1)"
+          base="${{ inputs.base }} at ${BASE:0:10}"
           failed=0
           for pair in $(jq -r '.[] | "\(.loader)-\(.from)-\(.to)"' <<< "$JOBS"); do
-            python3 bench/exposure.py gate "ports/port-$pair-pr/port.json" --base "ports/port-$pair-base/port.json" --base-name "$base" | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
+            python3 bench/exposure.py gate "ports/port-$pair-branch/port.json" --base "ports/port-$pair-base/port.json" --base-name "$base" | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
           done
           exit $failed

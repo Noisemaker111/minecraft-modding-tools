@@ -13,7 +13,7 @@ import org.objectweb.asm.*;
  * not). Tip's value is cast to the String the game passed. A mod passing the constant gets its own class; a mod passing a
  * kind it computed keeps the old call, reported.
  *
- *   java -cp asm.jar:CLASSES GameConstantTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameConstantTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameConstantTest {
 
@@ -72,7 +72,7 @@ final class GameConstantTest {
         JarPortTest.expect(unlinked.size() == 2 && unlinked.contains("new of a class the new release cannot make: net.minecraft.c9.Ev (in m9.Dyn.go)"),
             "a kind the mod computed names no constant: the call stays and is reported, with the class it cannot make: " + unlinked);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-constant: 8 checks passed");
     }

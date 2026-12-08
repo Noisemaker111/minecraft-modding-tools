@@ -28,7 +28,7 @@ import org.objectweb.asm.*;
  * 1.21.9's packVersion. A mod calling each runs on the new game as before, and its getList(key, 10) on a list of 10s, a
  * list of 8s and no list either gives what it gave on the old game or is reported unlinked.
  *
- *   java -cp asm.jar:CLASSES GameReadTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameReadTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameReadTest {
 
@@ -93,7 +93,7 @@ final class GameReadTest {
             JarPortTest.expect(was.equals(now) || now.startsWith("failed") && reported, "getList(\"l\", 10) on " + state + " gives " + was + " on the old game, " + now + " ported");
         }
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-read: 12 checks passed");
     }

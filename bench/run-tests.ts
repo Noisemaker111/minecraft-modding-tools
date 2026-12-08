@@ -1,0 +1,706 @@
+#!/usr/bin/env bun
+/**
+ * Every offline check, in one list: what CI runs on each pull request and what to run before pushing.
+ *
+ *     bun bench/run-tests.ts                  the checks this branch's changes can affect
+ *     bun bench/run-tests.ts --base REF       the checks the changes since REF can affect (CI: --base HEAD^1)
+ *     bun bench/run-tests.ts --all            all of them (builds the jar first)
+ *     bun bench/run-tests.ts --only NAME,...  some of them (package runs first when one needs the jar)
+ *     bun bench/run-tests.ts --list           the names
+ *
+ * A run picks checks file by file, from the files changed against origin/main (committed or not):
+ * - a test file runs itself: bench/**\/test_*.py, a porter test (tools/tests/JarPort*Test.java, Game*, ...), a self-test
+ *   suite, or the check whose command names it; a helper test class runs the tests that name it;
+ * - a data file runs the tests that name its path (knowledge/fixes.json: self-test's rules and port-repair suites, and
+ *   bench/test_record.py), and a python test also runs for the bench modules it imports and the paths they name;
+ * - the porter's sources run the porter's tests and self-test's port suites; any other code the jar carries runs every
+ *   check of the jar; a change to this runner runs every check;
+ * - a file nothing reads (a doc) runs nothing, and the run says so.
+ * When no code the jar carries changed, self-test runs from the checkout (tools/cli/Bootstrap.java, as ./mmt does)
+ * instead of building the jar first. Before (bench/run_tests.py) a check ran when any file of its whole lane changed, so
+ * one rule edit ran every jar check and every suite: 200 s and more.
+ *
+ * The porter's 52 test classes run in one JVM (tools/tests/TestMains.java); they were 52 JVMs, one per core at once,
+ * and beside self-test's suites they froze a 24-thread Windows PC (2026-12-08). Checks run side by side; the ones that
+ * build the demo mod with Gradle share one lane and one warm daemon, and on a machine whose Gradle wrapper is not
+ * unpacked yet the first Gradle check runs before the others start Gradle (two at once failed unpacking the same zip on
+ * Windows). The self-test runs on Linux with LC_ALL=C so a child's non-ASCII output is read through a non-UTF-8 console.
+ * Each check prints its time; the run exits 1 when any check failed.
+ */
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
+
+export const ROOT = resolve(import.meta.dir, "..");
+const WINDOWS = process.platform === "win32";
+const SEP = WINDOWS ? ";" : ":";
+const JAR = "build/distributions/mmt.jar";
+const ZIP = "build/distributions/mmt-portable.zip";
+const FIXTURE = "fixtures/prism-lab"; // Prism Lab, the demo mod the mod-project checks run on
+/** A JVM that lives seconds goes without HotSpot's optimizing compiler (Runtimes.QUICK; bench/test_quick_jvm.py). */
+export const QUICK = "-XX:TieredStopAtLevel=1";
+const PORT = "tools/port";
+const PORT_WITH = ["tools/cli/Json.java", "tools/cli/Route.java", "tools/cli/Versions.java"];
+const ASM = ["tools/perf/lib/asm-9.9.jar", "tools/perf/lib/asm-commons-9.9.jar"];
+const PYTHON_EXE = process.env.PYTHON ?? (WINDOWS ? "python" : "python3");
+
+export type Command = { argv: string[]; env?: Record<string, string> };
+/** A step of a check: one command, or commands that share nothing and run side by side. */
+type Step = Command | { together: Command[] };
+/** What a run does: the checks, and within some of them only part. "all" is every part. */
+export type Plan = {
+  checks: Set<string>;
+  suites: Set<string> | "all"; // self-test's suites
+  jarTests: Set<string> | "all"; // the porter's test classes
+  python: Set<string> | "all"; // bench/**/test_*.py
+  why: string[];
+};
+
+// ---------------------------------------------------------------------------------------------- files and sources
+
+function run(argv: string[], cwd = ROOT): string {
+  const done = Bun.spawnSync(argv, { cwd, stdout: "pipe", stderr: "pipe" });
+  return done.stdout.toString();
+}
+
+let filesCache: string[] | null = null;
+export function gitFiles(): string[] {
+  return (filesCache ??= run(["git", "ls-files"]).split("\n").filter(Boolean));
+}
+
+function walk(folder: string, keep: (path: string) => boolean): string[] {
+  const out: string[] = [];
+  const at = join(ROOT, folder);
+  if (!existsSync(at)) return out;
+  for (const entry of readdirSync(at, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = relative(ROOT, join(entry.parentPath, entry.name)).replaceAll("\\", "/");
+    if (keep(path)) out.push(path);
+  }
+  return out.sort();
+}
+
+const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
+
+/** The porter's sources: every .java under tools/port and the three tools/cli files compiled with them (bench/port_tools.py). */
+export function porterSources(): string[] {
+  return [...walk(PORT, (p) => p.endsWith(".java")), ...PORT_WITH];
+}
+
+/** The porter's tests, found by name so two pull requests that each add one never touch the same line. */
+export function jarPortTests(): string[] {
+  return walk("tools/tests", (p) => /^tools\/tests\/(JarPort\w*Test|Game\w*Test|ModNames\w*Test|SourceAnswers\w*Test)\.java$/.test(p));
+}
+
+/** The stand-in sources a porter test compiles itself, found by the knowledge/standins/ paths its source names. */
+function standinsTestsRead(): string[] {
+  const named = new Set<string>();
+  for (const test of jarPortTests()) for (const m of read(test).matchAll(/"(knowledge\/standins\/[^"]+)"/g)) named.add(m[1]);
+  return gitFiles().filter((f) => [...named].some((n) => f.startsWith(n)));
+}
+
+/** self-test's suites, name -> main class, as tools/cli/Installation.java lists them. */
+export function suites(): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of read("tools/cli/Installation.java").matchAll(/new Suite\("([\w-]+)", "(\w+)"/g)) out.set(m[1], m[2]);
+  return out;
+}
+
+export function pythonTests(): string[] {
+  return walk("bench", (p) => /(^|\/)test_[^/]*\.py$/.test(p));
+}
+
+// ---------------------------------------------------------------------------------------------- JDKs
+
+function jdkFeature(home: string): number | null {
+  try {
+    const line = readFileSync(join(home, "release"), "utf8").split(/\r?\n/).find((l) => l.startsWith("JAVA_VERSION="));
+    if (!line) return null;
+    const version = line.split("=", 2)[1].replaceAll('"', "");
+    const n = Number(version.startsWith("1.") ? version.split(".")[1] : version.split(/[.+-]/)[0]);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export class Unavailable extends Error {}
+
+/** The home of a JDK of feature or newer, looked for where mmt looks (Runtimes.installed). */
+export function jdk(feature: number): string {
+  const env = process.env;
+  const candidates = ["JAVA_HOME", "JDK_HOME", `JAVA${feature}_HOME`].map((k) => env[k]).filter(Boolean) as string[];
+  const onPath = Bun.which("javac");
+  if (onPath) {
+    try {
+      candidates.push(resolve(realpathSync(onPath), "..", ".."));
+    } catch {}
+  }
+  // actions/setup-java names each JDK it installs JAVA_HOME_<feature>_<arch>.
+  for (const [k, v] of Object.entries(env).sort()) if (/^JAVA_HOME_\d+_/.test(k) && v) candidates.push(v);
+  const user = homedir();
+  const folders = [join(user, ".mmt", "jdks"), join(ROOT, ".tools"), join(user, ".gradle", "jdks"), join(user, ".jdks"), join(user, "tools"),
+    "/usr/lib/jvm", "/Library/Java/JavaVirtualMachines"];
+  if (WINDOWS) for (const v of ["Eclipse Adoptium", "Java", "Microsoft", "JetBrains"]) folders.push(join(env.ProgramFiles ?? "C:/Program Files", v));
+  for (const folder of folders) {
+    if (!existsSync(folder)) continue;
+    for (const child of readdirSync(folder).sort()) candidates.push(join(folder, child), join(folder, child, "Contents", "Home"));
+  }
+  for (const home of candidates) {
+    if (existsSync(join(home, "bin", WINDOWS ? "javac.exe" : "javac")) && (jdkFeature(home) ?? 0) >= feature) return home;
+  }
+  throw new Unavailable(`needs JDK ${feature} or newer, and none was found in JAVA_HOME, JAVA${feature}_HOME, the javac on PATH, ~/.mmt/jdks or the usual install folders. Install one (any Temurin ${feature}+), or set JAVA${feature}_HOME to it.`);
+}
+
+export const java = (args: string[], home?: string): string[] => [home ? join(home, "bin", "java") : "java", QUICK, ...args];
+export const javac = (args: string[], home?: string): string[] => [home ? join(home, "bin", "javac") : "javac", "-J" + QUICK, ...args];
+
+// ---------------------------------------------------------------------------------------------- checks
+
+/** The demo mod's build output, kept in each copy so a rerun of the same check builds incrementally. */
+const BUILT = new Set([".gradle", "build", ".mmt", ".runs"]);
+/** These build the demo mod with Gradle one after another, in this order, so one Gradle daemon and one Fabric Loom
+ * Minecraft split serve them (two Loom runs at once race on ~/.gradle/caches/fabric-loom/). The first three run mmt
+ * on one shared copy of the demo mod: they would refuse each other's project lock. */
+const GRADLE = ["fast", "port-plan", "legacy-agent", "hidden-window", "runtime-natives"];
+const SHARED = new Set(["fast", "port-plan", "legacy-agent"]);
+/** Checks that start fixtures/prism-lab's Gradle wrapper (so unpack its distribution zip on a fresh machine). */
+const STARTS_GRADLE = new Set([...GRADLE, "fastlane-isolation", "build-setup"]);
+
+/** Off when only the commands are wanted (bench/run-tests.test.ts): the test runs beside the checks building the copies. */
+let copyFixtures = true;
+export function commandsOnly() {
+  copyFixtures = false;
+}
+
+function fixture(check: string): string {
+  const copy = join(ROOT, ".runs", "checks", SHARED.has(check) ? "shared" : check, "prism-lab");
+  if (!copyFixtures) return relative(ROOT, copy).replaceAll("\\", "/");
+  mkdirSync(copy, { recursive: true });
+  for (const entry of readdirSync(copy)) if (!BUILT.has(entry)) rmSync(join(copy, entry), { recursive: true, force: true });
+  const source = join(ROOT, FIXTURE);
+  for (const entry of readdirSync(source)) {
+    if (BUILT.has(entry)) continue;
+    const from = join(source, entry);
+    if (statSync(from).isDirectory()) cpSync(from, join(copy, entry), { recursive: true });
+    else copyFileSync(from, join(copy, entry));
+  }
+  return relative(ROOT, copy).replaceAll("\\", "/");
+}
+
+const onFixture = (check: string, command: (root: string) => string[]) => async (): Promise<Step[]> => [{ argv: command(fixture(check)) }];
+
+const PREFLIGHT_TESTS = ["tools/tests/PortPreflightTest.java", "tools/tests/ChainMapTest.java", "tools/tests/LegacyMapTest.java"];
+const selfTestEnv = WINDOWS ? {} : { LC_ALL: "C" };
+
+type Check = {
+  jar: boolean; // uses the packaged jar
+  systems?: ("nt" | "posix")[];
+  steps: (plan: Plan, fromSource: boolean) => Promise<Step[]>;
+  /** The test sources it runs, so a change to one runs it. */
+  tests?: string[];
+  /** Files it compiles or reads itself; a check without reads uses the jar, and runs for any change the jar carries. */
+  reads?: () => string[];
+};
+
+export const CHECKS: Record<string, Check> = {
+  package: { jar: false, steps: async () => [{ argv: java(["tools/cli/Bootstrap.java", ".", "package", "--json"]) }] },
+  "self-test": {
+    jar: true,
+    steps: async (plan, fromSource) => {
+      const only = plan.suites === "all" ? [] : ["--only", [...plan.suites].join(",")];
+      // From the checkout when no code the jar carries changed: tools/cli/Bootstrap.java compiles it as ./mmt does.
+      const start = fromSource ? ["tools/cli/Bootstrap.java", "."] : ["-jar", JAR];
+      return [{ argv: java([...start, "self-test", "--root", ".", ...only]), env: selfTestEnv }];
+    },
+  },
+  fast: { jar: true, steps: onFixture("fast", (root) => java(["-jar", JAR, "fast", "--root", root, "--json"])) },
+  "port-plan": { jar: true, tests: ["tools/tests/PortPlanCacheTest.java"], steps: onFixture("port-plan", (root) => java(["tools/tests/PortPlanCacheTest.java", root, JAR])) },
+  "legacy-agent": {
+    jar: true,
+    systems: ["nt"],
+    tests: ["tools/tests/LegacyAgentPropertiesTest.java"],
+    // Windows: the legacy launch agent in JAVA_TOOL_OPTIONS keeps system properties strings, and Gradle still runs.
+    steps: async () => {
+      const root = fixture("legacy-agent");
+      const prepared = Bun.spawnSync(java(["-jar", JAR, "legacy-agent", "--root", root, "--json"]), { cwd: ROOT, stdout: "pipe" });
+      const lines = prepared.stdout.toString().trim().split(/\r?\n/);
+      const agent = JSON.parse(lines[lines.length - 1]).result.agent;
+      const env = { JAVA_TOOL_OPTIONS: `"-javaagent:${agent}=legacy" -Dmmt.background=true -Dmmt.quiet=true` };
+      return [{ argv: java(["tools/tests/LegacyAgentPropertiesTest.java"]), env }, { argv: java(["-jar", JAR, "fast", "--root", root, "--refresh", "--json"]), env }];
+    },
+  },
+  "fastlane-isolation": { jar: true, tests: ["tools/tests/FastLaneIsolationTest.java"], steps: async () => [{ argv: java(["tools/tests/FastLaneIsolationTest.java", ".", JAR]) }] },
+  "build-setup": { jar: true, tests: ["tools/tests/BuildSetupTest.java"], steps: async () => [{ argv: java(["tools/tests/BuildSetupTest.java", ".", JAR]) }] },
+  "jar-port": {
+    jar: false,
+    tests: ["tools/tests/TestMains.java"],
+    reads: () => [...porterSources(), ...jarPortTests(), ...ASM, ...standinsTestsRead(), "tools/tests/TestMains.java"],
+    steps: async (plan) => {
+      const out = join(ROOT, ".runs", "jarport-tests");
+      const asm = ASM.join(SEP);
+      const home = jdk(25);
+      const tests = plan.jarTests === "all" ? jarPortTests() : jarPortTests().filter((t) => (plan.jarTests as Set<string>).has(t));
+      // A test class compiles with every helper class it names (JarPortTest), found on the source path.
+      const compile = javac(["--release", "25", "-encoding", "UTF-8", "-nowarn", "-cp", asm, "-sourcepath", "tools/tests", "-d", out,
+        ...porterSources(), ...tests, "tools/tests/TestMains.java"], home);
+      const runAll = java(["-cp", out + SEP + asm, "TestMains", join(out, "scratch"), out + SEP + asm, ...tests.map((t) => basename(t, ".java"))], home);
+      return [{ argv: compile }, { argv: runAll }];
+    },
+  },
+  fingerprint: { jar: true, tests: ["bench/test_fingerprint.py"], steps: async () => [{ argv: [PYTHON_EXE, "bench/test_fingerprint.py", JAR] }] },
+  "runtime-natives": { jar: true, systems: ["posix"], tests: ["tools/tests/RuntimeNativesTest.java"], steps: async () => [{ argv: java(["tools/tests/RuntimeNativesTest.java", ".", JAR]) }] },
+  "hidden-window": { jar: true, tests: ["tools/tests/BackgroundWindowsTest.java"], steps: onFixture("hidden-window", (root) => java(["tools/tests/BackgroundWindowsTest.java", root, JAR])) },
+  python: {
+    jar: false,
+    steps: async (plan) => {
+      const tests = plan.python === "all" ? pythonTests().filter((p) => !p.endsWith("test_fingerprint.py")) : [...plan.python].sort();
+      return tests.length ? [{ together: tests.map((t) => ({ argv: [PYTHON_EXE, t] })) }] : [];
+    },
+  },
+  "bun-tests": {
+    jar: false,
+    // Every TypeScript file: the bench's and the tools' (tools/cloud-run.ts); the tests are bench/**/*.test.ts.
+    reads: () => gitFiles().filter((f) => f.endsWith(".ts")),
+    steps: async () => [{ argv: [process.execPath, "test", ...walk("bench", (p) => p.endsWith(".test.ts")).map((p) => "./" + p)] }],
+  },
+  copies: {
+    jar: false,
+    tests: ["bench/copies.py"],
+    // What jscpd reads (.jscpd.json): the tools' and the bench's own code, but not tests or the files it ignores.
+    reads: () => [...gitFiles().filter((f) => /\.(java|py)$/.test(f) && /^(tools|bench)\//.test(f) &&
+      !/(^|\/)(tests|stubs|__pycache__)\/|(^|\/)test_[^/]*\.py$|packcheck\/(game|fingerprint)\/|^bench\/.*\.java$/.test(f)), ".jscpd.json", "bench/copies.json"],
+    steps: async () => [{ argv: [PYTHON_EXE, "bench/copies.py"] }],
+  },
+  "port-preflight": {
+    jar: false,
+    tests: PREFLIGHT_TESTS,
+    reads: () => [...porterSources(), ...PREFLIGHT_TESTS, ...ASM],
+    steps: async () => {
+      const out = join(ROOT, ".runs", "preflight-tests");
+      const asm = ASM.join(SEP);
+      const home = jdk(25);
+      return [
+        { argv: javac(["--release", "25", "-encoding", "UTF-8", "-cp", asm, "-d", out, ...porterSources(), ...PREFLIGHT_TESTS], home) },
+        ...PREFLIGHT_TESTS.map((t) => ({ argv: java(["-cp", out + SEP + asm, basename(t, ".java")], home) })),
+      ];
+    },
+  },
+  "console-accessor": {
+    jar: false,
+    tests: ["tools/tests/ConsoleAccessorTest.java"],
+    reads: () => ["tools/agent/Console.java", "tools/tests/ConsoleAccessorTest.java"],
+    steps: async () => {
+      const out = join(ROOT, ".runs", "console-tests");
+      // Console is compiled by the game's own Java 8 JVM, so its source must stay at that level.
+      return [{ argv: javac(["--release", "8", "-encoding", "UTF-8", "-d", out, "tools/agent/Console.java", "tools/tests/ConsoleAccessorTest.java"]) },
+        { argv: java(["-cp", out, "ConsoleAccessorTest", "."]) }];
+    },
+  },
+  "agent-world-open": {
+    jar: false,
+    tests: ["tools/tests/AgentWorldOpenTest.java"],
+    // Compiled with tools/agent, tools/cli and tools on its source path: any of them may be compiled in.
+    reads: () => [...gitFiles().filter((f) => /^tools\/(agent|cli)\//.test(f) || (/^tools\/[^/]+\.java$/.test(f))), "tools/tests/AgentWorldOpenTest.java", ...ASM],
+    steps: async () => {
+      const out = join(ROOT, ".runs", "agent-world-open-tests");
+      const asm = ASM.join(SEP);
+      return [{ argv: javac(["-nowarn", "-encoding", "UTF-8", "-cp", asm, "-sourcepath", ["tools/agent", "tools/cli", "tools"].join(SEP), "-d", out,
+        "tools/agent/PortableAgent.java", "tools/tests/AgentWorldOpenTest.java"]) },
+        { argv: java(["-cp", out + SEP + asm, "AgentWorldOpenTest"]) }];
+    },
+  },
+  launcher: { jar: false, systems: ["nt"], tests: ["tools/ci/launcher_experiments.py"], reads: () => experimentFiles(), steps: async () => [{ argv: [PYTHON_EXE, "tools/ci/launcher_experiments.py"] }] },
+  "checkout-data": {
+    jar: true,
+    tests: ["tools/tests/CheckoutDataTest.java"],
+    steps: async () => {
+      const out = join(ROOT, ".runs", "checkout-tests");
+      mkdirSync(out, { recursive: true });
+      return [{ argv: javac(["-encoding", "UTF-8", "-cp", JAR, "-d", out, "tools/tests/CheckoutDataTest.java"]) }, { argv: java(["-cp", JAR + SEP + out, "CheckoutDataTest", "."]) }];
+    },
+  },
+  zip: { jar: true, tests: ["tools/tests/PackageAcceptanceTest.java"], steps: async () => [{ argv: java(["tools/tests/PackageAcceptanceTest.java", ZIP, ZIP + ".sha256", tmpdir()]) }] },
+};
+
+/** The performance experiments (each folder of bench/ holding an experiment*.json) and the kept runs: read beside the jar. */
+function experimentFiles(): string[] {
+  const folders = new Set(gitFiles().filter((f) => /^bench\/[^/]+\/experiment[^/]*$/.test(f)).map((f) => f.slice(0, f.lastIndexOf("/") + 1)));
+  return [...gitFiles().filter((f) => [...folders].some((d) => f.startsWith(d))), "coverage/perf-runs.json"];
+}
+const ALSO_READS: Record<string, () => string[]> = { "checkout-data": experimentFiles };
+
+/** What decides which checks run and how: a change to these runs every check. */
+export const RUNNER = ["bench/run-tests.ts", ".github/workflows/portable.yml"];
+/** Files no packaged jar carries. */
+const NOT_IN_JAR = ["docs/", "bench/", ".github/", ".claude/", "app/", "tools/cloud-run", "tools/ci/", "coverage/roadmap", "coverage/ledger.json",
+  "coverage/measures.json", "coverage/perf-runs.json", "ROADMAP.md", "skills/"];
+
+export function inJar(path: string): boolean {
+  return !NOT_IN_JAR.some((p) => path.startsWith(p)) && !(path.endsWith(".md") && path !== "PERFORMANCE.md") && !path.startsWith(".");
+}
+
+// ---------------------------------------------------------------------------------------------- what a python test reads
+
+/** The bench modules a python file imports, as paths. */
+function pythonImports(file: string): string[] {
+  const text = read(file);
+  const out: string[] = [];
+  const add = (dotted: string) => {
+    const parts = dotted.split(".");
+    for (let i = parts.length; i > 0; i--) {
+      for (const candidate of [`bench/${parts.slice(0, i).join("/")}.py`, `bench/${parts.slice(0, i).join("/")}/__init__.py`]) {
+        if (existsSync(join(ROOT, candidate))) out.push(candidate);
+      }
+    }
+  };
+  for (const m of text.matchAll(/^\s*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)/gm)) for (const d of m[1].split(",")) add(d.trim().split(/\s+/)[0]);
+  for (const m of text.matchAll(/^\s*from\s+([\w.]+)\s+import\s+([\w, ]+)/gm)) {
+    add(m[1]);
+    for (const name of m[2].split(",")) add(`${m[1]}.${name.trim()}`);
+  }
+  return out;
+}
+
+/** The repository paths a source file names: a literal path ("knowledge/fixes.json"), or a chain of literals from the
+ * checkout's root (ROOT / "tools" / "cli"). A chain from another folder (a test's own temporary root / "knowledge") is
+ * not the checkout's file. */
+export function namedPaths(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/["']([\w.\-]+(?:\/[\w.\-*]+)+)["']/g)) out.add(m[1].replace(/\/[^/]*\*.*$/, ""));
+  for (const m of text.matchAll(/\bROOT\s*((?:\/\s*["'][\w.\-*/]+["']\s*)+)/g)) {
+    const joined = [...m[1].matchAll(/["']([^"']+)["']/g)].map((x) => x[1]).join("/");
+    out.add(joined.replace(/\/?[^/]*\*.*$/, ""));
+  }
+  return [...out].filter(Boolean);
+}
+
+let readsCache: Map<string, Set<string>> | null = null;
+/** What each python test reads: itself, the bench modules it imports (followed), and the files and folders the test itself
+ * names. A path only an imported module names is not followed: bench/exposure.py names knowledge/fixes.json among the
+ * inputs of its cache keys, and following it ran the 20 s scoreboard test for every rule edit. */
+export function pythonReads(): Map<string, Set<string>> {
+  if (readsCache) return readsCache;
+  const files = new Set(gitFiles());
+  const folders = new Set<string>();
+  for (const f of files) for (let i = f.indexOf("/"); i > 0; i = f.indexOf("/", i + 1)) folders.add(f.slice(0, i));
+  readsCache = new Map();
+  for (const test of pythonTests()) {
+    const reads = new Set<string>();
+    const open = [test];
+    while (open.length) {
+      const file = open.pop()!;
+      if (reads.has(file)) continue;
+      reads.add(file);
+      open.push(...pythonImports(file));
+      if (file !== test) continue;
+      for (const path of namedPaths(read(file))) {
+        if (files.has(path)) reads.add(path);
+        else if (folders.has(path)) reads.add(path + "/");
+      }
+    }
+    readsCache.set(test, reads);
+  }
+  return readsCache;
+}
+
+/** The python tests that read file. A python test is read only by itself: a test that names its folder (to import from
+ * it, or to read its modules) does not run another test. */
+function readers(file: string): string[] {
+  const test = /(^|\/)test_[^/]*\.py$/.test(file);
+  const out: string[] = [];
+  for (const [t, reads] of pythonReads()) {
+    if (test ? t === file : reads.has(file) || [...reads].some((r) => r.endsWith("/") && file.startsWith(r))) out.push(t);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------- choosing
+
+function emptyPlan(): Plan {
+  return { checks: new Set(), suites: new Set(), jarTests: new Set(), python: new Set(), why: [] };
+}
+
+function addAll<T>(into: Set<T> | "all", items: Iterable<T>): Set<T> | "all" {
+  if (into === "all") return into;
+  for (const i of items) into.add(i);
+  return into;
+}
+
+/** Every check of names, every part. */
+export function everything(names: string[]): Plan {
+  return { checks: new Set(names), suites: "all", jarTests: "all", python: "all", why: [] };
+}
+
+const javaClass = (path: string) => basename(path, ".java");
+
+/** The checks of names that changed files can affect, file by file. */
+export function affected(changed: string[], names: string[]): Plan {
+  if (changed.some((f) => RUNNER.includes(f))) return { ...everything(names), why: [`${changed.find((f) => RUNNER.includes(f))} decides what runs: every check`] };
+  const plan = emptyPlan();
+  const suiteOf = new Map([...suites()].map(([name, main]) => [`tools/tests/${main}.java`, name]));
+  const porterTests = new Set(jarPortTests());
+  const porter = new Set([...porterSources().filter((f) => f.startsWith(PORT + "/")), ...porterTests]);
+  const testSources = walk("tools/tests", (p) => p.endsWith(".java"));
+  const jarWide = () => {
+    for (const n of names) if (CHECKS[n].jar && !CHECKS[n].reads) plan.checks.add(n);
+    plan.suites = "all";
+  };
+  const reads = Object.fromEntries(Object.entries(CHECKS).filter(([, c]) => c.reads).map(([n, c]) => [n, new Set(c.reads!())]));
+  const also = Object.fromEntries(Object.entries(ALSO_READS).map(([n, r]) => [n, new Set(r())]));
+
+  /** Runs what a test file is: a check's, a suite, a porter test or a python test. True when something ran it. */
+  const runTest = (test: string, seen = new Set<string>()): boolean => {
+    if (seen.has(test)) return false;
+    seen.add(test);
+    let found = false;
+    if (porterTests.has(test)) {
+      plan.checks.add("jar-port");
+      plan.jarTests = addAll(plan.jarTests, [test]);
+      found = true;
+    }
+    const suite = suiteOf.get(test);
+    if (suite) {
+      plan.checks.add("self-test");
+      plan.suites = addAll(plan.suites, [suite]);
+      found = true;
+    }
+    for (const [n, c] of Object.entries(CHECKS)) if (c.tests?.includes(test) && names.includes(n)) (plan.checks.add(n), (found = true));
+    if (/(^|\/)test_[^/]*\.py$/.test(test) && !test.endsWith("test_fingerprint.py")) {
+      plan.python = addAll(plan.python, [test]);
+      found = true;
+    }
+    if (test.startsWith("tools/tests/")) {
+      // A class other tests use (JarPortTest's expect, PackCheckFixtures): the tests that name it.
+      const word = new RegExp(`\\b${javaClass(test)}\\b`);
+      for (const other of testSources) if (other !== test && word.test(read(other))) found = runTest(other, seen) || found;
+    }
+    return found;
+  };
+
+  for (const f of changed) {
+    const before = plan.why.length;
+    const py = readers(f);
+    if (py.length) {
+      for (const t of py) runTest(t);
+      plan.why.push(`${f}: ${py.length} python test(s) read it`);
+    }
+    for (const [n, r] of Object.entries(reads)) if (names.includes(n) && r.has(f) && n !== "jar-port") (plan.checks.add(n), plan.why.push(`${f}: ${n} compiles or reads it`));
+    for (const [n, r] of Object.entries(also)) if (names.includes(n) && r.has(f)) (plan.checks.add(n), plan.why.push(`${f}: ${n} reads it`));
+    if (f.startsWith("tools/tests/") && f.endsWith(".java")) {
+      if (!runTest(f)) {
+        // Named by no check: self-test compiles every file of tools/tests on its source path.
+        plan.checks.add("self-test");
+        plan.suites = "all";
+        plan.why.push(`${f}: no check names it; every self-test suite compiles with tools/tests on its source path`);
+      } else plan.why.push(`${f}: runs itself`);
+      continue;
+    }
+    if (/\.py$/.test(f) && runTest(f)) {
+      plan.why.push(`${f}: runs itself`);
+      continue;
+    }
+    if (porter.has(f) || ASM.includes(f) || standinsTestsRead().includes(f)) {
+      plan.checks.add("jar-port");
+      plan.jarTests = "all";
+      if (inJar(f)) (plan.checks.add("self-test"), (plan.suites = addAll(plan.suites, ["port", "port-scaffold", "port-repair"])));
+      plan.why.push(`${f}: the porter: its tests and self-test's port suites`);
+      continue;
+    }
+    if (!inJar(f)) {
+      if (plan.why.length === before) plan.why.push(`${f}: nothing reads it`);
+      continue;
+    }
+    if (!f.endsWith(".java")) {
+      // Data the jar carries: the tests that name its path.
+      const named = testSources.filter((t) => read(t).includes(`"${f}"`) || read(t).includes(`/${f}"`));
+      let found = false;
+      for (const t of named) found = runTest(t) || found;
+      if (found || py.length) {
+        plan.why.push(`${f}: ${named.map(javaClass).join(", ") || "no java test"} name it`);
+        continue;
+      }
+    }
+    jarWide();
+    plan.why.push(`${f}: code or data the jar carries, which no test names: every check of the jar`);
+  }
+  if (plan.python === "all" || plan.python.size) plan.checks.add("python");
+  for (const n of [...plan.checks]) if (!names.includes(n)) plan.checks.delete(n);
+  return plan;
+}
+
+/** Whether the run can use the checkout's code for self-test instead of a jar built first: no code the jar carries changed. */
+export function selfTestFromSource(changed: string[] | null, plan: Plan): boolean {
+  if (changed === null) return false;
+  if ([...plan.checks].some((n) => n !== "self-test" && CHECKS[n].jar)) return false;
+  return !changed.some((f) => inJar(f) && f.endsWith(".java") && !f.startsWith("tools/tests/"));
+}
+
+/** Files this branch changed against base (else where it left origin/main), committed, staged, unstaged or new; null
+ * without git or when base is not there. */
+export function changedFiles(base?: string, root = ROOT): string[] | null {
+  const git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  base ??= git("merge-base", "HEAD", "origin/main").stdout.toString().trim();
+  if (!base || git("rev-parse", "--verify", "--quiet", base + "^{commit}").exitCode !== 0) return null;
+  const listed = git("diff", "--no-renames", "--name-only", base).stdout.toString().split("\n");
+  const fresh = git("ls-files", "--others", "--exclude-standard").stdout.toString().split("\n");
+  return [...new Set([...listed, ...fresh].map((s) => s.trim()).filter(Boolean))].sort();
+}
+
+// ---------------------------------------------------------------------------------------------- running
+
+type Result = { line: string; ok: boolean };
+
+async function execute(name: string, command: Command): Promise<Result> {
+  const started = performance.now();
+  let proc;
+  try {
+    proc = Bun.spawn(command.argv, { cwd: ROOT, env: { ...process.env, ...command.env }, stdout: "pipe", stderr: "pipe" });
+  } catch (error) {
+    return { line: `FAIL ${name}: ${command.argv[0]} could not start: ${error}`, ok: false };
+  }
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const took = ((performance.now() - started) / 1000).toFixed(0);
+  const shown = command.argv.join(" ");
+  if (code !== 0) return { line: `FAIL ${name} (${took} s): ${shown}\n${out.slice(-4000)}${err.slice(-4000)}`, ok: false };
+  const last = out.trim().split(/\r?\n/).pop()?.slice(0, 160) ?? "";
+  return { line: `ok   ${name} (${took} s): ${shown.slice(-90)}  ${last.startsWith("{") ? "" : last}`, ok: true };
+}
+
+async function runCheck(name: string, plan: Plan, fromSource: boolean): Promise<Result> {
+  const started = performance.now();
+  const lines: string[] = [];
+  let ok = true;
+  try {
+    for (const step of await CHECKS[name].steps(plan, fromSource)) {
+      const results = "together" in step ? await Promise.all(step.together.map((c) => execute(name, c))) : [await execute(name, step)];
+      lines.push(...results.map((r) => r.line));
+      if (!results.every((r) => r.ok)) {
+        ok = false;
+        // A failed compile stops the check: its tests cannot run.
+        if (!("together" in step) && basename(step.argv[0]).startsWith("javac")) break;
+      }
+    }
+  } catch (error) {
+    lines.push(`FAIL ${name}: ${error instanceof Error ? error.message : error}`);
+    ok = false;
+  }
+  lines.push(`${ok ? "ok  " : "FAIL"} ${name} done in ${((performance.now() - started) / 1000).toFixed(0)} s`);
+  return { line: lines.join("\n"), ok };
+}
+
+/** Whether the demo mod's Gradle wrapper distribution is unpacked in this user's Gradle home. */
+function gradleUnpacked(): boolean {
+  const props = readFileSync(join(ROOT, FIXTURE, "gradle/wrapper/gradle-wrapper.properties"), "utf8");
+  const url = props.match(/distributionUrl=(.*)/)?.[1]?.replaceAll("\\:", ":").trim() ?? "";
+  const dist = join(process.env.GRADLE_USER_HOME ?? join(homedir(), ".gradle"), "wrapper", "dists", basename(url).replace(/\.zip$/, ""));
+  return existsSync(dist) && readdirSync(dist).some((hash) => readdirSync(join(dist, hash)).some((f) => f.endsWith(".ok")));
+}
+
+async function stopFixtureDaemons() {
+  const checks = join(ROOT, ".runs", "checks");
+  if (!existsSync(checks) || !existsSync(join(ROOT, JAR))) return;
+  const copies = readdirSync(checks).map((c) => join(checks, c, "prism-lab")).filter((c) => existsSync(join(c, ".mmt", "portable", "gradle-daemons")));
+  await Promise.all(copies.map((c) => Bun.spawn(java(["-jar", JAR, "game-stop", "--root", c, "--json"]), { cwd: ROOT, stdout: "ignore", stderr: "ignore" }).exited));
+}
+
+/** Runs package first, alone, then the other checks side by side, printing each check's block whole; the failed names. */
+async function runAll(names: string[], plan: Plan, fromSource: boolean): Promise<string[]> {
+  const failed: string[] = [];
+  const one = async (name: string) => {
+    const result = await runCheck(name, plan, fromSource);
+    console.log(result.line);
+    if (!result.ok) failed.push(name);
+    return result.ok;
+  };
+  let rest = names.filter((n) => n !== "package");
+  if (names.includes("package") && !(await one("package"))) {
+    const jar = rest.filter((n) => CHECKS[n].jar && !(n === "self-test" && fromSource));
+    if (jar.length) console.log(`FAIL not run, as package failed: ${jar.join(", ")}`);
+    failed.push(...jar);
+    rest = rest.filter((n) => !jar.includes(n));
+  }
+  const gradle = GRADLE.filter((n) => rest.includes(n));
+  const lanes: string[][] = rest.filter((n) => !gradle.slice(1).includes(n)).map((n) => (gradle.length && n === gradle[0] ? gradle : [n]));
+  // On a machine whose Gradle wrapper is not unpacked yet, one Gradle check unpacks it before the others start:
+  // two at once failed unpacking the same zip on Windows ("another program has it open"). Prefer build-setup (~10 s).
+  const leader = (["build-setup", "fast", "fastlane-isolation"].find((n) => rest.includes(n)) ??
+    lanes.flat().find((n) => STARTS_GRADLE.has(n)));
+  let unpack = () => {};
+  const unpacked = !leader || gradleUnpacked() ? Promise.resolve() : new Promise<void>((done) => (unpack = done));
+  await Promise.all(lanes.map(async (lane) => {
+    for (const n of lane) {
+      if (STARTS_GRADLE.has(n) && n !== leader) await unpacked;
+      await one(n);
+      if (n === leader) unpack();
+    }
+  }));
+  return names.filter((n) => failed.includes(n));
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const args = { only: "", all: false, base: "", list: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--only") args.only = argv[++i] ?? "";
+    else if (a === "--base") args.base = argv[++i] ?? "";
+    else if (a === "--all") args.all = true;
+    else if (a === "--list") args.list = true;
+    else if (a === "-h" || a === "--help") {
+      console.log(readFileSync(import.meta.path, "utf8").match(/\/\*\*([\s\S]*?)\*\//)![1].replace(/^ \* ?/gm, ""));
+      return 0;
+    } else {
+      console.error(`Unknown argument ${a}; --help lists them`);
+      return 2;
+    }
+  }
+  const here = WINDOWS ? "nt" : "posix";
+  let names = Object.entries(CHECKS).filter(([, c]) => !c.systems || c.systems.includes(here)).map(([n]) => n);
+  if (args.list) {
+    console.log(names.join("\n"));
+    return 0;
+  }
+  let plan = everything(names);
+  if (args.only) {
+    const wanted = args.only.split(",").map((s) => s.trim());
+    const unknown = wanted.filter((w) => !(w in CHECKS));
+    if (unknown.length) {
+      console.error(`No check ${unknown.join(", ")}. Checks: ${Object.keys(CHECKS).join(", ")}`);
+      return 2;
+    }
+    if (wanted.some((w) => CHECKS[w].jar) && !wanted.includes("package")) wanted.unshift("package");
+    names = names.filter((n) => wanted.includes(n));
+    plan = everything(names);
+  }
+  const changed = args.only || args.all || (process.env.CI && !args.base) ? null : changedFiles(args.base || undefined);
+  if (args.base && changed === null && !(args.only || args.all)) console.log(`${args.base} is not a commit here: running every check`);
+  let fromSource = false;
+  if (changed !== null) {
+    plan = affected(changed, names);
+    fromSource = selfTestFromSource(changed, plan);
+    if ([...plan.checks].some((n) => CHECKS[n].jar && !(n === "self-test" && fromSource))) plan.checks.add("package");
+    names = names.filter((n) => plan.checks.has(n));
+    const parts = [
+      plan.suites !== "all" && plan.checks.has("self-test") ? `self-test: ${[...plan.suites].join(", ")}${fromSource ? ", from the checkout" : ""}` : "",
+      plan.jarTests !== "all" && plan.checks.has("jar-port") ? `jar-port: ${[...plan.jarTests].map(javaClass).join(", ")}` : "",
+      plan.python !== "all" && plan.checks.has("python") ? `python: ${[...plan.python].map((p) => basename(p)).join(", ")}` : "",
+    ].filter(Boolean);
+    console.log(`${changed.length} files changed against ${args.base || "origin/main"}: running ${names.join(", ") || "nothing"}` +
+      (parts.length ? ` (${parts.join("; ")})` : "") + "; --all runs every check");
+    for (const why of plan.why.slice(0, 12)) console.log(`  ${why}`);
+    if (plan.why.length > 12) console.log(`  ... and ${plan.why.length - 12} more`);
+  }
+  const started = performance.now();
+  let failed: string[];
+  try {
+    failed = await runAll(names, plan, fromSource);
+  } finally {
+    // Only the checks that build a copy of the demo mod leave its Gradle daemons running.
+    if (names.some((n) => GRADLE.includes(n) || n === "hidden-window")) await stopFixtureDaemons();
+  }
+  console.log(`${names.length - failed.length} of ${names.length} checks passed in ${((performance.now() - started) / 1000).toFixed(0)} s` +
+    (failed.length ? `; failed: ${failed.join(", ")}` : ""));
+  return failed.length ? 1 : 0;
+}
+
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

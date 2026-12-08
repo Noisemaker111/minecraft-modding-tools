@@ -13,7 +13,7 @@ import org.objectweb.asm.*;
  * Slime and Magma went in 2.0, and Arena's methods that took either take their shared parent Cube: a type two old classes
  * now go through is not where either went, so neither is linked to it.
  *
- *   java -cp asm.jar:CLASSES GameSignatureClassesTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameSignatureClassesTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameSignatureClassesTest {
 
@@ -79,7 +79,7 @@ final class GameSignatureClassesTest {
         }
         JarPortTest.expect(got.equals("56"), "the mod's calls on the texture run on the new game through the interface: " + got);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-signature-classes: 3 checks passed");
     }

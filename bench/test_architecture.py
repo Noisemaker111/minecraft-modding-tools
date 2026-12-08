@@ -1,6 +1,6 @@
 """The porter's sources are listed in one place: no other code names a file under tools/port.
 
-    python bench/test_architecture.py    (run by bench/run_tests.py)
+    python bench/test_architecture.py    (run by bench/run-tests.ts)
 
 A file under tools/port is compiled, shipped and hashed by being there: bench/port_tools.py lists the folder for the
 checks and the scoreboard, tools/cli/JavaTools.java (portSources) for mmt. Nine hand-kept copies of that list came

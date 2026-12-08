@@ -1,6 +1,6 @@
 """No new copied code in the tools: fails when a file holds more copied lines than bench/copies.json records for it.
 
-    python bench/copies.py            the check (bench/run_tests.py runs it as "copies")
+    python bench/copies.py            the check (bench/run-tests.ts runs it as "copies")
     python bench/copies.py --update   after merging copies: records the lower counts (it never records more)
 
 jscpd finds the copies (.jscpd.json: runs of 70 tokens or more that appear twice in tools/ and bench/). A copy is two

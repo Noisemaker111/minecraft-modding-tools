@@ -23,8 +23,11 @@ def check(ok, what):
 
 
 def child(code):
-    """A child Python that runs code once a line arrives on its stdin, so the test decides when it acts."""
-    return subprocess.Popen([sys.executable, "-c", "import sys, time, os\nsys.stdin.readline()\n" + code], stdin=subprocess.PIPE, text=True)
+    """A child Python already past startup, waiting on stdin so the test decides when it acts."""
+    p = subprocess.Popen([sys.executable, "-c", "import sys, time, os\nprint('ready', flush=True)\nsys.stdin.readline()\n" + code],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    p.stdout.readline()
+    return p
 
 
 def go(p):
@@ -62,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(events.alive(stays.pid) and events.alive(ends.pid), "running children are alive")
     go(ends)
     started = time.monotonic()
-    left = events.exited([stays.pid, ends.pid], 0.5)
+    left = events.exited([stays.pid, ends.pid], 1.5)
     check(left == [stays.pid], f"exited names the process still running and not the one that ended: {left}")
     check(not events.alive(ends.pid), "an ended child not yet reaped is not alive")
     stays.stdin.close()  # its readline ends, then the one it runs, and it ends

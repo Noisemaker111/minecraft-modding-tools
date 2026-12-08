@@ -19,7 +19,7 @@ final class JarPortMetadataTest {
         neoforgeForward(scratch);
         if (failures > 0) {
             System.out.println(failures + " metadata checks failed");
-            System.exit(1);
+            throw new AssertionError(failures + " check(s) failed");
         }
         System.out.println("metadata checks passed");
     }

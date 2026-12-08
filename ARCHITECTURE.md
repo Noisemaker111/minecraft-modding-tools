@@ -20,9 +20,9 @@ size: there is no line limit anywhere.
 | A build system or loader a port retargets | the `Target*.java` for it in `tools/cli/target/` | same |
 | A game probe or a version layer of one | its folder under `tools/` (`packcheck/game/VERSION/`, `mixincheck/`, …) | the package ships those folders whole |
 | A self-test suite | a class in `tools/tests/` and one line in `Installation.SUITES` | the package ships each suite and every file it names |
-| A porter test | `tools/tests/JarPort*Test.java` (or `Game*`, `ModNames*`, `SourceAnswers*`) | `bench/run_tests.py` finds them by name |
+| A porter test | `tools/tests/JarPort*Test.java` (or `Game*`, `ModNames*`, `SourceAnswers*`) | `bench/run-tests.ts` finds them by name |
 | A scoreboard number or table | the module for it in `bench/portboard/` (`board`, `anyversion`, `gameload`, …) | `bench/exposure.py` holds only the commands |
-| An offline check | `bench/test_*.py`, or an entry in `bench/run_tests.py` | the python check runs every `bench/**/test_*.py` |
+| An offline check | `bench/test_*.py` or `bench/*.test.ts`, or an entry in `bench/run-tests.ts` | a run picks each test when it or a file it reads changed |
 
 ## The porter: `tools/port`
 
@@ -44,7 +44,7 @@ kind of thing (`final class MixinPoints { final JarPort port; … }`), and the h
 
 ## What keeps it this way
 
-`python bench/run_tests.py` (what CI runs) fails with what to do instead when:
+`bun bench/run-tests.ts` (what CI runs) fails with what to do instead when:
 
 - code is copied: `bench/copies.py` runs jscpd and fails on a file with more copied lines than `bench/copies.json` records. Merging a copy lowers the record.
 - a second list of the porter's sources appears: `bench/test_architecture.py`.

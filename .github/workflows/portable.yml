@@ -1,13 +1,13 @@
 name: CI
-# The checks every pull request must pass (both are required on main): bench/run_tests.py on Linux and on Windows.
-# The list of checks lives in bench/run_tests.py, not here. Server, plugin and Stonecutter checks are in integration.yml; heavy jobs (pack sweep, port
+# The checks every pull request must pass (both are required on main): bun bench/run-tests.ts on Linux and on Windows.
+# The list of checks lives in bench/run-tests.ts, not here. Server, plugin and Stonecutter checks are in integration.yml; heavy jobs (pack sweep, port
 # board, perf A/B) are dispatched from cloud-*.yml with tools/cloud-run. No macOS: the code is not macOS-specific and
 # its JFR sampling flaked (29 of 69 runs).
 #
-# Each job runs the checks the pull request's changes can affect (bench/run_tests.py --base HEAD^1: anything the jar carries
-# runs every jar check; a porter-only change runs the porter's; docs and bench scripts run the python checks), and every
-# check when run by hand. A pull request pays for this once. A draft's pushes start no job (the agent proves each commit on its own machine with
-# python bench/run_tests.py, which picks the checks the change can affect); marking it ready starts both jobs, and a push
+# Each job runs the checks the pull request's changes can affect, file by file (bun bench/run-tests.ts --base HEAD^1: a
+# test file runs itself, a data file the tests that name it, the porter its tests, other code the jar carries every jar
+# check, a doc nothing), and every check when run by hand. A draft's pushes start no job (the agent proves each commit on
+# its own machine with bun bench/run-tests.ts, which picks the same way); marking it ready starts both jobs, and a push
 # to a ready pull request starts them again. Each job's name is an expression, so that a draft's skipped job is never
 # listed as "linux" or "windows": GitHub counts a skipped job as passed, those two names are what main requires, and it
 # lists a skipped job under the expression's own text (seen on #225).
@@ -55,6 +55,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2
       - name: Gradle and JDK caches
         id: cache
         uses: actions/cache/restore@v4
@@ -68,7 +69,7 @@ jobs:
           key: ci-${{ runner.os }}-${{ hashFiles('fixtures/prism-lab/build.gradle', 'fixtures/prism-lab/settings.gradle', 'fixtures/prism-lab/gradle.properties', 'fixtures/prism-lab/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: ci-${{ runner.os }}-
       - name: Offline checks
-        run: python bench/run_tests.py ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
+        run: bun bench/run-tests.ts ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
       - name: Stop Gradle before the cache save
         if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         run: pkill -f GradleDaemon || true
@@ -110,6 +111,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2
       - name: Gradle and JDK caches
         id: cache
         uses: actions/cache/restore@v4
@@ -124,7 +126,7 @@ jobs:
           restore-keys: ci-${{ runner.os }}-
       - name: Offline checks
         working-directory: portable workspace
-        run: python bench/run_tests.py ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
+        run: bun bench/run-tests.ts ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
       - name: Stop Java so Windows can read its cache locks
         if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         shell: pwsh

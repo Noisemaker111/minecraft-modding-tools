@@ -64,7 +64,7 @@ final class JarPortEveryStartTest {
             "a game class neither release has, in a @Mod class's constructor, holds the mod back: " + neo);
 
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("jar-port: classes a mod needs on every start checked");
     }

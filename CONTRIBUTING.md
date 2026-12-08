@@ -52,14 +52,12 @@ In November 2026 the method for porting, converting and pack speed was each work
 chat and in draft PRs that stayed open for days, so `main` went on teaching the method that had just been replaced
 and every new session started from it. These four steps keep that from happening.
 
-1. **Pick a roadmap step.** Take the goal's `doing` step, or its first `next`, and continue its open PR: a new
-   session or agent pushes to that branch, it doesn't open another. Work that has no step gets one first, in the same
-   PR. A step names its finish line before the work starts: one number, the value that ends the step, and the result
-   that would prove the method wrong. A step is a line of work (the learner, stand-ins, mixins), not one type of
-   break: between 2026-11-19 and 11-21 every type became its own step and PR (59 porting steps, 60 PRs in three
-   days), and each PR paid again for review, rebase, game proof and three to six full sweeps, for about one more mod
-   linking each. Several agents can push to one step's branch when they edit different files (stand-ins for
-   different updates); `git pull --rebase` before each push.
+1. **Pick a goal and its step.** Take the goal's `doing` step, or its first `next`. A step names its finish line
+   before the work starts: one number, the value that ends it, and the result that would prove the method wrong. A
+   step is a line of work (the learner, stand-ins, mixins), not one type of break. A goal is one branch and one PR,
+   however many steps it takes: 247 PRs in 13 days (to 2026-12-08), one per step and often one per type of break,
+   each paid again for review, rebase, CI and sweeps. Every session or agent on the goal pushes to its branch (`git
+   pull --rebase` before each push) and never opens another PR.
 2. **Follow the goal's workflow.** Each kind of work has one written workflow, and it is the current method:
 
    | Work | Workflow | Whole-goal number |
@@ -79,10 +77,9 @@ and every new session started from it. These four steps keep that from happening
    is the unit of work, checked in minutes without porting or converting a mod; the sweep over our own corpus is
    the proof at the end of a PR, never what chooses the work. The third hand fix of the same kind still means stop
    and find what produces them.
-4. **Land it at the finish line.** One step is one PR. When the number reaches the finish line and is proven, merge.
-   The same PR marks the step done in its file (`python bench/record.py step ID done`), records the number, names the next step, and updates
-   the workflow if the method changed, so `main` always holds the current method. A PR open for more than a few days
-   had its finish line too far away: land what is proven and make the rest the next step.
+4. **Land it when the goal is proven.** The thread that owns the goal merges its own PR when CI is green. The same PR
+   marks each finished step done in its file (`python bench/record.py step ID done`), records the number, names the
+   next step, and updates the workflow if the method changed, so `main` always holds the current method.
 
 ## What every change is for: compounding tooling
 
@@ -111,9 +108,9 @@ only helps the mod it was made on is a partial result: say so, and say what woul
 
 ## Making a change
 
-- **One roadmap step, one PR.** Not a string of PRs along the way, and not one PR that never ends. Open it as a
-  draft once there is a real result, push every commit of that step to it, from every session and agent on the
-  step, and merge when its finish line is met and proven. A tool you built along the way belongs in the same PR as the work that needed it.
+- **One goal, one PR.** Not a PR per step or per type of break along the way. Push every commit of the goal to it,
+  from every session and agent on the goal; the owning thread merges it when it is proven and green. A tool you built
+  along the way belongs in the same PR as the work that needed it.
 - **Title it like a line in the release notes, because it becomes one.** Say what a user can now do, in plain words,
   under about 50 characters: "Diorama builds maps 2-3x faster", "Convert more Fabric mods to NeoForge".
   - No round or batch numbers.
@@ -121,17 +118,20 @@ only helps the mod it was made on is a partial result: say so, and say what woul
   - No tool or class names ("bridge mirrors", "store gate", "yarn").
 
   Numbers and details go in the description.
-- Use the PR template. It keeps the latest state only (step, approach, number now); a description that grows a new
-  "update" section each day is a log nobody can steer by. Its **Carries over** line says what the next mod gets for
-  free from your work.
-- Prove it the way a user would see it, at the smallest real scope. `AGENTS.md` has the commands. A port is proven by
-  the PR's Port check on GitHub's runners, which ports only what the change can move, with the PR and with its base,
-  and fails when a mod that linked stops; it starts no game and no PR waits on one (starting freed mods held pull
-  requests for 26 minutes and more a push), and Minecraft is never started on the maintainer's PC, which many agents
-  share; locally you edit, compile and run the offline checks, and `exposure.py jars` compares with main's row. A change that can't be run in the
-  game says so plainly instead of claiming it works.
+- Use the PR template: approach, proof, and what users will see change. It keeps the latest state only; a description
+  that grows a new "update" section each day is a log nobody can steer by.
+- Prove it the way a user would see it, at the smallest real scope, in the game when the game is what it changes:
+  in-game proof is the point of this project. `compute run --need cpu -- ./mmt <check> --focus <mod>` runs one mod off
+  the maintainer's PC, which many agents share, and stops it after. A port is proven by `exposure.py jars` against
+  main's row and `start-check` on the ported jars; a branch's real-mod Port check (`port-check.yml`) is started by
+  hand when a porter change needs it, never by every push (it ran 131 times, p90 33 minutes). A change that can't be
+  run in the game says so plainly instead of claiming it works.
 - Keep tests few and meaningful: each proves something users depend on and fails on a wrong answer.
-- A pull request pays for its checks once, and nobody watches them (`gh run watch`, sleeps, polls). While it is a draft its pushes start nothing, so prove each commit on your machine (`python bench/run_tests.py` picks the checks the change can affect). Marking it ready starts every check (Linux, Windows, the Port check, and the server checks when their code changed), and each push to a ready pull request starts them all again: merge main in and mark it ready on the commit to merge (`gh pr ready --undo` before more commits), end the turn, and the coordinator merges it when every check is green. The merge runs nothing again, because main takes only pull requests that are up to date with it. A failed job is re-run alone (`gh run rerun RUN --failed`) once; failing twice, it is real.
+- Prove each commit on your machine with `bun bench/run-tests.ts`, which runs the checks your changed files can affect,
+  file by file (a rule edit: its checks in seconds). A draft's pushes start no CI; a ready pull request's checks
+  (Linux, Windows, and the server checks when their code changed) run the same picks on GitHub. Nobody watches them
+  (`gh run watch`, sleeps, polls). A failed job is re-run alone (`gh run rerun RUN --failed`) once; failing twice, it
+  is real.
 - A setup or tooling trap you solved goes in `KNOWN_ISSUES.md`.
 
 ## Releases

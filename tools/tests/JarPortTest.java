@@ -103,10 +103,10 @@ public final class JarPortTest {
         finish("JarPortTest");
     }
 
-    /** Ends a test class's main: exit 1 when any check failed. */
+    /** Ends a test class's main: throws when any check failed, so it exits 1 run alone and fails alone in TestMains. */
     static void finish(String name) {
         if (failures > 0) {
-            System.exit(1);
+            throw new AssertionError(failures + " check(s) failed");
         }
         System.out.println(name + ": checks passed");
     }

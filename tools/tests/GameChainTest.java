@@ -11,7 +11,7 @@ import org.objectweb.asm.*;
  * the game's Vec to a library class org.lib.Vec whose set(FFF) returns the vector. Refused: a pair whose second call's
  * argument the new code leaves out. A mod ported with what was learned runs on this JVM against 2.0 and the library.
  *
- *   java -cp asm.jar:CLASSES GameChainTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameChainTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameChainTest {
 
@@ -58,7 +58,7 @@ final class GameChainTest {
         String trace = run(a, b, map, newGame, library);
         JarPortTest.expect(trace.equals("begin7v1.0drawn|4.0"), "the mod's getBuilder/begin/vertex/end and Vec run on 2.0 and the library: " + trace);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-chain: 7 checks passed");
     }

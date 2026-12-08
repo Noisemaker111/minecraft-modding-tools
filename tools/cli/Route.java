@@ -135,7 +135,11 @@ final class Route {
     static Route plan(Path harness, String from, String to) throws IOException {
         Path index = index(harness);
         if (!Files.isRegularFile(index)) return null;
-        var data = Json.read(index);
+        return plan(Json.read(index), from, to);
+    }
+
+    /** The route through an index already read: a caller planning many routes reads the 760 KB index once, not per route. */
+    static Route plan(Map<String, Object> data, String from, String to) {
         List<String> all = new ArrayList<>();
         for (Object item : Json.array(data.get("versions"))) all.add(String.valueOf(Json.object(item).get("id")));
         int i = all.indexOf(from), j = all.indexOf(to);

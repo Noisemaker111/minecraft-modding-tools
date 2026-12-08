@@ -23,7 +23,7 @@ final class JarPortLoaderTest {
         srg();
         if (failures > 0) {
             System.out.println(failures + " loader checks failed");
-            System.exit(1);
+            throw new AssertionError(failures + " check(s) failed");
         }
         System.out.println("loader checks passed");
     }

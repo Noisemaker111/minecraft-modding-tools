@@ -19,7 +19,7 @@ import org.objectweb.asm.*;
  *   class, every class; and a library class that does extend the release's is refused, since that is what the first rests on;
  * - Mojang's mappings parse the same with and without ProGuard's source line numbers.
  *
- *   java -cp asm.jar:CLASSES GameDeclaredTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameDeclaredTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameDeclaredTest {
 
@@ -35,7 +35,7 @@ final class GameDeclaredTest {
         under(scratch);
         mappings();
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-declared: " + checks + " checks passed");
     }

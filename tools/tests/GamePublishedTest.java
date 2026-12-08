@@ -11,7 +11,7 @@ import org.objectweb.asm.*;
  * class it does not rename (relative name on the page) is linked too, and so is a rename whose old name another renamed
  * class took (FabricServerRecipeManager -> FabricRecipeManager, whose old class became FabricRecipeAccess).
  *
- *   java -cp asm.jar:CLASSES GamePublishedTest   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GamePublishedTest   (in the jar-port check of bench/run-tests.ts)
  */
 final class GamePublishedTest {
 
@@ -71,7 +71,7 @@ final class GamePublishedTest {
         JarPortTest.expect(linked(chain, RECIPES + "FabricRecipeManager", RECIPES + "FabricRecipeAccess"), "a renamed class whose old name another class took is linked to its new name");
         JarPortTest.expect(linked(chain, RECIPES + "FabricServerRecipeManager", RECIPES + "FabricRecipeManager"), "the class that took the old name is linked to it");
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-published: 10 checks passed");
     }

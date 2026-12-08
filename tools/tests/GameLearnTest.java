@@ -12,7 +12,7 @@ import org.objectweb.asm.*;
  * parameter, and reads jumping once. Spawner.create(String) became create(String, Reason) and the game passes another
  * Reason at each of its two uses, so nothing may be learned for it.
  *
- *   java -cp asm.jar:CLASSES GameLearnTest SCRATCH   (run by JarPortTest's check in bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameLearnTest SCRATCH   (run by JarPortTest's check in bench/run-tests.ts)
  */
 final class GameLearnTest {
 
@@ -71,7 +71,7 @@ final class GameLearnTest {
         }
         JarPortTest.expect(kept, "a use with fewer operands passes no literal where it has none, and is read without failing the map");
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-learn: 12 checks passed");
     }
