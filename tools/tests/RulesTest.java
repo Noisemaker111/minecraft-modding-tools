@@ -16,6 +16,8 @@ public final class RulesTest {
         List<String> problems = new ArrayList<>();
         Set<String> ids = new HashSet<>();
         int rules = 0;
+        // Read once: planning each rule's route from the file read it 411 times, 9 of the check's 9.2 s.
+        var index = Json.read(Route.index(home));
         for (Object item : Json.array(Json.read(home.resolve("knowledge/fixes.json")).get("rules"))) {
             var rule = Json.object(item);
             String id = Json.text(rule, "id", "");
@@ -73,7 +75,7 @@ public final class RulesTest {
             if (range.length != 2) {
                 problems.add(id + ": jump \"" + jump + "\" is not FROM -> TO");
             } else {
-                Route route = Route.plan(home, range[0], range[1]);
+                Route route = Route.plan(index, range[0], range[1]);
                 if (route == null || route.stepsCovered(jump, jump.contains("yarn") ? "yarn" : "mojmap").isEmpty()) {
                     problems.add(id + ": no route on the porting map runs jump \"" + jump + "\"");
                 }

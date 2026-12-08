@@ -44,6 +44,6 @@ network namespace with no interface (`unshare`) where a user may make one; elsew
 The probe (`tools/packcheck/MmtPackProbe.java`) is loader-neutral, written in Mojang names, and reaches the
 loader only by reflection; keep loader code out of it and its game layers.
 
-Offline: `python bench/run_tests.py --only self-test`. In game, locally, before merge: `pack-check --pack PACK --focus
+Offline: `bun bench/run-tests.ts --only self-test`. In game, locally, before merge: `pack-check --pack PACK --focus
 MODID [--fix]` starts one mod and its required mods on the real server (a repair is proven when the repaired server
 makes a world, reopens it and has no problem the shipped one lacks). Every pack at once: `tools/cloud-run packs`.

@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIX = ROOT / "bench" / "fingerprint-fixtures"
-# The packaged jar when given (bench/run_tests.py passes it), as users get it; else this checkout's launcher.
+# The packaged jar when given (bench/run-tests.ts passes it), as users get it; else this checkout's launcher.
 MMT = ["java", "-jar", str((ROOT / sys.argv[1]).resolve())] if len(sys.argv) > 1 else [str(ROOT / ("mmt.cmd" if os.name == "nt" else "mmt"))]
 checks = 0
 

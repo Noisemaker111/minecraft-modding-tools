@@ -51,7 +51,7 @@ Windows and partly on Linux, not on macOS.
 
 1. A real project someone uses needs it.
 2. It is proven in the game on that project, and a receipt is recorded.
-3. One fixture from it joins the checks CI runs (`bench/run_tests.py`, or `integration.yml` when it needs a server).
+3. One fixture from it joins the checks CI runs (`bench/run-tests.ts`, or `integration.yml` when it needs a server).
 
 Claims follow the table: the README says what has passed, never just "supports X". Loader switches and version ports
 are separate claims. A move between a mod and a Paper plugin can only carry server-side code (events, commands,

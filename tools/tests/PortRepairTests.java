@@ -19,6 +19,7 @@ public final class PortRepairTests {
      * turns its test source into the recorded result, and its jump lands on an update a route in that direction crosses.
      */
     static void learnedRuleChecks(Path home) throws Exception {
+        var index = Json.read(Route.index(home)); // once, not once per rule
         int learned = 0;
         Map<String, Map<String, Object>> switches = new HashMap<>();
         for (Object item : Json.array(Json.read(home.resolve("knowledge/fixes.json")).get("rules"))) {
@@ -77,7 +78,7 @@ public final class PortRepairTests {
             );
             String[] range = Json.text(rule, "jump", "").replaceAll("\\(.*", "").trim().split("\\s*->\\s*");
             String names = Json.text(rule, "jump", "").contains("yarn") ? "yarn" : "mojmap";
-            Route route = Route.plan(home, range[0], range[1]);
+            Route route = Route.plan(index, range[0], range[1]);
             if (
                 route == null || route.stepsCovered(Json.text(rule, "jump", ""), names).isEmpty()
             ) throw new AssertionError(id + ": no route " + Json.text(rule, "jump", "") + " runs it");
@@ -100,7 +101,7 @@ public final class PortRepairTests {
                 ).equals(
                     "import com.mojang.blaze3d.opengl.GlStateManager;\nimport com.mojang.blaze3d.platform.NativeImage;\n"
                 ) &&
-                !Route.plan(home, "1.20.1", "1.21.6").stepsCovered(Json.text(rule, "jump", ""), "yarn").isEmpty(),
+                !Route.plan(index, "1.20.1", "1.21.6").stepsCovered(Json.text(rule, "jump", ""), "yarn").isEmpty(),
                 "GlStateManager's 1.21.5 package move is rewritten in yarn and mojmap sources, so javac no longer stops at the import"
             );
         }
@@ -154,7 +155,7 @@ public final class PortRepairTests {
             ) throw new AssertionError(
                 id + ": a silent rule must run on the port across its own update and on no other"
             );
-            Route route = Route.plan(home, range[0], range[1]);
+            Route route = Route.plan(index, range[0], range[1]);
             if (
                 route == null ||
                 route

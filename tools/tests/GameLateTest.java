@@ -11,7 +11,7 @@ import org.objectweb.asm.*;
  * a static field, a getter's result. Where the builder is used before the setter, or the value is an object made right
  * there (making it earlier would make another one), the call stays and is reported.
  *
- *   java -cp asm.jar:CLASSES GameLateTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameLateTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameLateTest {
 
@@ -79,7 +79,7 @@ final class GameLateTest {
         JarPortTest.expect(unlinked.contains("call: net.minecraft.l7.Btn.builder(" + STR + ")" + B) && unlinked.contains("call: net.minecraft.l7.B.initial(" + OBJ + ")" + B),
             "where the builder is used before the setter, or the value is an object made there, the call stays and is reported: " + unlinked);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-late: 5 checks passed");
     }

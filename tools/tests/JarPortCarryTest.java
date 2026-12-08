@@ -17,7 +17,7 @@ import org.objectweb.asm.*;
  *   body stores none, and one whose method string names a signature the old jar lacks (a loader patch) on a method
  *   3.0 dropped, are both reported.
  *
- *   java -cp asm.jar:CLASSES JarPortCarryTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES JarPortCarryTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class JarPortCarryTest {
 
@@ -94,7 +94,7 @@ final class JarPortCarryTest {
         JarPortTest.expect("$0.getIntOr($1, 0)".equals(best) && tally[0] == 4 && tally[1] == 4,
             "a use that passes its own fixed default where most pass one abstains: " + best + " " + Arrays.toString(tally));
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("jar-port carry: 9 checks passed");
     }

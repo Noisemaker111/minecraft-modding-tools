@@ -9,7 +9,7 @@ import org.objectweb.asm.*;
  * switches type). Refused: GL.flush(), which the game replaced in most places, and Buf.copy(), which returns a new Buf, not
  * its receiver. The learned replacements are applied by JarPort to a mod that then runs on this JVM against 2.0.
  *
- *   java -cp asm.jar:CLASSES GameRemovedTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameRemovedTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameRemovedTest {
 
@@ -51,7 +51,7 @@ final class GameRemovedTest {
         JarPortTest.expect(trace.equals("v1.0c5|texsay:n4|mut:hi|mut:yo"),
             "endVertex and disableTexture are dropped with their receiver's chain and arguments still run, new Text and Text::new become Mut.literal, on the JVM: " + trace);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-removed: 10 checks passed");
     }

@@ -9,7 +9,7 @@ import org.objectweb.asm.*;
  * that rewrite from the two bodies; JarPort applies it in a mod screen whose render moved to the Graphics, and in a static
  * helper that render passes its pose to; the ported mod runs on this JVM against 2.0's classes.
  *
- *   java -cp asm.jar:CLASSES GameRetypedTest SCRATCH   (run by bench/run_tests.py's jar-port check)
+ *   java -cp asm.jar:CLASSES GameRetypedTest SCRATCH   (run by bench/run-tests.ts's jar-port check)
  */
 final class GameRetypedTest {
 
@@ -74,7 +74,7 @@ final class GameRetypedTest {
         JarPortTest.expect(trace.equals("draw:hi,7,3,9,false;draw:lo,8,4,1,false;draw:si,5,6,2,false;"),
             "the game's render(graphics, 7) reaches the mod, whose calls draw on that graphics with the mod's font, text, positions and color: " + trace);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-retyped: 4 checks passed");
     }

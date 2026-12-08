@@ -1,17 +1,8 @@
-**Step and finish line:** the roadmap step (`coverage/roadmap/goal-N/NNN-ID.json`), its number today, and the number that ends
-this PR.
+**Approach:** the method, the numbers it moves (before → after), and the next step.
 
-**Approach:** the method and why it finishes the whole step, not only the next case. What result would prove it
-wrong.
+**Proof:** what shows it works, the way a user would see it: the in-game run (command and receipt), CI, or a linked
+cloud run. "Not tested" is not a result.
 
-**What works now that didn't:** one sentence. Before: what the user saw. After: what they see now.
+**User-visible changes:** every change a user will notice, small ones too.
 
-**Proof:** CI on this PR (porting: its Port check, with a `Port check: LOADER:FROM:TO [mods=SLUG,...] [type=TEXT]`
-line here naming the ports; a port needs no game start), plus, for other work, the in-game run that proved it (command and receipt). "Not tested in-game" or "saved for the cloud" is not a result there.
-
-**Carries over:** what the next mod, of any kind, gets for free from this work: a general perf pattern, a tool or
-generator, a faster loop, or a workflow update. A win that only helps the mod it was made on is half a result.
-
-**Not covered:** what this doesn't handle or wasn't checked.
-
-<!-- One roadmap step, one PR: push every commit of the step here and merge at its finish line with every check green. Keep the latest state only, on one screen; rewrite sections instead of adding dated updates. -->
+<!-- One goal, one PR: every commit of the goal goes here, and the owning thread merges it when green. Keep the latest state only; rewrite sections instead of adding dated updates. -->
