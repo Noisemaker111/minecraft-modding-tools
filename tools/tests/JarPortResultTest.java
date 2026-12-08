@@ -16,7 +16,7 @@ final class JarPortResultTest {
     public static void main(String[] args) throws Exception {
         check(Path.of(args.length > 0 ? args[0] : ".runs/result-test"));
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("jar-port: call results checked");
     }

@@ -4,7 +4,7 @@ name: Cloud convert sweep
 # starts it and the untouched original in a hidden client with no screen (SDL's offscreen video driver on Mesa's software
 # EGL: 26.x's SDL window finds no matching GLX visual on Xvfb, so a client there never starts) to compare
 # registry entries or applied mixins, converts it back and compiles again. Dispatch with tools/cloud-run
-# (python tools/cloud-run.py convert -f label=NAME). Each job uploads its record; the summary job ranks the gaps with
+# (tools/cloud-run convert -f label=NAME). Each job uploads its record; the summary job ranks the gaps with
 # convert_sweep.py table and uploads coverage/sweeps/convert.json and the table. A job fails only when the runner could
 # not run its mod; a mod that does not convert is a result, not a failure. No Gradle cache, no retries.
 run-name: "Cloud convert sweep: ${{ inputs.mods }} ${{ inputs.label }} ${{ inputs.request }}"

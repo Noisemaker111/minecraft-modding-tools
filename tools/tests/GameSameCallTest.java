@@ -15,7 +15,7 @@ import org.objectweb.asm.*;
  * either, since dropping spread would change what a mod's Fol does. The learned lines are applied by JarPort to a mod that then runs on this
  * JVM, its own list subclass's super(...) call included.
  *
- *   java -cp asm.jar:CLASSES GameSameCallTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameSameCallTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameSameCallTest {
 
@@ -56,7 +56,7 @@ final class GameSameCallTest {
         String trace = run(a, b, map, newGame);
         JarPortTest.expect(trace.equals("1.00.5truetrue760"), "the old calls run on the new game as the old one behaved: " + trace);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-samecall: 9 checks passed");
     }

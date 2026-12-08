@@ -30,10 +30,10 @@ it, in every update. One changed part of the game as a rule comes second, for wh
   minute or two the first time, seconds when nothing it reads changed; `--to 1.21.4` or `--to 26.3` is a jump). It prints **the mods nearest to done**, each with the
   references it still needs and what the game's own code did about each one: that is the to-do list. Fabric jars are
   read in Mojang's names through intermediary first (tools/port/names/ModNames.java).
-- The PR's Port check is the proof: marked ready, it ports what your change can move (the ports a `Port check:
-  LOADER:FROM:TO [mods=SLUG,...] [type=TEXT]` line in the description names, the update whose stand-ins changed, or a
-  sample when the porter itself changed) and fails if a mod that links on main stops. It starts no game, and a PR never
-  waits on one. Whether a ported mod starts is answered here, with no world or window, in seconds:
+- The Port check (`gh workflow run port-check.yml --ref BRANCH [-f ports="LOADER:FROM:TO mods=SLUG,..."]`, by hand,
+  never per push) ports what your change can move (the ports named, the update whose stand-ins changed, or a sample
+  when the porter itself changed) with the branch and with main, and fails if a mod that links on main stops. Whether a
+  ported mod starts is answered here, with no world or window, in seconds:
   `python bench/exposure.py start-check --loader neoforge --from 1.21.1 --to 1.21.2 --mods SLUG` gives each mod failed
   (the loader's, Mixin's or the game's own words), clash, passed (the checks that ran, named) or left out, for the
   server and the client. By hand, `tools/cloud-run load -f updates=neoforge:1.21.1:1.21.2 [-f mods=SLUG,...]`
@@ -127,9 +127,9 @@ the first row above.
    and against the run before your edit: the type's mods must have moved and none may stop linking. If nothing moved, the change does not do what you think: fix it or take it out. For a learner change, also run
    `python bench/learn_diff.py --loader neoforge|fabric` and read every reading that is new, gone or changed against
    main before the sweep: a wrong reading that links is invisible to the count (kill() learned as discard()).
-5. Commit, write `Port check: LOADER:A:B type=TYPE` (or `mods=...`) in the PR description, push, and when the last
-   commit is in, mark the PR ready and end the turn (a draft's pushes start no check; each push to a ready PR starts them all again). Its Port check ports those mods with the PR and with its base; no mod that links on the base may stop. It starts no
-   game, and nothing waits on one.
+5. Commit and push to the goal's one PR. Once the step is done, start its Port check by hand
+   (`gh workflow run port-check.yml --ref BRANCH -f ports="LOADER:A:B type=TYPE"`): it ports those mods with the branch
+   and with main, and no mod that links on main may stop.
    `python bench/port_board.py --changed` builds the pinned source ports your rule crosses.
 
 Stop and tell Jon when: three parts in a row each freed no mod (the list has reached parts that need the game class
@@ -142,11 +142,10 @@ read in both versions; say which); a rule needs to name a mod; or the count of m
   posts; Jon, 2026-11-21), quoted in the stand-in and checked against both releases' code. Never how another mod was
   ported. Mod jars are only counted.
 - No AI call inside the tool. What you work out is saved as a rule with a test.
-- A port's PR is proven by linking (the Port check, step 5), not by a game start: starting freed mods held pull
-  requests for 26 minutes and more a push. Never start Minecraft here for a port (many agents share one PC); a game
-  start by hand is `tools/cloud-run load`, and no PR waits on it. The whole corpus once, on the PR's final commit:
-  `tools/cloud-run ports`; then hand back, never watching CI. Locally: edit, compile and the offline checks (`exposure.py jars`, `python bench/run_tests.py`).
-- Each type of break is a commit on the step's open PR, not a new step or PR (`CONTRIBUTING.md`, "How the work
+- A port is proven by linking (the Port check, step 5) and by starting it: `compute run --need cpu -- ./mmt
+  start-check ...` or a real game for one mod with `--focus`, off Jon's PC, or `tools/cloud-run load` on GitHub's
+  runners. The whole corpus once, on the goal's final commit: `tools/cloud-run ports`; never watching CI. Locally: edit, compile and the offline checks (`exposure.py jars`, `bun bench/run-tests.ts`).
+- Each type of break is a commit on the goal's open PR, not a new step or PR (`CONTRIBUTING.md`, "How the work
   runs"). End the session by writing the state back in the step's own file (`coverage/roadmap/goal-2/NNN-ID.json`):
   its result says what the method freed and what it left, which is the table above from step 79 on (`ROADMAP.md` on the
   `generated` branch shows every step). This file changes only when the method does; the table above takes no new rows.

@@ -160,7 +160,7 @@ final class JarPortStandinTeleportTest {
             expect("player's camera reset on a level change", player.getField("camera").getBoolean(far), true);
         }
         if (failures > 0) {
-            System.exit(1);
+            throw new AssertionError(failures + " check(s) failed");
         }
         System.out.println("JarPortStandinTeleportTest: checks passed");
     }

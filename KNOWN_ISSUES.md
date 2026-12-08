@@ -33,7 +33,7 @@ minutes; delete it when the cause is gone.
 ## Self-test passes in the checkout and fails in CI
 - Cause: the jar ships only `Installation.RESOURCES` (directories there are packed whole); a file the CLI reads that is
   not listed is missing from `~/.mmt/packages/<hash>`.
-- Fix: list it in `RESOURCES`; run `python bench/run_tests.py --only self-test`, which tests the packaged jar.
+- Fix: list it in `RESOURCES`; run `bun bench/run-tests.ts --only self-test`, which tests the packaged jar.
 
 ## perf-optimize stops at once: "The fingerprint gate could not read the mod's Minecraft version"
 - Cause: the built-in fingerprint gate reads the version from `ProjectModel.discover()`, which only looks at
@@ -43,7 +43,7 @@ minutes; delete it when the cause is gone.
   mod that changes no world state (a map) gains nothing from the gate anyway.
 
 ## A second `mmt package` or full test run fails on mmt.jar being open
-- Cause: two package builds or full `bench/run_tests.py` runs at once race on
+- Cause: two package builds or full `bench/run-tests.ts` runs at once race on
   `build/distributions/mmt.jar`; Windows file locking fails the loser with "another program has it open".
 - Fix: run package builds and full suites one at a time, never in overlapping background jobs.
 

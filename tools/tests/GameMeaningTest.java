@@ -9,7 +9,7 @@ import org.objectweb.asm.*;
  * argument, a replacement shown only with literal arguments (and refused), and uses inside a loop. The learned
  * replacements are applied by JarPort to a mod that then runs on this JVM against the new release.
  *
- *   java -cp asm.jar:CLASSES GameMeaningTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameMeaningTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameMeaningTest {
 
@@ -43,7 +43,7 @@ final class GameMeaningTest {
         String trace = run(a, b, map, newGame);
         JarPortTest.expect(trace.equals("k:5:true"), "new Key(...) becomes Key.of(...), a write and a read of y go through setY and getY, add through addThing, on the JVM: " + trace);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-meaning: 8 checks passed");
     }

@@ -1,10 +1,10 @@
 """Repository hygiene check: no file under knowledge/ that git ignores (an ignore rule for game folders such as world/
 once hid a bridge package, so every other checkout lacked it while this one compiled).
 
-    python bench/test_budgets.py    (run by bench/run_tests.py)
+    python bench/test_budgets.py    (run by bench/run-tests.ts)
 
 Test files have no line-count cap: judge tests by whether each one fails on a real bug rather than restating the code,
-never by file length. The PR job's time is not a budget here either: bench/run_tests.py prints the time; make a slow
+never by file length. The PR job's time is not a budget here either: bench/run-tests.ts prints the time; make a slow
 check faster instead.
 """
 import subprocess

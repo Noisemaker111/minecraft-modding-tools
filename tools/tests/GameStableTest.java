@@ -8,7 +8,7 @@ import org.objectweb.asm.*;
  * (1.20.3's Boat and AbstractMinecart into VehicleEntity). The update is linked and learned 30 times here, each with new
  * objects, and every run must give the same links and the same learned lines.
  *
- *   java -cp asm.jar:CLASSES GameStableTest   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameStableTest   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameStableTest {
 
@@ -32,7 +32,7 @@ final class GameStableTest {
         JarPortTest.expect(seen.size() == 1, "30 runs of one update give one map, not " + seen.size());
         JarPortTest.expect(seen.iterator().next().contains(" -> " + U + "Vehicle.damage"), "the moved method is linked from one of the two: " + seen.iterator().next());
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-stable: 2 checks passed");
     }

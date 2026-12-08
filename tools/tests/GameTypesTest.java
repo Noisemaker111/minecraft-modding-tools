@@ -23,7 +23,7 @@ import org.objectweb.asm.*;
  * Gui, which the verifier would refuse. Gui.tint() moved down to its subclass Fancy, and a Gui's next() gives a Fancy: another
  * object, not a part of this one, so nothing is learned for it.
  *
- *   java -cp asm.jar:CLASSES GameTypesTest SCRATCH   (in the jar-port check of bench/run_tests.py)
+ *   java -cp asm.jar:CLASSES GameTypesTest SCRATCH   (in the jar-port check of bench/run-tests.ts)
  */
 final class GameTypesTest {
 
@@ -134,7 +134,7 @@ final class GameTypesTest {
         }
         JarPortTest.expect(trace.equals("truefalse34chat"), "the mod's level checks, its Pos and its chat run on the new game as before: " + trace);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("game-types: 11 checks passed");
     }
