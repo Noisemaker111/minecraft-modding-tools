@@ -10,7 +10,7 @@ import java.util.regex.*;
 import java.util.zip.*;
 import javax.imageio.ImageIO;
 
-/** Native framebuffer checks through an owned Java-agent session, with event-driven startup. */
+/** The mod's dev client that mmt launches and drives: its session and agent requests, game tests, screenshot checks, crash causes. */
 final class Game {
 
     final Build build;

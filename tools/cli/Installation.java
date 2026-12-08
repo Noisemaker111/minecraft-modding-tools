@@ -4,6 +4,7 @@ import java.util.*;
 import java.util.jar.*;
 import java.util.zip.*;
 
+/** The packaged mmt: what `mmt package` puts in its ZIP, where an installed jar finds its files, and `mmt self-test`'s suites. */
 final class Installation {
 
     /**

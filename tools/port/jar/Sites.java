@@ -2,6 +2,7 @@ import java.util.*;
 import java.util.regex.*;
 import org.objectweb.asm.*;
 
+/** JarPort's rewrite of one method's code: each instruction that uses a changed game member, handed to the fix for its kind of change. */
 final class Sites extends MethodVisitor {
 
     final RetypedValues retypedValues = new RetypedValues(this);

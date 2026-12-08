@@ -12,7 +12,7 @@ import java.util.function.Consumer;
 import jdk.jfr.*;
 import org.objectweb.asm.*;
 
-/** Bounded observation only: no world edits, game settings changes or control socket. */
+/** mmt perf's in-game Java agent: per-label tick and render timings. Bounded observation only: no world edits, game settings changes or control socket. */
 public final class PerfAgent {
     private static final String BUILD_ID = "@BUILD_ID@";
     private static boolean busy;

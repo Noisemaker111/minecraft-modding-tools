@@ -1,5 +1,6 @@
 import java.util.*;
 
+/** One game update linked: each class, method and field of release a matched to release b, and how (renamed, moved, rewritten). */
 final class GameHop {
 
     final HopClasses hopClasses = new HopClasses(this);

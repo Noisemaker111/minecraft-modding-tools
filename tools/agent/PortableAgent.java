@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 import org.objectweb.asm.*;
 
-/** Loader-independent dev-client control. All game operations run after a rendered frame. */
+/** The Java agent inside a dev client mmt launches: loader-independent control (screens, screenshots, commands). All game operations run after a rendered frame. */
 public final class PortableAgent {
     private static final Queue<Runnable> pending = new ConcurrentLinkedQueue<Runnable>();
     private static final String token = System.getProperty("mmt.token", "");

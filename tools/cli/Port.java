@@ -5,7 +5,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.regex.*;
 
-/** Bounded repairs use the existing typed mapper and rule owner, with byte-exact guarded undo. */
+/** mmt port: a mod's source moved to another release by the change map and port rules, with byte-exact guarded undo. */
 final class Port {
 
     final PortJournal journal = new PortJournal(this);

@@ -4,7 +4,7 @@ import java.time.*;
 import java.util.*;
 import jdk.jfr.consumer.*;
 
-/** Streaming JFR reader. Unknown measurements remain absent, never invented as zeros. */
+/** mmt perf-report: a streaming JFR reader. Unknown measurements remain absent, never invented as zeros. */
 final class PerfReport {
     static final int LIMIT = 2_000_000;
     final Map<String, List<Double>> metrics = new TreeMap<>();
