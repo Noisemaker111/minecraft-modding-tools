@@ -52,6 +52,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HARNESS = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HARNESS / "bench"))
+import events  # noqa: E402  (bench/events.py: waits on the operating system's events)
 WINDOWS = os.name == "nt"
 JAVA = {"java.exe", "javaw.exe", "java"}
 
@@ -350,8 +352,8 @@ def client(args):
     runs = []
     for n in range(args.runs):
         print(f"run {n + 1}/{args.runs}: stopping any game and its Gradle daemons", flush=True)
+        # game-stop returns once the game has ended and its Gradle daemons are stopped: nothing to wait out after it.
         mmt(["game-stop"], root)
-        time.sleep(3)
         with Sampler() as s:
             cold = mmt(["ui-check"], root)
         need(cold, "cold ui-check")
@@ -474,9 +476,8 @@ def projects(args):
     row = lambda r: {"wall": round(r["_wall"], 1), "cpu": (r.get("result") or {}).get("cpuSeconds")}
     result = {"source": str(source), "count": len(roots), "first": first, "fresh": [row(r) for r in fresh], "freshAll": split(s1)["other"]}
     print(f"  {len(roots)} at once from no game: longest {max(x['wall'] for x in result['fresh'])} s, everything that started {result['freshAll']}", flush=True)
-    deadline = time.time() + args.timeout
-    while time.time() < deadline and not all(state_pid(r, "data-check-spare.json") for r in roots):
-        time.sleep(1)
+    spares = [Path(r) / ".mmt" / "portable" / "data-check-spare.json" for r in roots]
+    events.until(lambda: all(state_pid(r, "data-check-spare.json") for r in roots), spares, within=args.timeout)
     warm, _ = together(roots, ["data-check"])
     for r, root in zip(warm, roots):
         need(r, "data-check with the game loaded in " + root.name)
@@ -549,7 +550,10 @@ def parallel(args):
             x["process"] = subprocess.Popen(x["command"], cwd=x["folder"] / "run", stdout=log, stderr=subprocess.STDOUT,
                                             env={**os.environ, **recipe.get("environment", {})})
         pending = list(sessions)
-        while pending and time.perf_counter() - t0 < args.timeout:
+        # Wakes when a session's folder changes (its agent.json written) or its game ends, never on a clock.
+        watch = events.Watch([x["folder"] / "agent.json" for x in sessions], [x["process"].pid for x in sessions])
+        deadline = time.monotonic() + args.timeout
+        while pending:
             for x in list(pending):
                 try:
                     info = json.loads((x["folder"] / "agent.json").read_text(encoding="utf-8"))
@@ -561,7 +565,9 @@ def parallel(args):
                 elif x["process"].poll() is not None:
                     x["failed"] = f"exited {x['process'].returncode} before its first frame; log {x['folder'] / 'game.log'}"
                     pending.remove(x)
-            time.sleep(0.5)
+            if pending and watch.wait(deadline) is None:
+                break
+        watch.close()
         for x in pending:
             x["failed"] = f"no first frame within {args.timeout} s"
         started = [x for x in sessions if "port" in x]

@@ -23,6 +23,10 @@ runs = [{"databaseId": 1, "displayTitle": "Cloud pack sweep: all req-aaaaaaaaaaa
         {"databaseId": 3, "displayTitle": "Cloud pack sweep: all "}]
 check(C.pick(runs, "req-bbbbbbbbbbbb")["databaseId"] == 2, "the run named with the request id is the one started")
 check(C.pick(runs, "req-cccccccccccc") is None, "no run carries another request's id")
+check(C.dispatched_run("Created workflow_dispatch event for cloud-packs.yml at main\n\nhttps://github.com/o/r/actions/runs/19876543210\n") == 19876543210,
+      "the run gh workflow run names is the one waited for, with no listing of runs")
+check(C.dispatched_run("\n") is None and C.dispatched_run("see https://github.com/o/r/actions/workflows/x.yml") is None,
+      "a gh that names no run falls back to finding it by its request id")
 check(C.seconds("2026-11-15T18:00:00Z", "2026-11-15T18:17:05Z") == 1025, "run time from GitHub's timestamps")
 check(C.seconds("0001-01-01T00:00:00Z", "2026-11-15T18:17:05Z") is None, "a job that never started has no time")
 check(C.duration(1025) == "17m05s" and C.duration(None) == "—", "times print as minutes and seconds")
