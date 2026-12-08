@@ -63,7 +63,7 @@ def cpu_load():
                                  capture_output=True, text=True, timeout=30).stdout.strip()
             return float(out) / 100 if out else None
         before = [int(v) for v in Path("/proc/stat").read_text().split("\n")[0].split()[1:]]
-        time.sleep(1)
+        time.sleep(1)  # watch-run: ok: the one-second window the CPU share is measured over, not a wait for anything
         after = [int(v) for v in Path("/proc/stat").read_text().split("\n")[0].split()[1:]]
         idle = (after[3] + after[4]) - (before[3] + before[4])
         total = sum(after) - sum(before)

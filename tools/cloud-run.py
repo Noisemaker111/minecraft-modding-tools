@@ -71,7 +71,8 @@ def transient(output):
     return any(sign.lower() in (output or "").lower() for sign in TRANSIENT)
 
 
-def gh(*args, check=True, tries=6, run=subprocess.run, sleep=time.sleep):
+def gh(*args, check=True, tries=6, run=subprocess.run, sleep=time.sleep, both=False):
+    """gh's output (both: with what it wrote to stderr too), retrying GitHub's hiccups."""
     for attempt in range(tries):
         done = run([gh_path(), *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if not done.returncode or not transient(done.stderr or done.stdout) or attempt == tries - 1:
@@ -79,7 +80,7 @@ def gh(*args, check=True, tries=6, run=subprocess.run, sleep=time.sleep):
         sleep(min(60, 5 * 2 ** attempt))
     if check and done.returncode:
         raise SystemExit(f"gh {' '.join(args[:3])} failed: {(done.stderr or done.stdout).strip()[-800:]}")
-    return done.stdout
+    return done.stdout + "\n" + (done.stderr or "") if both else done.stdout
 
 
 def git(*args):
@@ -97,8 +98,15 @@ def ref_on_origin(ref, allow_unpushed):
     return remote[0]
 
 
+def dispatched_run(said):
+    """The (run id, url) gh workflow run prints (GitHub CLI 2.80+ names the run it starts), or (None, None)."""
+    found = re.search(r"(https?://\S+/actions/runs/(\d+))", said or "")
+    return (int(found.group(2)), found.group(1)) if found else (None, None)
+
+
 def find_run(workflow, request, started, timeout=180):
-    """The run whose name carries this request id; GitHub lists a dispatched run a few seconds after the dispatch."""
+    """The run whose name carries this request id, for a gh that does not print the run it started: GitHub lists a
+    dispatched run a few seconds after the dispatch, with no event to wait on."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         runs = json.loads(gh("run", "list", "--workflow", workflow, "--event", "workflow_dispatch", "--limit", "30",
@@ -106,7 +114,7 @@ def find_run(workflow, request, started, timeout=180):
         match = pick(runs, request)
         if match:
             return match
-        time.sleep(5)
+        time.sleep(5)  # watch-run: ok: GitHub's run list has no event to wait on; only an old gh gets here
     raise SystemExit(f"dispatched {workflow} at {started}, but no run named with request {request} appeared in {timeout} s")
 
 
@@ -144,7 +152,7 @@ def wait(run_id, timeout_minutes):
             print(f"stopped waiting after {timeout_minutes} min; the run goes on: tools/cloud-run --run {run_id} picks it up", flush=True)
             view["conclusion"] = "timed out"
             return view
-        time.sleep(30)
+        time.sleep(30)  # watch-run: ok: a run on GitHub's runners sends no event here; gh run watch polls the same API every 3 s
 
 
 # ---- main's table ---------------------------------------------------------------------------------------------------
@@ -227,10 +235,12 @@ def main(argv=None):
         commit = ref_on_origin(ref, args.allow_unpushed)
         request = "req-" + uuid.uuid4().hex[:12]
         fields = [x for f in PRESET.get(args.workflow, []) + args.field for x in ("-f", f)]
-        gh("workflow", "run", workflow, "--ref", ref, *fields, "-f", f"request={request}")
-        run = find_run(workflow, request, time.strftime("%H:%M:%S"))
-        run_id = run["databaseId"]
-        print(f"{workflow} on {ref} ({commit[:10]}): {run['url']}", flush=True)
+        said = gh("workflow", "run", workflow, "--ref", ref, *fields, "-f", f"request={request}", both=True)
+        run_id, url = dispatched_run(said)
+        if not run_id:
+            run = find_run(workflow, request, time.strftime("%H:%M:%S"))
+            run_id, url = run["databaseId"], run["url"]
+        print(f"{workflow} on {ref} ({commit[:10]}): {url}", flush=True)
         if args.no_wait:
             return 0
     view = wait(run_id, args.timeout)

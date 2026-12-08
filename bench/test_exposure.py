@@ -1611,4 +1611,24 @@ with tempfile.TemporaryDirectory() as tmp:
     except SystemExit as stop:
         check("makes one" in str(stop), f"the stop names the whole run to make: {stop}")
 
+# jars says each stage as it starts and ends, timed from the run's start, so a run that builds maps for minutes is not
+# silent until its summary; the stage times it keeps are unchanged, and a failed stage says so before its error.
+said = io.StringIO()
+kept = {}
+timed = portboard.board.timer(kept, said, time.monotonic() - 5)
+check(timed("map", lambda a, b: a + b, 2, 3) == 5, "a timed stage returns its work's answer")
+timed("map", lambda: None)
+lines = said.getvalue().splitlines()
+check(len(lines) == 4 and lines[0].endswith("map ...") and "map done in" in lines[1] and lines[0].startswith("[") and float(lines[0][1:].split(" s]")[0]) >= 5,
+      f"each stage prints its start and end, timed from the run's start: {lines}")
+check(set(kept) == {"map"} and kept["map"] >= 0, f"and adds its seconds to the stage's total: {kept}")
+try:
+    timed("port", lambda: (_ for _ in ()).throw(SystemExit("JarPort failed")))
+    check(False, "a failed stage raises")
+except SystemExit:
+    check("port failed after" in said.getvalue().splitlines()[-1] and "JarPort failed" in said.getvalue(), f"a failed stage says so live: {said.getvalue()}")
+quiet = {}
+portboard.board.timer(quiet)("map", lambda: None)
+check("map" in quiet, "a quiet run (all's side-by-side jobs) keeps its times and prints nothing")
+
 print(f"exposure: {checks} checks passed")
