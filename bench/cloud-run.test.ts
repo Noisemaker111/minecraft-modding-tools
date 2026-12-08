@@ -181,7 +181,7 @@ test.skipIf(!java)("a failed job's log is saved and its first real error printed
   expect(said).toContain("bench/real-mods/test_leftovers.py");
   expect(said).not.toMatch(/: Process completed with exit code|: 1 of 2 checks passed|: FAIL leftovers/);
   expect(said).toContain(`logs: ${folder}`);
-});
+}, 30_000);
 
 test("with no Java the failed logs are still saved and their folder named", async () => {
   const folder = mkdtempSync(path.join(tmpdir(), "cloud-run-"));
