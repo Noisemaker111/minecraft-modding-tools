@@ -159,12 +159,13 @@ export const javac = (args: string[], home?: string): string[] => [home ? join(h
 
 /** The demo mod's build output, kept in each copy so a rerun of the same check builds incrementally. */
 const BUILT = new Set([".gradle", "build", ".mmt", ".runs"]);
-/** These build the demo mod with Gradle one after another, in this order, so one Gradle daemon serves them. The first
- * three run mmt on one shared copy of the demo mod: they would refuse each other's project lock. */
-const GRADLE = ["fast", "port-plan", "legacy-agent", "runtime-natives"];
+/** These build the demo mod with Gradle one after another, in this order, so one Gradle daemon and one Fabric Loom
+ * Minecraft split serve them (two Loom runs at once race on ~/.gradle/caches/fabric-loom/). The first three run mmt
+ * on one shared copy of the demo mod: they would refuse each other's project lock. */
+const GRADLE = ["fast", "port-plan", "legacy-agent", "hidden-window", "runtime-natives"];
 const SHARED = new Set(["fast", "port-plan", "legacy-agent"]);
-/** Checks that start Gradle (so unpack its wrapper distribution on a machine that has not yet). */
-const STARTS_GRADLE = new Set([...GRADLE, "fastlane-isolation", "build-setup", "hidden-window", "self-test"]);
+/** Checks that start fixtures/prism-lab's Gradle wrapper (so unpack its distribution zip on a fresh machine). */
+const STARTS_GRADLE = new Set([...GRADLE, "fastlane-isolation", "build-setup"]);
 
 /** Off when only the commands are wanted (bench/run-tests.test.ts): the test runs beside the checks building the copies. */
 let copyFixtures = true;
@@ -621,9 +622,10 @@ async function runAll(names: string[], plan: Plan, fromSource: boolean): Promise
   }
   const gradle = GRADLE.filter((n) => rest.includes(n));
   const lanes: string[][] = rest.filter((n) => !gradle.slice(1).includes(n)).map((n) => (gradle.length && n === gradle[0] ? gradle : [n]));
-  // On a machine whose Gradle wrapper is not unpacked yet, the first check that starts Gradle runs before the others start
-  // it: two at once failed unpacking the same zip on Windows ("another program has it open").
-  const leader = lanes.flat().find((n) => STARTS_GRADLE.has(n));
+  // On a machine whose Gradle wrapper is not unpacked yet, one Gradle check unpacks it before the others start:
+  // two at once failed unpacking the same zip on Windows ("another program has it open"). Prefer build-setup (~10 s).
+  const leader = (["build-setup", "fast", "fastlane-isolation"].find((n) => rest.includes(n)) ??
+    lanes.flat().find((n) => STARTS_GRADLE.has(n)));
   let unpack = () => {};
   const unpacked = !leader || gradleUnpacked() ? Promise.resolve() : new Promise<void>((done) => (unpack = done));
   await Promise.all(lanes.map(async (lane) => {

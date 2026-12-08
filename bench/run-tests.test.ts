@@ -144,6 +144,6 @@ test("a base that is not here gives no list (every check runs); one that is, the
     git("commit", "-qm", "move");
     expect(changedFiles(moved, repo)).toEqual(["bench/B.java", "c.md", "tools/B.java"]);
   } finally {
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5 });
   }
-});
+}, 30_000);
