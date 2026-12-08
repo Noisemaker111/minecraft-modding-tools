@@ -2,7 +2,7 @@
  "id": "60",
  "title": "The porter learns replacements that span calls, and moves into the game's libraries",
  "part": "Port by changed game part",
- "status": "doing",
+ "status": "next",
  "text": "Two blockers left after step 58. Many-to-one rewrites: the game merged tesselator.getBuilder() and builder.begin(mode, format) into tesselator.begin(mode, format) (1.21), and tesselator.end() became BufferUploader.drawWithShader(builder.buildOrThrow()). Two changed calls on one value, or a call on the receiver an earlier changed call used, are learned as one replacement over both calls' operands, from the same lined-up game code; PortChains rewrites the pair in a mod's class into one stand-in call JarPort compiles. And the link check never read the game's own libraries, so 1.19.3's move of com.mojang.math to JOML could not link: each release's library jars are read too, the class map may point into them, and the moved class's members are learned through it.",
  "start": "2026-11-20",
  "target": "2026-11-27",

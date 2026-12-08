@@ -1,4 +1,5 @@
 @echo off
+rem Windows launcher for mmt: finds a JDK, then runs the packaged jar or compiles this source checkout.
 setlocal
 rem The older game-control verbs retain their existing Windows implementation.
 for %%V in (ui node suite world look mp scenario status stop restart lint bench) do if /I "%~1"=="%%V" goto legacy

@@ -6,7 +6,7 @@ import java.util.jar.*;
 import java.util.zip.*;
 import com.sun.tools.attach.*;
 
-/** Local profiler entry point. Attaches only to the selected process and owns only its recording. */
+/** mmt perf: the local profiler's entry point. Attaches only to the selected process and owns only its recording. */
 final class Performance {
     static Map<String, Object> run(Path home, Mmt.Options options, Mmt.Report receipt) throws Exception {
         if (options.command.equals("perf-template")) return PerfTemplates.run(options);

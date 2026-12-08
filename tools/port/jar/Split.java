@@ -1,5 +1,6 @@
 import org.objectweb.asm.*;
 
+/** A mixin handler whose target's parameters changed, split in two: the handler Mixin sees, calling the old body as NAME$mmt. */
 final class Split extends MethodVisitor {
     final JarPort port;
 

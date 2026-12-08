@@ -6,7 +6,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.regex.*;
 
-/** Argument arrays throughout: no PowerShell, cmd, bash, or shell escaping. */
+/** Starts child processes (Gradle, the game) from argument arrays, never a shell, and reads their logs for the real failure. */
 final class Run {
     /** Linux keeps an unreaped exit visible to ProcessHandle.isAlive(). It cannot serve requests. */
     static boolean running(ProcessHandle process) {

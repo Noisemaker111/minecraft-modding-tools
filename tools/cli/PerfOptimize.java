@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 
 /**
- * Deterministic accept/reject loop for one candidate change. The candidate comes from a person
+ * mmt perf-optimize: a deterministic accept/reject loop for one candidate change. The candidate comes from a person
  * or their own agent; this command never writes code. Baseline and candidate are separate git
  * worktrees of the same commit, measured in alternating fresh game launches, each with a cold
  * capture right after setup and a warm capture after it. The change is accepted only when every

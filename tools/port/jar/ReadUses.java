@@ -1,6 +1,7 @@
 import java.util.*;
 import org.objectweb.asm.*;
 
+/** Where each field read and call result in a method goes next (its uses), so Sites can tell whether a retyped value is safe. */
 final class ReadUses extends org.objectweb.asm.commons.AnalyzerAdapter {
     static final class Read {
         final List<String[]> uses = new ArrayList<>();

@@ -2,6 +2,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 
+/** A mod's Gradle build as mmt runs it: the JDK it needs, its environment and init script, timeouts and the failure headline. */
 final class Build {
 
     final ProjectModel project;

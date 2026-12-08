@@ -311,6 +311,9 @@ def problems(book):
                 out.append(f"{i}: target.by {t.get('by')} is not YYYY-MM-DD")
             if t.get("step") and t["step"] not in book.steps:
                 out.append(f"{i}: target step {t['step']} is not in the roadmap")
+            step = book.steps.get(t.get("step")) or {}
+            if step.get("status") != "done" and step.get("target") and ISO.match(str(t.get("by", ""))) and t["by"] < step["target"]:
+                out.append(f"{i}: target date {t['by']} is before step {t['step']}'s {step['target']}; move it with the step")
         try:
             book.points(m)
         except (ValueError, KeyError, TypeError) as e:

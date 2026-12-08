@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The agent calls {@link #launchArgs(String[], boolean)} before Minecraft reads options.txt.
+ * Quiet first launch: the agent calls {@link #launchArgs(String[], boolean)} before Minecraft reads options.txt.
  * A quiet game gets no first-launch accessibility screen (which turns the narrator on) and starts
  * with the master volume at zero; the values it replaced are kept in {@link #SAVED} beside options.txt.
  * A game that is not quiet puts those values back, so turning quiet off brings the sound back.
