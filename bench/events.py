@@ -48,6 +48,13 @@ def alive(pid):
         return False
     except PermissionError:
         return True
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text(encoding="ascii", errors="replace")
+        after = stat.rsplit(")", 1)
+        if len(after) == 2 and after[1].split()[0] in ("Z", "X"):
+            return False
+    except OSError:
+        pass
     return True
 
 

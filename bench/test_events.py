@@ -64,6 +64,7 @@ with tempfile.TemporaryDirectory() as tmp:
     started = time.monotonic()
     left = events.exited([stays.pid, ends.pid], 0.5)
     check(left == [stays.pid], f"exited names the process still running and not the one that ended: {left}")
+    check(not events.alive(ends.pid), "an ended child not yet reaped is not alive")
     stays.stdin.close()  # its readline ends, then the one it runs, and it ends
     stays.wait()
     ends.wait()
