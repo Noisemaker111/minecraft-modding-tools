@@ -30,6 +30,7 @@ jobs:
   plan:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
     steps:
@@ -57,6 +58,7 @@ jobs:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
         side: [pull request, base]
     runs-on: ubuntu-latest
+    timeout-minutes: 45  # the longest of its last 40 runs took 10 min: a hung port stops here, not at GitHub's 6 h
     env:
       LOADER: ${{ matrix.job.loader }}
       FROM: ${{ matrix.job.from }}
@@ -96,6 +98,7 @@ jobs:
     needs: [plan, port]
     if: needs.plan.outputs.jobs != '[]'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
