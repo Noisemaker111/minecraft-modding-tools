@@ -4,7 +4,12 @@ The Project Lead's ground truth across compactions: where the project stands and
 stops being true; what a change did belongs in its PR, how something works next to its code. Numbers here are dated
 and point at the record that holds them, so a reader re-reads the record instead of trusting the copy.
 
-Last checked: 2026-12-08, main at `319b7de7` (#254).
+Last checked: 2026-12-08, main at `08086ed7` (#255).
+
+## Decisions (2026-12-08)
+
+- **Bun + TypeScript for repo runners:** Jon's call — no new `.py` glue for test/bench/cloud runners; replace existing `.py` runners (`run_tests.py`, `cloud-run.py`, `exposure.py`, etc.) with typed Bun + TypeScript commands and retire each `.py` runner once its Bun replacement is proven.
+- **Stand-ins & bridges generator coverage (measured 2026-12-08 across all 2,545 Java files, 98.1% spot-check accuracy):** 1,328 of 1,978 bridge files (67.1%) are already generated (`bench/bridge_generate.py`, `bench/bridge_tags.py`). Of the 1,217 actually hand-written files (567 stand-ins + 650 hand bridges), **39.3% (478/1,217)** can be deterministically generated (40.2% of MC/loader hop stand-ins via forward `copyOlder` + learner extensions; 42.3% of hand bridges via loader API mirrors, marker mixins, and canonical version layers), while **54.4% (662 hand files, 63.5% of hand LOC)** — driving **~65% of blocked mods** on every major update — require semantic redesign answers (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`, cross-loader glue). Do not spend a month on a generic stand-in generator expecting it to break the 45-mod plateau; take ~1 week for the high-ROI deterministic eliminations and put the main porting push into top mod-unblocking semantic redesigns.
 
 ## Where to look first
 
@@ -34,8 +39,8 @@ break, each with its Port check (#242–#254). #245/#246/#247 made the Port chec
 
 - Draft PRs from 2026-11-23, untouched since (closing is Jon's call):
   - #218 "Scoreboard answers each update sooner" (`t3/sooner-answers`, base closed #210): parts 1–3 already landed via
-    #219/#234/#239/#247; only `tools/cloud-run.py` streaming/fail-fast (`+146/-12`) is unlanded. Close and re-open
-    cleanly from `main` if wanted.
+    #219/#234/#239/#247; `tools/cloud-run.ts` now streams live job progress and prints failed-run errors via `mmt why`,
+    so #218 is largely superseded. Close (Jon's call).
   - #226 "Cloud jobs keep the files they download" (`t3/maven-artifact-cache`, 9 files, `+346/-22`): unmerged, not
     superseded (`VersionMap` still blames "no published intermediary" on network resets); needs rebase and cache-hit run.
   - #227 "Wide cloud runs stop in minutes on setup bugs" (`t3/smallest-first`, 9 files, `+709/-60`): unmerged, not
