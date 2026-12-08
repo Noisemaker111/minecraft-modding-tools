@@ -45,12 +45,12 @@ public final class Why {
         "Terminate orphan process.*|\\(node:\\d+\\) \\[DEP\\d+\\].*|\\(Use `node --trace-deprecation.*|Note: .*(?:deprecated|unchecked|-Xlint).*|" +
         "> Task :\\S+(?: [A-Z-]+)?|FAILURE: Build failed with an exception\\.|BUILD FAILED in .*|BUILD SUCCESSFUL in .*|\\* Try:|" +
         "> Run with --(?:stacktrace|info|debug|scan).*|> Get more help at .*|\\* Get more help at .*|Deprecated Gradle features were used.*|" +
-        "You can use '--warning-mode all'.*|For more on this, please refer to .*|(?:ok|FAIL)\\s+\\S+ done in \\d+ s|\\d+ of \\d+ checks passed.*|" +
-        "ok\\s+\\S+ \\(\\d+ s\\):.*|\\S+: failed|Receipt: .*|##\\[error\\]Process completed with exit code \\d+\\.?|Error: Process completed with exit code \\d+\\.?|" +
+        "You can use '--warning-mode all'.*|For more on this, please refer to .*|(?:ok|FAIL)\\s+\\S+ done in \\d+(?:\\.\\d+)? s|\\d+ of \\d+ checks passed.*|" +
+        "ok\\s+\\S+ \\(\\d+(?:\\.\\d+)? s\\):.*|\\S+: failed|Receipt: .*|##\\[error\\]Process completed with exit code \\d+\\.?|Error: Process completed with exit code \\d+\\.?|" +
         "\\d+ actionable tasks?: .*|Run with --scan.*|shell: .*|env:)$"
     );
-    static final Pattern CHECK = Pattern.compile("^FAIL\\s+(\\S+) \\(\\d+ s\\): (.*)$");
-    static final Pattern NEXT_CHECK = Pattern.compile("^(?:ok|FAIL)\\s+\\S+ (?:\\(\\d+ s\\):|done in)");
+    static final Pattern CHECK = Pattern.compile("^FAIL\\s+(\\S+) \\(\\d+(?:\\.\\d+)? s\\): (.*)$");
+    static final Pattern NEXT_CHECK = Pattern.compile("^(?:ok|FAIL)\\s+\\S+ (?:\\(\\d+(?:\\.\\d+)? s\\):|done in)");
     static final Pattern EXIT = Pattern.compile("^(?:##\\[error\\])?(?:Error: )?Process completed with exit code (\\d+)\\.?$");
     static final Pattern GH_ERROR = Pattern.compile("^##\\[error\\](.+)$");
     static final Pattern TRACEBACK = Pattern.compile("^Traceback \\(most recent call last\\):$");
