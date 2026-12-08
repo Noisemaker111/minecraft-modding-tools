@@ -9,7 +9,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { affected, CHECKS, changedFiles, everything, jarPortTests, namedPaths, QUICK, RUNNER, selfTestFromSource, suites } from "./run-tests.ts";
+import { affected, CHECKS, changedFiles, commandsOnly, everything, jarPortTests, namedPaths, QUICK, RUNNER, selfTestFromSource, suites } from "./run-tests.ts";
 
 const names = Object.keys(CHECKS);
 const jarWide = names.filter((n) => CHECKS[n].jar && !CHECKS[n].reads);
@@ -95,6 +95,7 @@ test("a path is the checkout's when named whole or from ROOT, not from a test's 
 });
 
 test("every java and javac the checks start goes without the optimizing compiler", async () => {
+  commandsOnly(); // the checks beside this test are building the demo mod's copies
   const plan = everything(names);
   for (const [name, check] of Object.entries(CHECKS)) {
     if (name === "legacy-agent") continue; // prepares by running the jar, which a test can't do without one

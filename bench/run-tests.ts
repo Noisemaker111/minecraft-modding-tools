@@ -166,8 +166,15 @@ const SHARED = new Set(["fast", "port-plan", "legacy-agent"]);
 /** Checks that start Gradle (so unpack its wrapper distribution on a machine that has not yet). */
 const STARTS_GRADLE = new Set([...GRADLE, "fastlane-isolation", "build-setup", "hidden-window", "self-test"]);
 
+/** Off when only the commands are wanted (bench/run-tests.test.ts): the test runs beside the checks building the copies. */
+let copyFixtures = true;
+export function commandsOnly() {
+  copyFixtures = false;
+}
+
 function fixture(check: string): string {
   const copy = join(ROOT, ".runs", "checks", SHARED.has(check) ? "shared" : check, "prism-lab");
+  if (!copyFixtures) return relative(ROOT, copy).replaceAll("\\", "/");
   mkdirSync(copy, { recursive: true });
   for (const entry of readdirSync(copy)) if (!BUILT.has(entry)) rmSync(join(copy, entry), { recursive: true, force: true });
   const source = join(ROOT, FIXTURE);
