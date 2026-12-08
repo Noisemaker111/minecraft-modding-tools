@@ -4,7 +4,16 @@ The Project Lead's ground truth across compactions: where the project stands and
 stops being true; what a change did belongs in its PR, how something works next to its code. Numbers here are dated
 and point at the record that holds them, so a reader re-reads the record instead of trusting the copy.
 
-Last checked: 2026-12-08, main at `f00b82ae` (#256, #257).
+Last checked: 2026-12-08 6:38 PM EST, main at `a5a2d025` (#255–#258 all merged green; zero running sub-threads; root clean).
+
+## Resume here (fresh Lead after restart)
+
+- **Landed today on `main` (`#255`–`#258`):** OS event waits (`bench/events.py`) and live timed `exposure.py jars` (#255); honest roadmap state (19 stale `doing` -> 0), live `measures.json` receipts, and 22 hot-file `repo-map` comments (#256); fast per-file Bun test runner `bench/run-tests.ts` (rule edit `104 s -> 4.5 s`), 52 `jar-port` tests in 1 single JVM (`TestMains.java`), `port-check.yml` off PR pushes, and stale PR/coordinator/PC-ban rituals lifted from `AGENTS.md` (#257); `mmt why` error extractor (`tools/cli/Why.java`) and self-diagnosing Bun `tools/cloud-run.ts` retiring `tools/cloud-run.py` (#258).
+- **Immediate next steps (in order):**
+  1. Pull in the MMT rule slice from `~/4thwall/docs/skill-migrations.md` (ready after restart).
+  2. Wire `mmt why` into `bench/run-tests.ts` failure output, migrate remaining Python runners (`bench/exposure.py`) to Bun + TypeScript, and check `integration.yml` (still 10–15 min when `tools/cli/**` changes) to hit the <=3 min PR bar.
+  3. Execute whichever one-way doors Jon approves from the open list below: salvaging lost PR #105 (`atm9-performance`), deleting the 14 superseded local branches/worktrees + `install-mmt.ps1`, closing/finishing Nov 23 draft PRs (`#218`, `#226`, `#227`), and prioritizing the 5 real unmerged local branches (`rescue/5c31395a`, `rescue/c4373fe3`, `rescue/b550e532`, `t3/fabric-1204-1205-standins`, `t3/neoforge-backport-1204`).
+  4. Porting next push (per generator audit below): ~1 week on highest-ROI deterministic eliminations (forward `copyOlder` in `NewerCode.java`, `S1` learner gaps, `B1`–`B3` bridge mirrors/layers), then top mod-unblocking semantic redesigns (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`).
 
 ## Decisions (2026-12-08)
 
@@ -23,7 +32,7 @@ Last checked: 2026-12-08, main at `f00b82ae` (#256, #257).
 
 ## Recent work (main)
 
-- 2026-12-08 recovery (#255–#257): OS event waits (`bench/events.py`), live timed `exposure.py jars`, honest roadmap state (19 stale `doing` steps -> 0) and live `measures.json` receipts + 22 hot-file `repo-map` comments (#256), fast per-file Bun test runner `bench/run-tests.ts` (rule edit `104 s -> 4.5 s`), 52 `jar-port` tests in 1 single JVM (`TestMains.java`), `port-check.yml` moved off PR pushes, and stale PR/coordinator/PC-ban rituals lifted from `AGENTS.md` (#257).
+- 2026-12-08 recovery (#255–#258): OS event waits (`bench/events.py`), live timed `exposure.py jars` (#255), honest roadmap state (19 stale `doing` steps -> 0) and live `measures.json` receipts + 22 hot-file `repo-map` comments (#256), fast per-file Bun test runner `bench/run-tests.ts` (rule edit `104 s -> 4.5 s`), 52 `jar-port` tests in 1 single JVM (`TestMains.java`), `port-check.yml` moved off PR pushes, stale PR/coordinator/PC-ban rituals lifted from `AGENTS.md` (#257), and `mmt why` + self-diagnosing Bun `tools/cloud-run.ts` (#258).
 - Earlier (2026-11-23–12-07): goal 2 porting PRs (#242–#254) and Diorama rules / start-check speed target (#254).
 
 ## Active tracks (status `next` on 2026-12-08; 0 stale `doing`)
