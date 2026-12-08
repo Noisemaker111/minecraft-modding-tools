@@ -99,9 +99,9 @@ def ref_on_origin(ref, allow_unpushed):
 
 
 def dispatched_run(said):
-    """The run id gh workflow run prints (the GitHub CLI 2.80 and later name the run they start), or None."""
-    found = re.search(r"/actions/runs/(\d+)", said or "")
-    return int(found.group(1)) if found else None
+    """The (run id, url) gh workflow run prints (GitHub CLI 2.80+ names the run it starts), or (None, None)."""
+    found = re.search(r"(https?://\S+/actions/runs/(\d+))", said or "")
+    return (int(found.group(2)), found.group(1)) if found else (None, None)
 
 
 def find_run(workflow, request, started, timeout=180):
@@ -236,10 +236,8 @@ def main(argv=None):
         request = "req-" + uuid.uuid4().hex[:12]
         fields = [x for f in PRESET.get(args.workflow, []) + args.field for x in ("-f", f)]
         said = gh("workflow", "run", workflow, "--ref", ref, *fields, "-f", f"request={request}", both=True)
-        run_id = dispatched_run(said)
-        if run_id:
-            url = re.search(r"https://\S+/actions/runs/\d+", said).group(0)
-        else:
+        run_id, url = dispatched_run(said)
+        if not run_id:
             run = find_run(workflow, request, time.strftime("%H:%M:%S"))
             run_id, url = run["databaseId"], run["url"]
         print(f"{workflow} on {ref} ({commit[:10]}): {url}", flush=True)

@@ -32,14 +32,32 @@ break, each with its Port check (#242–#254). #245/#246/#247 made the Port chec
 
 ## Open work nobody has landed
 
-- Draft PRs from 2026-11-23, untouched since: #218 "Scoreboard answers each update sooner" (`t3/sooner-answers`),
-  #226 "Cloud jobs keep the files they download" (`t3/maven-artifact-cache`), #227 "Wide cloud runs stop in minutes
-  on setup bugs" (`t3/smallest-first`). Each needs a decision: finish against main or close (Jon's call to close).
-- Local-only `rescue/*` branches in the root checkout, each the uncommitted edits of a T3 thread saved on 2026-12-07,
-  not on origin: `rescue/5c31395a` "Mixins follow changed signatures" (8 files, +701), `rescue/c4373fe3` "Port back
-  Fabric to 1.19.2 and 1.18.2" (32 files, +2,028), `rescue/b550e532` "Port: call template" (8 files, +121),
-  `rescue/d15b19b6` "Any-version port count" (8 files, +345). Each is to be read against main and either carried
-  into its step's PR or deleted (deleting is Jon's call).
+- Draft PRs from 2026-11-23, untouched since (closing is Jon's call):
+  - #218 "Scoreboard answers each update sooner" (`t3/sooner-answers`, base closed #210): parts 1–3 already landed via
+    #219/#234/#239/#247; only `tools/cloud-run.py` streaming/fail-fast (`+146/-12`) is unlanded. Close and re-open
+    cleanly from `main` if wanted.
+  - #226 "Cloud jobs keep the files they download" (`t3/maven-artifact-cache`, 9 files, `+346/-22`): unmerged, not
+    superseded (`VersionMap` still blames "no published intermediary" on network resets); needs rebase and cache-hit run.
+  - #227 "Wide cloud runs stop in minutes on setup bugs" (`t3/smallest-first`, 9 files, `+709/-60`): unmerged, not
+    superseded, never measured (proof runs cancelled in backlog); needs rebase against recent workflow edits.
+- Real unmerged branches (keep/salvage vs discard is Jon's call):
+  - `atm9-performance` (`9c63c766`, also on `origin`, 11 commits, 46 files, `+6,832/-58`): PR #105 merged into
+    `diorama-round5` two days after #98 had already squash-merged into `main`, so `pack-run --players N`,
+    `MmtCrowd.java`, SRG agent/eval, and ATM9 Lionfish/ModernFix/spark runs and patterns never reached `main`.
+  - `rescue/5c31395a` (local-only, 8 files, `+701/-36`, matches wt `t3-b67ee017`): multi-version Mixin selector
+    filtering, lambda target reading, synthesized `CallbackInfoReturnable` adapters, owner-less `@At`.
+  - `rescue/c4373fe3` (local-only, 32 files, `+2,028/-8`, matches wt `t3-2a77bd36` / `t3/backport-fabric-1193-1182`):
+    Fabric 1.20.1 backport to 1.19.2 with 25 stand-ins and JOML carried library nesting.
+  - `rescue/b550e532` (local-only, 8 files, `+121/-18`, matches wt `t3-c8066755`): `FixExpr.Then` cascade call template
+    and backward-jump `JarPort.covers` fix.
+  - `t3/fabric-1204-1205-standins` (`bd61bfa1`, local-only, 26 files, `+1,021/-3`) and `t3/neoforge-backport-1204`
+    (`c021ebee`, local-only, 24 files, `+969/-13`): unmerged stand-ins and porter fixes.
+- Local workspace hygiene (2026-12-08): 47 provably merged/clean worktrees (`62 -> 15`) and 151 provably merged local
+  branches (`179 -> 29`) pruned. Superseded local leftovers waiting on Jon's go to delete: `rescue/d15b19b6` +
+  `t3/any-version-port-measure` (superseded by #189/#219/#222), `m/210` (conflict wt of closed #210), `.runs/rev`
+  (pre-#94 scratch), plus 11 superseded local branches (`desktop-app-ci`, `desktop-app-full`, `ci/fast-ci`,
+  `feat/cloud-offload`, `diag/mac-perf-flake`, `pr94`, `sweep-on-ready-speed`, `t3/source-builds-run`,
+  `t3/smallest-first-broken`, `t3/one-home-per-job-tool`, `mm/218`).
 
 ## How the work runs, measured
 

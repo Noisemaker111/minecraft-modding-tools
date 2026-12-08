@@ -551,23 +551,22 @@ def parallel(args):
                                             env={**os.environ, **recipe.get("environment", {})})
         pending = list(sessions)
         # Wakes when a session's folder changes (its agent.json written) or its game ends, never on a clock.
-        watch = events.Watch([x["folder"] / "agent.json" for x in sessions], [x["process"].pid for x in sessions])
         deadline = time.monotonic() + args.timeout
-        while pending:
-            for x in list(pending):
-                try:
-                    info = json.loads((x["folder"] / "agent.json").read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    info = {}
-                if info.get("token") == x["token"]:
-                    x.update(pid=info["pid"], port=info["port"], ready=round(time.perf_counter() - t0, 1))
-                    pending.remove(x)
-                elif x["process"].poll() is not None:
-                    x["failed"] = f"exited {x['process'].returncode} before its first frame; log {x['folder'] / 'game.log'}"
-                    pending.remove(x)
-            if pending and watch.wait(deadline) is None:
-                break
-        watch.close()
+        with events.Watch([x["folder"] / "agent.json" for x in sessions], [x["process"].pid for x in sessions]) as watch:
+            while pending:
+                for x in list(pending):
+                    try:
+                        info = json.loads((x["folder"] / "agent.json").read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        info = {}
+                    if info.get("token") == x["token"]:
+                        x.update(pid=info["pid"], port=info["port"], ready=round(time.perf_counter() - t0, 1))
+                        pending.remove(x)
+                    elif x["process"].poll() is not None:
+                        x["failed"] = f"exited {x['process'].returncode} before its first frame; log {x['folder'] / 'game.log'}"
+                        pending.remove(x)
+                if pending and watch.wait(deadline) is None:
+                    break
         for x in pending:
             x["failed"] = f"no first frame within {args.timeout} s"
         started = [x for x in sessions if "port" in x]
