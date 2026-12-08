@@ -466,7 +466,7 @@ export function affected(changed: string[], names: string[]): Plan {
       found = true;
     }
     for (const [n, c] of Object.entries(CHECKS)) if (c.tests?.includes(test) && names.includes(n)) (plan.checks.add(n), (found = true));
-    if (/(^|\/)test_[^/]*\.py$/.test(test) && !test.endsWith("test_fingerprint.py")) {
+    if (/(^|\/)test_[^/]*\.py$/.test(test) && !test.endsWith("test_fingerprint.py") && existsSync(join(ROOT, test))) {
       plan.python = addAll(plan.python, [test]);
       found = true;
     }
