@@ -4,7 +4,12 @@ The Project Lead's ground truth across compactions: where the project stands and
 stops being true; what a change did belongs in its PR, how something works next to its code. Numbers here are dated
 and point at the record that holds them, so a reader re-reads the record instead of trusting the copy.
 
-Last checked: 2026-12-08, main at `319b7de7` (#254).
+Last checked: 2026-12-08, main at `f00b82ae` (#256, #257).
+
+## Decisions (2026-12-08)
+
+- **Bun + TypeScript for repo runners:** Jon's call — no new `.py` glue for test/bench/cloud runners; replace existing `.py` runners (`bench/run-tests.ts` replaced `run_tests.py` in #257, `tools/cloud-run.ts` replaces `cloud-run.py`, next: `exposure.py`, etc.) and retire each `.py` runner once its Bun replacement is proven.
+- **Stand-ins & bridges generator coverage (measured 2026-12-08 across all 2,545 Java files, 98.1% spot-check accuracy):** 1,328 of 1,978 bridge files (67.1%) are already generated (`bench/bridge_generate.py`, `bench/bridge_tags.py`). Of the 1,217 actually hand-written files (567 stand-ins + 650 hand bridges), **39.3% (478/1,217)** can be deterministically generated (40.2% of MC/loader hop stand-ins via forward `copyOlder` + learner extensions; 42.3% of hand bridges via loader API mirrors, marker mixins, and canonical version layers), while **54.4% (662 hand files, 63.5% of hand LOC)** — driving **~65% of blocked mods** on every major update — require semantic redesign answers (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`, cross-loader glue). Do not spend a month on a generic stand-in generator expecting it to break the 45-mod plateau; take ~1 week for the high-ROI deterministic eliminations and put the main porting push into top mod-unblocking semantic redesigns.
 
 ## Where to look first
 
@@ -18,24 +23,22 @@ Last checked: 2026-12-08, main at `319b7de7` (#254).
 
 ## Recent work (main)
 
-Since 2026-11-23 the PRs are almost all goal 2 (port any mod to any version): one PR per update pair or per type of
-break, each with its Port check (#242–#254). #245/#246/#247 made the Port check and the offline checks cheaper.
-#254 wrote down Jon's Diorama rules and the start-check speed target.
+- 2026-12-08 recovery (#255–#257): OS event waits (`bench/events.py`), live timed `exposure.py jars`, honest roadmap state (19 stale `doing` steps -> 0) and live `measures.json` receipts + 22 hot-file `repo-map` comments (#256), fast per-file Bun test runner `bench/run-tests.ts` (rule edit `104 s -> 4.5 s`), 52 `jar-port` tests in 1 single JVM (`TestMains.java`), `port-check.yml` moved off PR pushes, and stale PR/coordinator/PC-ban rituals lifted from `AGENTS.md` (#257).
+- Earlier (2026-11-23–12-07): goal 2 porting PRs (#242–#254) and Diorama rules / start-check speed target (#254).
 
-## Active tracks (status `doing` on 2026-12-08)
+## Active tracks (status `next` on 2026-12-08; 0 stale `doing`)
 
-- Goal 2, porting: 16 steps doing, mostly porter learning (mixins into changed methods, stand-ins, reshaped
-  constructors, older Java, ports back to older releases, one any-version count from source).
-- Goal 3, modpacks: 3 steps doing (Sismeel's Forge 1.20.1 pack, detect and repair in game, any pack as input).
-- Next up by status: goal 1 (bot on a modded server, older Paper), goal 4 (bridge needs of top mods, Forge to
-  NeoForge on DragonMine Z), goal 5 (say what causes lag in under a minute).
+- Goal 2, porting: 12 steps ready in `next` (porter learning for mixins/stand-ins/constructors/older Java, backports, any-version count); prioritize high-ROI deterministic eliminations (~1 week) then top mod-unblocking semantic redesigns per the generator audit above.
+- Goal 3, modpacks: `next` on detect/repair in game and any pack as input (Sismeel's pack step 30 marked done).
+- Next up by status: goal 1 (bot on a modded server, older Paper), goal 4 (bridge needs of top mods, Forge to NeoForge on DragonMine Z), goal 5 (say what causes lag in under a minute).
+- Legacy scripts waiting on Jon's go to delete: `install-mmt.ps1` (unused, release asset URL does not exist) and the old PowerShell/`Lab*.java` lane behind `mmt.cmd ui|node|suite|...`.
 
 ## Open work nobody has landed
 
 - Draft PRs from 2026-11-23, untouched since (closing is Jon's call):
   - #218 "Scoreboard answers each update sooner" (`t3/sooner-answers`, base closed #210): parts 1–3 already landed via
-    #219/#234/#239/#247; only `tools/cloud-run.py` streaming/fail-fast (`+146/-12`) is unlanded. Close and re-open
-    cleanly from `main` if wanted.
+    #219/#234/#239/#247; `tools/cloud-run.ts` now streams live job progress and prints failed-run errors via `mmt why`,
+    so #218 is largely superseded. Close (Jon's call).
   - #226 "Cloud jobs keep the files they download" (`t3/maven-artifact-cache`, 9 files, `+346/-22`): unmerged, not
     superseded (`VersionMap` still blames "no published intermediary" on network resets); needs rebase and cache-hit run.
   - #227 "Wide cloud runs stop in minutes on setup bugs" (`t3/smallest-first`, 9 files, `+709/-60`): unmerged, not

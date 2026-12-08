@@ -23,10 +23,12 @@ test("a rule edit runs the rule checks and the tests that read the rules, from t
   expect(selfTestFromSource(["knowledge/fixes.json"], plan)).toBe(true);
 });
 
-test("one python test's edit runs that test alone", () => {
+test("one python test's edit runs that test alone; a deleted python test is not scheduled", () => {
   const plan = affected(["bench/test_record.py"], names);
   expect([...plan.checks]).toEqual(["python"]);
   expect(set(plan.python)).toEqual(["bench/test_record.py"]);
+  const deleted = affected(["bench/test_deleted_legacy.py"], names);
+  expect(deleted.checks.has("python")).toBe(false);
 });
 
 test("a bench module runs the tests that import it", () => {

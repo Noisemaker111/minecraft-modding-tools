@@ -421,6 +421,7 @@ final class Installation {
         new Suite("manifest", "FabricMetadataTest", false, false),
         new Suite("hardening", "HardeningTest", false, false),
         new Suite("trust", "TrustTest", false, false),
+        new Suite("why", "WhyTest", false, false),
         new Suite("mixin-check", "MixinCheckTest", true, false),
         new Suite("start-check", "StartCheckTest", true, false),
         new Suite("mod-files", "ModFileTests", true, false),
