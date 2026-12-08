@@ -30,8 +30,7 @@ rm $R
 java -jar build/distributions/mmt.jar data-check --root . --json >/tmp/fixed.json 2>/tmp/fixed.err; fixed=$?
 echo "== recipe removed, exit $fixed"; summary /tmp/fixed.json || tail -40 /tmp/fixed.err
 # The spare starts behind the loaded game; a class it has not read yet is code it can take.
-for i in $(seq 1 120); do [ -f .mmt/portable/data-check-spare.json ] && break; sleep 1; done
-echo "== spare ready after about $i s: $(cat .mmt/portable/data-check-spare.json 2>/dev/null)"
+echo "== spare: $(python3 bench/events.py --file .mmt/portable/data-check-spare.json --within 120): $(cat .mmt/portable/data-check-spare.json 2>/dev/null)"
 mkdir -p /tmp/junk && printf 'package com.prismlab;\nfinal class MmtJunk { }\n' > /tmp/junk/MmtJunk.java
 javac --release 21 -d build/classes/java/main /tmp/junk/MmtJunk.java
 java -jar build/distributions/mmt.jar data-check --root . --json >/tmp/code.json 2>/tmp/code.err; code=$?

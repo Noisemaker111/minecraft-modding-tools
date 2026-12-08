@@ -132,7 +132,11 @@ def stops(loader, frm, to):
             settings.STOPS[key] = [frm, to]
         else:
             planned = subprocess.run([java(), "-cp", jar_tools(), "JarPort", "--hops", "--chain", ",".join(gamereleases.chain(frm, to)),
-                                      "--fixes", str(settings.ROOT / "knowledge" / "fixes.json"), "--loader", loader], capture_output=True, text=True, check=True)
+                                      "--fixes", str(settings.ROOT / "knowledge" / "fixes.json"), "--loader", loader], capture_output=True, text=True)
+            # Its output was captured, so a failure said only "returned non-zero exit status 1"; say what JarPort said.
+            if planned.returncode or not planned.stdout.strip():
+                said = "\n".join((planned.stderr or planned.stdout).strip().splitlines()[-20:]) or "it printed nothing"
+                raise SystemExit(f"JarPort --hops failed for {loader} {frm} -> {to} (exit {planned.returncode}):\n{said}")
             settings.STOPS[key] = planned.stdout.strip().splitlines()[-1].split(",")
     return settings.STOPS[key]
 

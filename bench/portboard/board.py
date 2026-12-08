@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -103,14 +104,16 @@ def jars(loader, frm, tos, save=False, out=None, quiet=False, kind=None, only=No
     port only these mods (Modrinth slugs); either way the summary is partial and is not kept. out: the summary's file, or
     a folder (one that is there, or any with several targets) that gets LOADER-FROM-TO.json for each."""
     seconds = {}
-    timed = timer(seconds)
+    began = time.monotonic()
+    live = None if quiet else sys.stderr
+    timed = timer(seconds, live, began)
     if (kind or only) and len(tos) > 1:
         raise SystemExit("--type and --mods answer one update at a time: give one --to")
     # The game's change maps and the releases' registry reports need no mod: they are made while the mods download, and
     # the mods are read into Mojang's names once they are in (on GitHub's runners the download took up to 18 s first).
     pool = ThreadPoolExecutor(4)
     try:
-        return jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, only)
+        return jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, only, live, began)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
 
@@ -129,7 +132,7 @@ def held_with(kind, last, loader, frm, to, row=None):
     return {mod for mod, types in row["heldBy"].items() if any(kind in t for t in types)}
 
 
-def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, only):
+def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, only, live=None, began=None):
     """jars, with pool to make its inputs side by side in."""
     fetched = pool.submit(timed, "download", modrinth.fetch, loader, frm)
     classes = porter.compile_tools()  # once, before the threads below that run it
@@ -178,7 +181,7 @@ def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, on
         # What the targets shared, and each one's own questions to the game after it.
         own = dict(seconds)
         target = out if out is None or (len(tos) == 1 and not Path(out).is_dir()) else Path(out) / f"{loader}-{frm}-{to}.json"
-        summaries[to] = summarize(loader, frm, to, mods, unread, reports[to], written[to], works[to], partial, save, target, quiet, timer(own), own)
+        summaries[to] = summarize(loader, frm, to, mods, unread, reports[to], written[to], works[to], partial, save, target, quiet, timer(own, live, began), own)
     if only and mods and not quiet:
         read, standins = port_reads(loader, gamereleases.chain(frm, tos[0]), porter.stops(loader, frm, tos[0]))
         shipped = {p.name: p for p in pinned}
@@ -230,14 +233,29 @@ def files_lines(mods, games, apis, maps, standins):
     return lines
 
 
-def timer(seconds):
-    """A function that runs work and adds the seconds it took to seconds[stage]."""
+def timer(seconds, live=None, began=None):
+    """A function that runs work and adds the seconds it took to seconds[stage]. With live (a stream such as sys.stderr),
+    each stage also says when it starts, ends or fails, timed from began (the run's start), as it happens: a port that
+    builds maps for three minutes says so then, not in the summary at its end (agents sent jars' output to a file and
+    read its head, blind until it ended)."""
+    began = time.monotonic() if began is None else began
+
+    def say(text):
+        if live is not None:
+            print(f"[{time.monotonic() - began:6.1f} s] {text}", file=live, flush=True)
+
     def timed(stage, work, *args):
         started = time.monotonic()
+        say(f"{stage} ...")
         try:
-            return work(*args)
+            done = work(*args)
+        except BaseException as failed:
+            say(f"{stage} failed after {time.monotonic() - started:.1f} s: {failed!r}"[:400])
+            raise
         finally:
             seconds[stage] = round(seconds.get(stage, 0) + time.monotonic() - started, 1)
+        say(f"{stage} done in {time.monotonic() - started:.1f} s")
+        return done
     return timed
 
 

@@ -18,6 +18,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent))
+import events  # noqa: E402  (bench/events.py: waits on the operating system's events)
 WINDOWS = os.name == "nt"
 TOOL = REPO  # the mmt checkout under test; --mmt points it at another worktree for an A/B run
 MMT = [str(REPO / "mmt.cmd")] if WINDOWS else [str(REPO / "mmt")]
@@ -434,8 +436,12 @@ class ModRun:
 
     def leftovers(self, start_wall):
         start = now()
-        time.sleep(3)  # let a quitting JVM finish exiting before calling it left over
         found = scan_leftovers(self.root, start_wall)
+        if found["attributed"]:
+            # A JVM that is quitting gets up to 3 s to end before it is called left over; the wait ends when it does,
+            # and a run that left nothing waits for nothing (it slept 3 s every time).
+            events.exited([i["pid"] for i in found["attributed"]], 3)
+            found = scan_leftovers(self.root, start_wall)
         killed = []
         if found["attributed"] and not ARGS.keep_leftovers:
             for item in found["attributed"]:
