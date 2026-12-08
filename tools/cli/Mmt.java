@@ -275,6 +275,7 @@ public final class Mmt {
         "start-check",
         "fingerprint",
         "fingerprint-diff",
+        "why",
         "help"
     );
 
@@ -303,6 +304,10 @@ public final class Mmt {
 
     public static void main(String[] args) {
         utf8WhenRedirected();
+        // why takes a log, folder, run id or - as its first word, which Options would refuse; it needs no project or lock.
+        if (args.length > 0 && args[0].equals("why")) {
+            System.exit(Why.run(Arrays.copyOfRange(args, 1, args.length), System.in, System.out));
+        }
         int exit = 2;
         Options options = null;
         Report report = null;
@@ -916,6 +921,7 @@ public final class Mmt {
 
     static String help(String command) {
         return switch (command) {
+            case "why" -> Why.USAGE;
             case "perf" -> "Profile a running local Java 17+ game/server: mmt perf [--attach PID | --instance FOLDER | --root SOURCE] [--duration 30] [--warmup 5] [--out FOLDER] [--json]\n" +
                 "Start your game normally, then run perf; --list shows PIDs when automatic selection is ambiguous. Source --root profiles the client mmt started as your preferences say, hidden or not, with no --allow-hidden needed (hidden: frame timing is not representative).\n" +
                 "Open report.html in the output folder. Frame/tick hooks depend on game mappings; missing metrics are explicit. GPU timing is not collected.\n" +
@@ -1138,6 +1144,7 @@ public final class Mmt {
             "  perf-optimize          accept or reject a candidate change with equivalence gates and measured speedup\n" +
             "  fingerprint            what a mod does in a seeded frozen world, recorded the same way for every mod\n" +
             "  fingerprint-diff       compare two fingerprints, or decide the generic gate on recorded launches\n" +
+            "  why                    the first real error of a failed log, folder or GitHub run, and where it came from\n" +
             "  package, self-test     build or test mmt itself\n" +
             "Run mmt help COMMAND for one command (port, convert, fast, compile, mixin-check, data-check, explain, ui-check, eval, reload ...).\n" +
             "--root is the mod's Gradle source checkout (the folder with gradlew); a multi-version build needs --project, e.g. --project :1.21.6.";
