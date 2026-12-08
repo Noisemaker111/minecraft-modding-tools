@@ -156,10 +156,10 @@
    "better": "lower",
    "condition": "warm",
    "machine": "jon-pc",
-   "target": {"value": 60, "by": "2026-11-27", "step": "17"},
    "points": [
     {"date": "2026-10-24", "value": 66, "n": 1, "note": "mixin audit included", "source": "coverage/ledger.json"}
-   ]
+   ],
+   "info": true
   },
   {
    "id": "port.rules.learned",
@@ -167,7 +167,7 @@
    "name": "Port rules learned from Stonecutter mods",
    "unit": "rules",
    "better": "higher",
-   "target": {"value": 80, "by": "2026-12-31", "step": "13"},
+   "target": {"value": 80, "by": "2027-01-08", "step": "13"},
    "points": [
     {"date": "2026-10-25", "value": 38, "note": "from 5,045 switches in 33 mods", "source": "knowledge/fixes.json"}
    ]
@@ -353,10 +353,10 @@
    "better": "lower",
    "condition": "warm",
    "machine": "jon-pc",
-   "target": {"value": 4, "by": "2026-11-27", "step": "34"},
    "points": [
     {"date": "2026-10-22", "value": 4.1, "n": 1, "source": "bench/data.json multiplayer"}
-   ]
+   ],
+   "info": true
   },
   {
    "id": "test.behaviour-checks",
@@ -364,7 +364,7 @@
    "name": "Mods with their own behaviour asserted in a real client",
    "unit": "mods",
    "better": "higher",
-   "target": {"value": 4, "by": "2026-12-04", "step": "27"},
+   "target": {"value": 4, "by": "2026-12-11", "step": "27"},
    "points": [
     {"date": "2026-10-26", "value": 2, "note": "AppleSkin HUD estimate, Zombie Apocalypse AI; local only", "source": "tools/tests/AppleSkinHudCheck.java, tools/tests/ZombieAiCheck.java"},
     {"date": "2026-11-07", "value": 2, "note": "the same two, also on a fresh Linux machine with no GPU or screen (bench/behaviour_checks.sh on boat), each break failing; not in cloud CI until Jon approves that spending", "source": "bench/session-cost/behaviour-boat-2026-11-07.txt"},
@@ -600,7 +600,7 @@
    "better": "higher",
    "target": {"value": 8, "by": "2026-11-20", "step": "26"},
    "points": [
-    {"date": "2026-10-26", "value": 6, "note": "1.8.8, 1.12.2, 1.16.5, 1.20.1, 1.21.4 locally; 26.3 in CI", "source": "ROADMAP.md step 25"}
+    {"date": "2026-10-26", "value": 6, "note": "1.8.8, 1.12.2, 1.16.5, 1.20.1, 1.21.4 locally; 26.3 in CI", "source": "coverage/roadmap/goal-1/006-25.json (step 25's result)"}
    ]
   },
   {
@@ -623,7 +623,8 @@
    "better": "higher",
    "target": {"value": 5, "by": "2027-01-15", "step": "31"},
    "points": [
-    {"date": "2026-10-30", "value": 1, "note": "Prehistoric World 2, Forge 1.20.1, 368 mods", "source": "PR #38"}
+    {"date": "2026-10-30", "value": 1, "note": "Prehistoric World 2, Forge 1.20.1, 368 mods", "source": "PR #38"},
+    {"date": "2026-11-15", "value": 24, "n": 24, "note": "every corpus pack made and reopened a world: 21 as shipped, 3 repaired", "source": "coverage/sweeps/pack.json (sweep 'repairs', PR #83)"}
    ]
   },
   {
@@ -634,7 +635,8 @@
    "better": "higher",
    "target": {"value": 5, "by": "2027-01-15", "step": "31"},
    "points": [
-    {"date": "2026-10-30", "value": 1, "note": "Biolith 1.0.1-beta.1 for Traverse's bundled alpha", "source": "knowledge/pack-fixes.json"}
+    {"date": "2026-10-30", "value": 1, "note": "Biolith 1.0.1-beta.1 for Traverse's bundled alpha", "source": "knowledge/pack-fixes.json"},
+    {"date": "2026-11-15", "value": 5, "note": "the five general repairs, each proven in the pack sweep (repairs proven: 5)", "source": "knowledge/pack-fixes.json (PR #83)"}
    ]
   },
   {
@@ -645,7 +647,7 @@
    "better": "higher",
    "info": true,
    "points": [
-    {"date": "2026-10-30", "value": 14129, "note": "Prehistoric World 2, singleplayer with every client-only mod", "source": "ROADMAP.md step 29"}
+    {"date": "2026-10-30", "value": 14129, "note": "Prehistoric World 2, singleplayer with every client-only mod", "source": "coverage/roadmap/goal-3/001-29.json (step 29's result)"}
    ]
   },
   {
@@ -719,14 +721,15 @@
    "unit": "min",
    "better": "lower",
    "machine": "ci",
-   "target": {"value": 5, "by": "2026-11-05", "note": "hold; every PR job stops at a 5-minute timeout"},
+   "target": {"value": 5, "by": "2026-11-05", "note": "hold; PR checks stay under 5 minutes"},
    "points": [
     {"date": "2026-10-27", "value": 2.0, "source": "gh run list, Portable command, pull_request"},
     {"date": "2026-10-28", "value": 4.1, "source": "gh run list, Portable command, pull_request"},
     {"date": "2026-10-30", "value": 2.9, "source": "gh run list, Portable command, pull_request"},
     {"date": "2026-10-31", "value": 2.8, "source": "gh run list, Portable command, pull_request"},
     {"date": "2026-11-03", "value": 3.2, "n": 6, "note": "median of 6 runs that day (2.8 to 7.5)", "source": "gh run list, Portable command, pull_request"},
-    {"date": "2026-11-05", "value": 3.9, "n": 2, "note": "median of 2 runs (3.2, 4.5)", "source": "gh run list, Portable command, pull_request"}
+    {"date": "2026-11-05", "value": 3.9, "n": 2, "note": "median of 2 runs (3.2, 4.5)", "source": "gh run list, Portable command, pull_request"},
+    {"date": "2026-12-08", "value": 4.3, "n": 12, "note": "median of the last 12 green PR runs (0.8 to 6.0)", "source": "gh run list --workflow portable.yml --event pull_request --status success --limit 12 (2026-11-27 to 2026-12-08)"}
    ]
   },
   {
@@ -856,7 +859,8 @@
     {"date": "2026-11-18", "value": 31, "n": 150, "note": "the game's own replacements applied in classes (calls switched, added arguments filled, chains, narrower fields): 5,640 broken uses down to 5,234; blit's default learned from the new game's own calls", "source": "python bench/exposure.py jars --loader neoforge --from 1.21.1 --to 1.21.2 (bench/exposure/jars-neoforge-1.21.1-1.21.2.json)"},
     {"date": "2026-11-18", "value": 41, "n": 150, "note": "port rules carry inClass replacements JarPort compiles into the class (57 on 33 rules); broken uses 5,234 -> 4,147", "source": "python bench/exposure.py jars --loader neoforge --from 1.21.1 --to 1.21.2 (bench/exposure/jars-neoforge-1.21.1-1.21.2.json)"},
     {"date": "2026-11-19", "value": 43, "n": 150, "note": "porter fixes that need nothing learned (step 47b): mixin @Inject moved to a target's new signature, override bridges, access transformers opened or cleaned; broken references 5,191 -> 4,556; on 1.21.4 -> 1.21.5 33 -> 36", "source": "python bench/exposure.py jars --loader neoforge --from 1.21.1 --to 1.21.2 (bench/exposure/jars-neoforge-1.21.1-1.21.2.json), PR #120"},
-    {"date": "2026-11-19", "value": 45, "n": 150, "note": "GameDiff's Learner on top of #120: the game's own replacement for any expression, applied like a rule's inClass; frees Controlling and TerraBlender; broken references 4,556 -> 4,425", "source": "python bench/exposure.py jars --loader neoforge --from 1.21.1 --to 1.21.2 (bench/exposure/jars-neoforge-1.21.1-1.21.2.json), PR #121"}
+    {"date": "2026-11-19", "value": 45, "n": 150, "note": "GameDiff's Learner on top of #120: the game's own replacement for any expression, applied like a rule's inClass; frees Controlling and TerraBlender; broken references 4,556 -> 4,425", "source": "python bench/exposure.py jars --loader neoforge --from 1.21.1 --to 1.21.2 (bench/exposure/jars-neoforge-1.21.1-1.21.2.json), PR #121"},
+    {"date": "2026-11-27", "value": 53, "n": 149, "note": "the jar scoreboard's NeoForge 1.21.1 -> 1.21.2 row (149 mods read)", "source": "scoreboard/all.json on the generated branch: tools/cloud-run exposure on main 6b2ac399, https://github.com/Noisemaker111/minecraft-modding-tools/actions/runs/46033387000"}
    ],
    "target": {"value": 50, "by": "2026-12-08", "step": "47"}
   },

@@ -2,6 +2,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.regex.*;
 
+/** GameDiff's walk over a chain of releases: each update's renames, rewrites and learned replacements carried to the newest one. */
 final class GameDriver implements MapChain.Loader {
 
     final List<String> versions;

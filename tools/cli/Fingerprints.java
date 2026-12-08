@@ -4,6 +4,7 @@ import java.nio.file.*;
 import java.security.*;
 import java.util.*;
 
+/** Content hashes of a build's inputs and files, so a build, data check or running game is reused only when nothing it read changed. */
 final class Fingerprints {
 
     static String bytes(byte[] bytes) throws Exception {

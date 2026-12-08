@@ -2,7 +2,7 @@
  "id": "64",
  "title": "The jump to the newest game keeps what each update taught, NeoForge side",
  "part": "Port by changed game part",
- "status": "doing",
+ "status": "next",
  "text": "Worked from the nearest-to-done list of NeoForge 1.21.1 -> 26.3. Its biggest kind was references the game had already answered at one update whose answer a later update renamed: 282 of them, 1,440 uses, refused because JarPort compiles a learned expression against the release it ports to. Each learned expression and switched-to call is now carried through every later update of the chain as a mod's own call is (GameDiff.Carry). Also: a call whose method now returns nothing is written where the mod popped the value anyway (1.21.6's drawString, 41 mods); a static call to what is now an instance method is no longer linked (the JVM refuses it; FerriteCore on 1.21.9), so what the loader's own code writes takes its place; a @ModifyVariable's own ordinal is read and counts the target's parameters, and a method string on a loader-patched signature whose name the new release dropped is reported (Yeetus Experimentus on 1.20.5).",
  "start": "2026-11-20",
  "target": "2026-11-22",

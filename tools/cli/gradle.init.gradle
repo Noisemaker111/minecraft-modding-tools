@@ -4,7 +4,7 @@ import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.testing.Test
 
-// Per-invocation metadata and launch capture. Never edits the user's build or sources.
+// Gradle init script mmt adds to every build: per-invocation metadata and launch capture. Never edits the user's build or sources.
 // Everything is registered per project as that project finishes configuring, so a build with
 // org.gradle.configureondemand=true configures only the selected project (plus what it needs).
 // mmt asks for :mmtMetadata and :<project>:mmtProjectMetadata by path; an

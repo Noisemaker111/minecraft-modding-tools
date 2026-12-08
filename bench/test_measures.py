@@ -48,6 +48,9 @@ check(any("no source" in p for p in broken(lambda d, r: first(d)["points"][0].po
 check(any("date order" in p for p in broken(lambda d, r: first(d)["points"].insert(0, {"date": "2099-01-01", "value": 1, "source": "x"}))), "points out of order must fail")
 check(any("no target" in p for p in broken(lambda d, r: next(m for m in d["measures"] if m.get("target") and not m.get("computed")).pop("target"))), "a measure without a target must fail")
 check(any("not in the roadmap" in p for p in broken(lambda d, r: next(m for m in d["measures"] if (m.get("target") or {}).get("step")).__setitem__("target", {"value": 1, "by": "2026-12-01", "step": "999"}))), "a target on a missing step must fail")
+open_step = lambda r: next(s for g in r["goals"] for s in g["steps"] if s["status"] != "done" and s.get("target"))
+check(any("move it with the step" in p for p in broken(lambda d, r: first(d).__setitem__("target", {"value": 1, "by": "2000-01-01", "step": open_step(r)["id"]}))),
+      "a measure's target date left behind its open step's must fail")
 check(any("not in coverage/measures.json" in p for p in broken(lambda d, r: r["goals"][0]["steps"][0].setdefault("measures", []).append("no.such.measure"))), "a step naming a missing measure must fail")
 check(any("no target date" in p for p in broken(lambda d, r: next(s for p in r["goals"] for s in p["steps"] if s["status"] != "done").pop("target"))), "an open step without a target date must fail")
 check(any("no done date" in p for p in broken(lambda d, r: next(s for p in r["goals"] for s in p["steps"] if s["status"] == "done").pop("done"))), "a done step without a done date must fail")

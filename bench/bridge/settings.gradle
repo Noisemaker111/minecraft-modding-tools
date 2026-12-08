@@ -1,3 +1,4 @@
+// modlabbridge's Gradle settings: where NeoForge's build plugin comes from.
 pluginManagement {
 	repositories {
 		maven {

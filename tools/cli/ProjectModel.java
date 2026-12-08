@@ -6,7 +6,7 @@ import java.security.*;
 import java.util.*;
 import java.util.regex.*;
 
-/** Cheap discovery is a hint; Gradle's evaluated model is authoritative. */
+/** A mod's Gradle project as mmt reads it: cheap discovery from its build files is a hint; Gradle's evaluated model is authoritative. */
 public final class ProjectModel {
 
     static final Set<String> IGNORED = Set.of(

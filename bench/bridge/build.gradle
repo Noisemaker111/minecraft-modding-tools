@@ -1,3 +1,4 @@
+// modlabbridge's NeoForge build: the lab-socket client mod in bench/bridge (README.md).
 plugins {
 	id 'net.neoforged.moddev' version "${moddev_version}"
 }
