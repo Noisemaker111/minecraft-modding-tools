@@ -25,7 +25,9 @@
  * build the demo mod with Gradle share one lane and one warm daemon, and on a machine whose Gradle wrapper is not
  * unpacked yet the first Gradle check runs before the others start Gradle (two at once failed unpacking the same zip on
  * Windows). The self-test runs on Linux with LC_ALL=C so a child's non-ASCII output is read through a non-UTF-8 console.
- * Each check prints its time; the run exits 1 when any check failed.
+ * Each check prints its time; the run exits 1 when any check failed. A failed command's block names its root cause first
+ * (mmt why, tools/cli/Why.java run from source on its output), then the end of what it printed; when why finds no error
+ * or cannot run, the raw output alone is shown.
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -551,7 +553,35 @@ export function changedFiles(base?: string, root = ROOT): string[] | null {
 
 type Result = { line: string; ok: boolean };
 
-async function execute(name: string, command: Command): Promise<Result> {
+/** The first real error in a failed command's output, as mmt why names it (tools/cli/Why.java, run from source: it needs
+ * only the JDK); null when it finds none or cannot run, and the raw output alone is shown. */
+export async function rootCause(output: string, javaExe = "java"): Promise<string | null> {
+  if (!output.trim()) return null;
+  try {
+    const proc = Bun.spawn([javaExe, QUICK, join(ROOT, "tools", "cli", "Why.java"), "-"], { cwd: ROOT, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    proc.stdin.write(output);
+    proc.stdin.end();
+    const [said, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    // 0: an error was found; 1: none was; 2 or a JVM that failed: no verdict.
+    if (code !== 0 || !said.trim()) return null;
+    // Why labels each verdict with its source; here that is always standard input.
+    return said.trimEnd().replace(/^stdin: /gm, "");
+  } catch {
+    return null;
+  }
+}
+
+/** A failed command's block: its root cause first when mmt why names one, then the end of what it printed. */
+export async function failure(name: string, took: string, shown: string, out: string, err: string, javaExe?: string): Promise<string> {
+  const tail = `${out.slice(-4000)}${err.slice(-4000)}`;
+  const cause = await rootCause(`${out}\n${err}`, javaExe);
+  if (!cause) return `FAIL ${name} (${took} s): ${shown}\n${tail}`;
+  return `FAIL ${name} (${took} s): ${shown}\n` +
+    `root cause (mmt why):\n${cause.replace(/^/gm, "  ")}\n` +
+    `last output:\n${tail}`;
+}
+
+export async function execute(name: string, command: Command, javaExe?: string): Promise<Result> {
   const started = performance.now();
   let proc;
   try {
@@ -562,7 +592,7 @@ async function execute(name: string, command: Command): Promise<Result> {
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   const took = ((performance.now() - started) / 1000).toFixed(0);
   const shown = command.argv.join(" ");
-  if (code !== 0) return { line: `FAIL ${name} (${took} s): ${shown}\n${out.slice(-4000)}${err.slice(-4000)}`, ok: false };
+  if (code !== 0) return { line: await failure(name, took, shown, out, err, javaExe), ok: false };
   const last = out.trim().split(/\r?\n/).pop()?.slice(0, 160) ?? "";
   return { line: `ok   ${name} (${took} s): ${shown.slice(-90)}  ${last.startsWith("{") ? "" : last}`, ok: true };
 }
