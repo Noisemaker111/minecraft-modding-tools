@@ -155,14 +155,17 @@ export function jdk(feature: number): string {
 }
 
 let fallbackHome: string | undefined | null = null;
-/** No JDK on PATH (a compute job's shell on the VPS): the one mmt itself would use, found as jdk() finds one; else PATH's
- * name, which fails to start with a clear message. */
-function defaultHome(): string | undefined {
+/** No JDK on PATH (a compute job's shell on the VPS): the one mmt itself would use, found as jdk() finds one, and put on
+ * this run's PATH (and JAVA_HOME when unset) so the tests' own java and javac find it too; else PATH's name, which fails
+ * to start with a clear message. */
+export function defaultHome(): string | undefined {
   if (fallbackHome !== null) return fallbackHome;
   fallbackHome = undefined;
   if (!Bun.which("java") || !Bun.which("javac")) {
     try {
       fallbackHome = jdk(17);
+      process.env.PATH = join(fallbackHome, "bin") + SEP + (process.env.PATH ?? "");
+      process.env.JAVA_HOME ||= fallbackHome;
     } catch {}
   }
   return fallbackHome;
@@ -735,6 +738,7 @@ export async function main(argv: string[]): Promise<number> {
     for (const why of plan.why.slice(0, 12)) console.log(`  ${why}`);
     if (plan.why.length > 12) console.log(`  ... and ${plan.why.length - 12} more`);
   }
+  defaultHome();
   const started = performance.now();
   let failed: string[];
   try {
