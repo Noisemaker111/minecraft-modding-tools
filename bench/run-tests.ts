@@ -154,8 +154,22 @@ export function jdk(feature: number): string {
   throw new Unavailable(`needs JDK ${feature} or newer, and none was found in JAVA_HOME, JAVA${feature}_HOME, the javac on PATH, ~/.mmt/jdks or the usual install folders. Install one (any Temurin ${feature}+), or set JAVA${feature}_HOME to it.`);
 }
 
-export const java = (args: string[], home?: string): string[] => [home ? join(home, "bin", "java") : "java", QUICK, ...args];
-export const javac = (args: string[], home?: string): string[] => [home ? join(home, "bin", "javac") : "javac", "-J" + QUICK, ...args];
+let fallbackHome: string | undefined | null = null;
+/** No JDK on PATH (a compute job's shell on the VPS): the one mmt itself would use, found as jdk() finds one; else PATH's
+ * name, which fails to start with a clear message. */
+function defaultHome(): string | undefined {
+  if (fallbackHome !== null) return fallbackHome;
+  fallbackHome = undefined;
+  if (!Bun.which("java") || !Bun.which("javac")) {
+    try {
+      fallbackHome = jdk(17);
+    } catch {}
+  }
+  return fallbackHome;
+}
+
+export const java = (args: string[], home = defaultHome()): string[] => [home ? join(home, "bin", "java") : "java", QUICK, ...args];
+export const javac = (args: string[], home = defaultHome()): string[] => [home ? join(home, "bin", "javac") : "javac", "-J" + QUICK, ...args];
 
 // ---------------------------------------------------------------------------------------------- checks
 
@@ -555,10 +569,11 @@ type Result = { line: string; ok: boolean };
 
 /** The first real error in a failed command's output, as mmt why names it (tools/cli/Why.java, run from source: it needs
  * only the JDK); null when it finds none or cannot run, and the raw output alone is shown. */
-export async function rootCause(output: string, javaExe = "java"): Promise<string | null> {
+export async function rootCause(output: string, javaExe?: string): Promise<string | null> {
   if (!output.trim()) return null;
+  const why = [join(ROOT, "tools", "cli", "Why.java"), "-"];
   try {
-    const proc = Bun.spawn([javaExe, QUICK, join(ROOT, "tools", "cli", "Why.java"), "-"], { cwd: ROOT, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(javaExe ? [javaExe, QUICK, ...why] : java(why), { cwd: ROOT, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     proc.stdin.write(output);
     proc.stdin.end();
     const [said, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);

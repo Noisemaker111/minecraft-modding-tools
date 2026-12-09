@@ -9,7 +9,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { affected, CHECKS, changedFiles, commandsOnly, everything, execute, jarPortTests, namedPaths, QUICK, RUNNER, selfTestFromSource, suites } from "./run-tests.ts";
+import { affected, CHECKS, changedFiles, commandsOnly, everything, execute, jarPortTests, java, namedPaths, QUICK, RUNNER, selfTestFromSource, suites } from "./run-tests.ts";
 
 const names = Object.keys(CHECKS);
 const jarWide = names.filter((n) => CHECKS[n].jar && !CHECKS[n].reads);
@@ -205,7 +205,7 @@ test("a failed Java run names the last Caused by, the root, not the wrapper abov
     "  catch (Exception e) { throw new RuntimeException(\"setup failed\", e); }\n} }\n";
   const { dir, file } = scratch("Boom.java", source);
   try {
-    const f = await failed(["java", QUICK, file]);
+    const f = await failed(java([file]));
     expect(f.header).toBe("root cause (mmt why):");
     const first = f.cause.split("\n")[2];
     expect(first).toContain("IllegalStateException: registry froze before item 12");
