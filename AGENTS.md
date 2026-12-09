@@ -24,6 +24,8 @@ Use mmt for builds and game launches, never raw Gradle or `--no-daemon`: launche
 - **Prove every change at the smallest real scope, in the game when that is what it changes.** `compute run --need cpu -- ./mmt <check> --focus <mod>` runs one mod plus its dependencies off Jon's PC (VPS, Boat or an idle PC) and shuts it down after; a headless server when the metric is server-side. Ports: `bench/exposure.py jars --type/--mods` (what moved against main's row) and `mmt start-check` on the ported jars; a real-mod Port check of a branch is started by hand (`gh workflow run port-check.yml --ref BRANCH`). Time A/B runs interleaved on one machine, never on cloud runners (software graphics). "Not tested" is never a PR result.
 - **Sweeps go to the cloud** (all packs, the whole port corpus, every convert, the jar scoreboard): `tools/cloud-run ...`; results land in `.runs/cloud/`. The scoreboard also runs with each release.
 - **A test proves something users depend on,** fails on a wrong answer (vary inputs; change cached inputs mid-run). Delete tests that can't fail. A new check is added to `bench/run-tests.ts`, nowhere else; repo runners and tools are Bun + TypeScript (no new `.py` glue).
+- **No runtime AI calls doing the agent's job; never learn from other mod creators' ports.**
+- **General handlers for a type of problem, never a rule naming one mod, file or customer.**
 - **Never search the whole disk.** Gradle's jars are under `~/.gradle/caches` (`modules-2/files-2.1/GROUP/NAME`, Loom's game jars in `fabric-loom/`); ours are in `~/.mmt`.
 - Scratch, logs and clones go in ignored `.runs/`. Third-party files (game jars, mappings, mods) are downloaded at run time, never committed.
 
