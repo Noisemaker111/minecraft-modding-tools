@@ -88,14 +88,7 @@ final class Shift extends MethodVisitor {
         Object[] out = new Object[nLocal + now.length];
         System.arraycopy(local, 0, out, 0, first);
         for (int j = 0; j < now.length; j++) {
-            out[first + j] = switch (now[j].getSort()) {
-                case Type.BOOLEAN, Type.CHAR, Type.BYTE, Type.SHORT, Type.INT -> Opcodes.INTEGER;
-                case Type.FLOAT -> Opcodes.FLOAT;
-                case Type.LONG -> Opcodes.LONG;
-                case Type.DOUBLE -> Opcodes.DOUBLE;
-                case Type.ARRAY -> now[j].getDescriptor();
-                default -> now[j].getInternalName();
-            };
+            out[first + j] = Conversions.frameType(now[j]);
         }
         System.arraycopy(local, first, out, first + now.length, nLocal - first);
         super.visitFrame(type, out.length, out, nStack, stack);

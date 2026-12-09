@@ -1,3 +1,4 @@
+import java.util.*;
 import org.objectweb.asm.*;
 
 /** A mixin handler whose target's parameters changed, split in two: the handler Mixin sees, calling the old body as NAME$mmt. */
@@ -89,13 +90,47 @@ final class Split extends MethodVisitor {
             stack += was[j].getSize();
         }
         // The CallbackInfo and what the handler takes after it (sugar, captured locals) pass through as they are.
+        int fresh = adapter.fresh(), made = next;
         for (int j = now.length - (was.length - adapter.captured()); j < now.length; j++) {
-            handler.visitVarInsn(now[j].getOpcode(Opcodes.ILOAD), slots[j]);
+            if (j == fresh) {
+                // The body's CallbackInfoReturnable, made with the CallbackInfo's name and whether it may cancel.
+                handler.visitTypeInsn(Opcodes.NEW, MixinRetargets.RETURNABLE);
+                handler.visitInsn(Opcodes.DUP);
+                handler.visitVarInsn(Opcodes.ALOAD, slots[j]);
+                handler.visitMethodInsn(Opcodes.INVOKEVIRTUAL, MixinRetargets.INFO, "getId", "()Ljava/lang/String;", false);
+                handler.visitVarInsn(Opcodes.ALOAD, slots[j]);
+                handler.visitMethodInsn(Opcodes.INVOKEVIRTUAL, MixinRetargets.INFO, "isCancellable", "()Z", false);
+                handler.visitMethodInsn(Opcodes.INVOKESPECIAL, MixinRetargets.RETURNABLE, "<init>", "(Ljava/lang/String;Z)V", false);
+                handler.visitInsn(Opcodes.DUP);
+                handler.visitVarInsn(Opcodes.ASTORE, made);
+                stack += 4;
+            } else {
+                handler.visitVarInsn(now[j].getOpcode(Opcodes.ILOAD), slots[j]);
+            }
             stack += now[j].getSize();
         }
         handler.visitMethodInsn(isStatic || self ? Opcodes.INVOKESTATIC : Opcodes.INVOKESPECIAL, owner, name + "$mmt", self ? bodyDesc(adapter, desc) : desc, itf);
+        if (fresh >= 0) {
+            // A cancel of the body's (setReturnValue cancels too) is the handler's own; the value has nowhere to go.
+            Label done = new Label();
+            handler.visitVarInsn(Opcodes.ALOAD, made);
+            handler.visitMethodInsn(Opcodes.INVOKEVIRTUAL, MixinRetargets.INFO, "isCancelled", "()Z", false);
+            handler.visitJumpInsn(Opcodes.IFEQ, done);
+            handler.visitVarInsn(Opcodes.ALOAD, slots[fresh]);
+            handler.visitMethodInsn(Opcodes.INVOKEVIRTUAL, MixinRetargets.INFO, "cancel", "()V", false);
+            handler.visitLabel(done);
+            List<Object> locals = new ArrayList<>();
+            if (!isStatic) {
+                locals.add(owner);
+            }
+            for (Type t : now) {
+                locals.add(Conversions.frameType(t));
+            }
+            locals.add(MixinRetargets.RETURNABLE);
+            handler.visitFrame(Opcodes.F_FULL, locals.size(), locals.toArray(), 0, new Object[0]);
+        }
         handler.visitInsn(Type.getReturnType(desc).getOpcode(Opcodes.IRETURN));
-        handler.visitMaxs(stack + Conversions.room(adapter.via()) + (self ? Conversions.room(new String[][] { adapter.selfVia() }) : 0), next);
+        handler.visitMaxs(stack + Conversions.room(adapter.via()) + (self ? Conversions.room(new String[][] { adapter.selfVia() }) : 0), next + (fresh >= 0 ? 1 : 0));
         handler.visitEnd();
     }
 
