@@ -173,6 +173,7 @@ public final class JarPort {
         final Map<String, String[]> supers; // class -> {removed superclass (old name), what it extends now (new name)}
         final Set<String> foreign; // entries of classes built for another loader (otherLoader), left as they are
         final Set<String> modAnnotated; // classes annotated @Mod (recorded during read() to avoid EveryStart rescan)
+        final Set<String> semanticallyUnchanged = new HashSet<>(); // entry keys where rewrite() made zero semantic edits
         boolean modAnnotatedReady;
         List<String> droppedBridges; // class names whose via-bridges failed in rewriteOrReport on a parallel view
         int lowered; // the Java this jar's classes were lowered to (lowerJava), 0 when the new release's Java runs them as they came
@@ -453,6 +454,14 @@ public final class JarPort {
         this.cachedRewriteRelevant = template.cachedRewriteRelevant;
         this.cachedBeforeMarks = template.cachedBeforeMarks;
         this.cachedGoneInA = template.cachedGoneInA;
+        this.cachedUnmakeableInA = template.cachedUnmakeableInA;
+        this.cachedChangedInterfaces = template.cachedChangedInterfaces;
+        this.cachedOwnSubclassesA = template.cachedOwnSubclassesA;
+        this.cachedUniqueSuppliersB = template.cachedUniqueSuppliersB;
+        this.cachedChainIndex = template.cachedChainIndex;
+        this.descCache = template.descCache;
+        this.oldDescCache = template.oldDescCache;
+        this.overrides.suppliers = template.overrides.suppliers;
         this.retype.shared = template.retype;
         this.links.declaringBy = template.links.declaringBy;
         this.links.declaringOwnBy = template.links.declaringOwnBy;
@@ -468,6 +477,120 @@ public final class JarPort {
     private Set<String> cachedRewriteRelevant;
     private List<byte[]> cachedBeforeMarks;
     private Set<String> cachedGoneInA;
+    private Set<String> cachedUnmakeableInA;
+    private Set<String> cachedChangedInterfaces;
+    private Map<String, List<String>> cachedOwnSubclassesA;
+    private Map<String, String[]> cachedUniqueSuppliersB;
+    private PortChains.Index cachedChainIndex;
+    private static final String[] AMBIGUOUS_SUPPLIER = new String[0];
+    Map<String, String> descCache = new java.util.concurrent.ConcurrentHashMap<>();
+    Map<String, String> oldDescCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    PortChains.Index chainIndex() {
+        PortChains.Index idx = cachedChainIndex;
+        if (idx == null) {
+            idx = new PortChains.Index(pairs);
+            cachedChainIndex = idx;
+        }
+        return idx;
+    }
+
+    /** Unique public static zero-arg game method in b returning desc ("()L...;"), indexed once across b.classes.own(). */
+    String[] uniqueSupplierB(String zeroArgDesc) {
+        Map<String, String[]> idx = cachedUniqueSuppliersB;
+        if (idx == null) {
+            idx = new HashMap<>();
+            for (GameDiff.Cls c : b.classes.own()) {
+                if (c.loader || c.library || (c.flags & Opcodes.ACC_PUBLIC) == 0) {
+                    continue;
+                }
+                for (GameDiff.Meth m : c.methods.values()) {
+                    if ((m.flags & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC)) == (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC) && m.desc.startsWith("()L")) {
+                        if (idx.containsKey(m.desc)) {
+                            idx.put(m.desc, AMBIGUOUS_SUPPLIER);
+                        } else {
+                            idx.put(m.desc, new String[] { c.name, m.name, m.desc });
+                        }
+                    }
+                }
+            }
+            cachedUniqueSuppliersB = idx;
+        }
+        String[] hit = idx.get(zeroArgDesc);
+        return hit == AMBIGUOUS_SUPPLIER ? null : hit;
+    }
+
+    Set<String> unmakeableInA() {
+        Set<String> u = cachedUnmakeableInA;
+        if (u != null) {
+            return u;
+        }
+        Set<String> built = new HashSet<>();
+        int never = Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT;
+        for (GameDiff.Cls ac : ownAndDiffLibraries(a.classes, b.classes)) {
+            if ((ac.flags & never) == 0) {
+                GameDiff.Cls bc = b.classes.get(cls(ac.name));
+                if (bc != null && (bc.flags & never) != 0) {
+                    built.add(ac.name);
+                }
+            }
+        }
+        for (String k : classMap.keySet()) {
+            GameDiff.Cls ac = a.classes.get(k);
+            if (ac != null && (ac.flags & never) == 0) {
+                GameDiff.Cls bc = b.classes.get(cls(k));
+                if (bc != null && (bc.flags & never) != 0) {
+                    built.add(k);
+                }
+            }
+        }
+        cachedUnmakeableInA = built;
+        return built;
+    }
+
+    /** Game/loader/diff-library interfaces in a that have at least one method absent under its old name+mapped desc in b. */
+    Set<String> changedInterfaces() {
+        Set<String> ci = cachedChangedInterfaces;
+        if (ci != null) {
+            return ci;
+        }
+        Set<String> built = new HashSet<>();
+        List<GameDiff.Cls> candidates = new ArrayList<>(ownAndDiffLibraries(a.classes, b.classes));
+        for (String k : classMap.keySet()) {
+            GameDiff.Cls ac = a.classes.get(k);
+            if (ac != null) {
+                candidates.add(ac);
+            }
+        }
+        for (GameDiff.Cls ac : candidates) {
+            if ((ac.flags & Opcodes.ACC_INTERFACE) == 0) {
+                continue;
+            }
+            String newName = cls(ac.name);
+            for (GameDiff.Meth m : ac.methods.values()) {
+                if (Exposure.declaring(b, newName, 'm', m.name, desc(m.desc)) == null) {
+                    built.add(ac.name);
+                    break;
+                }
+            }
+        }
+        cachedChangedInterfaces = built;
+        return built;
+    }
+
+    /** Subclasses map over a.classes.own() (cached once; never forces lazy library jars). */
+    Map<String, List<String>> ownSubclassesA() {
+        Map<String, List<String>> s = cachedOwnSubclassesA;
+        if (s != null) {
+            return s;
+        }
+        Map<String, List<String>> built = new HashMap<>();
+        for (GameDiff.Cls k : a.classes.own()) {
+            indexSuper(built, k.name, k.sup, k.ifaces);
+        }
+        cachedOwnSubclassesA = built;
+        return built;
+    }
 
     Set<String> goneInA() {
         Set<String> g = cachedGoneInA;
@@ -1601,6 +1724,11 @@ public final class JarPort {
         template.rewriteRelevant();
         template.beforeMarks();
         template.goneInA();
+        template.unmakeableInA();
+        template.changedInterfaces();
+        template.ownSubclassesA();
+        template.uniqueSupplierB("()Ljava/lang/Object;");
+        template.chainIndex();
         template.retype.shared = template.retype;
         if ("fabric".equals(loader) && compareVersions(template.b.version, UNOBFUSCATED) < 0) {
             ModNames.Back back = template.loaderNames.handBack();
@@ -1998,6 +2126,7 @@ public final class JarPort {
             boolean[] isNative = new boolean[n];
             byte[][] chained = new byte[n][];
             Mod[] parsedMods = new Mod[n];
+            PortChains.Index cIdx = chainIndex();
             runChunks(n, 32, (lo, hi) -> {
                 for (int i = lo; i < hi; i++) {
                     byte[] rawBytes = classEntries.get(i).getValue();
@@ -2008,7 +2137,7 @@ public final class JarPort {
                     if (JarEntries.indexOf(rawBytes, JarEntries.GAME_PACKAGE) >= 0) {
                         isNative[i] = MOJANG_NAMED.matcher(new String(rawBytes, StandardCharsets.ISO_8859_1)).find();
                     }
-                    byte[] after = PortChains.apply(rawBytes, pairs, (o, k, nm, d) -> {
+                    byte[] after = PortChains.apply(rawBytes, pairs, cIdx, (o, k, nm, d) -> {
                         GameDiff.Cls c = Exposure.declaring(a, o, k, nm, d);
                         return c == null ? null : c.name;
                     }, owner -> interfaceIn(jarEntries, owner));
@@ -2030,6 +2159,7 @@ public final class JarPort {
                 mergeReadMod(mod, parsedMods[i]);
             }
         } else {
+            PortChains.Index cIdx = chainIndex();
             for (var e : classEntries) {
                 if (loaderNames.otherLoader(e.getValue())) {
                     mod.foreign.add(e.getKey());
@@ -2039,7 +2169,7 @@ public final class JarPort {
                 if (!nativeGame && JarEntries.indexOf(e.getValue(), JarEntries.GAME_PACKAGE) >= 0) {
                     nativeGame = MOJANG_NAMED.matcher(new String(e.getValue(), StandardCharsets.ISO_8859_1)).find();
                 }
-                e.setValue(PortChains.apply(e.getValue(), pairs, (o, k, nm, d) -> {
+                e.setValue(PortChains.apply(e.getValue(), pairs, cIdx, (o, k, nm, d) -> {
                     GameDiff.Cls c = Exposure.declaring(a, o, k, nm, d);
                     return c == null ? null : c.name;
                 }, owner -> interfaceIn(jarEntries, owner)));
@@ -2101,6 +2231,7 @@ public final class JarPort {
             lastPass = pass;
             int kept = mod.kept.size(), unmoved = mod.unmoved.size();
             rewritten.clear();
+            mod.semanticallyUnchanged.clear();
             if (carryOut != null) {
                 classU = new HashMap<>();
                 classS = new HashMap<>();
@@ -2111,6 +2242,7 @@ public final class JarPort {
                 int n = rewriteTargets.size();
                 byte[][] outArr = new byte[n][];
                 Mod[] viewArr = new Mod[n];
+                boolean[] unchangedArr = new boolean[n];
                 runChunks(n, 32, (lo, hi) -> {
                     for (int i = lo; i < hi; i++) {
                         byte[] rawBytes = rewriteTargets.get(i).getValue();
@@ -2118,14 +2250,21 @@ public final class JarPort {
                             outArr[i] = rawBytes;
                         } else {
                             Mod view = Mod.rewriteView(mod);
-                            outArr[i] = rewriteOrReport(view, rawBytes);
+                            boolean[] touched = new boolean[1];
+                            outArr[i] = rewriteOrReport(view, rawBytes, touched);
                             viewArr[i] = view;
+                            unchangedArr[i] = !touched[0] && view.unlinked.isEmpty() && view.silent.isEmpty()
+                                && view.grants.isEmpty() && view.changed.isEmpty() && view.unmoved.isEmpty()
+                                && view.twins.isEmpty() && view.supers.isEmpty() && view.droppedBridges == null;
                         }
                     }
                 });
                 for (int i = 0; i < n; i++) {
                     String key = rewriteTargets.get(i).getKey();
                     rewritten.put(key, outArr[i]);
+                    if (unchangedArr[i]) {
+                        mod.semanticallyUnchanged.add(key);
+                    }
                     Mod view = viewArr[i];
                     if (view != null) {
                         mergeRewriteView(mod, key, view, carryOut != null, classU, classS, classG, classC);
@@ -2136,6 +2275,7 @@ public final class JarPort {
                 Set<String> origS = mod.silent;
                 Set<String> origG = mod.grants;
                 Map<String, Integer> origC = mod.changed;
+                boolean[] touched = new boolean[1];
                 for (var e : rewriteTargets) {
                     byte[] rawBytes = e.getValue();
                     if (canSkipRewrite(mod, rawBytes)) {
@@ -2149,9 +2289,10 @@ public final class JarPort {
                         mod.silent = scratchS;
                         mod.grants = scratchG;
                         mod.changed = scratchC;
+                        touched[0] = false;
                         byte[] outBytes;
                         try {
-                            outBytes = rewriteOrReport(mod, rawBytes);
+                            outBytes = rewriteOrReport(mod, rawBytes, touched);
                         } finally {
                             mod.unlinked = origU;
                             mod.silent = origS;
@@ -2159,9 +2300,17 @@ public final class JarPort {
                             mod.changed = origC;
                         }
                         rewritten.put(e.getKey(), outBytes);
+                        if (!touched[0] && scratchU.isEmpty() && scratchS.isEmpty() && scratchG.isEmpty() && scratchC.isEmpty()) {
+                            mod.semanticallyUnchanged.add(e.getKey());
+                        }
                         recordPerClassDeltas(e.getKey(), scratchU, scratchS, scratchG, scratchC, origU, origS, origG, origC, classU, classS, classG, classC);
                     } else {
-                        rewritten.put(e.getKey(), rewriteOrReport(mod, rawBytes));
+                        touched[0] = false;
+                        int uBefore = mod.unlinked.size(), sBefore = mod.silent.size(), gBefore = mod.grants.size(), cBefore = mod.changed.size();
+                        rewritten.put(e.getKey(), rewriteOrReport(mod, rawBytes, touched));
+                        if (!touched[0] && mod.unlinked.size() == uBefore && mod.silent.size() == sBefore && mod.grants.size() == gBefore && mod.changed.size() == cBefore) {
+                            mod.semanticallyUnchanged.add(e.getKey());
+                        }
                     }
                 }
             }
@@ -2558,7 +2707,9 @@ public final class JarPort {
         if (mod.kept.size() != keptBefore || mod.unmoved.size() != unmovedBefore || mod.twins.size() != twinsBefore) {
             return portOnce(jar, name, results, grants, Set.of(), preCopied, null, null);
         }
-        if (mod.unlinked.isEmpty()) {
+        mod.semanticallyUnchanged.addAll(firstMod.semanticallyUnchanged);
+        mod.semanticallyUnchanged.removeAll(dirtyToRewrite);
+        if (mod.unlinked.isEmpty() && !firstMod.unlinked.isEmpty()) {
             verifier.verify(mod, rewritten, entries);
         } else {
             verifier.verify(mod, rewritten, entries, new HashSet<>(dirtyToRewrite));
@@ -2914,10 +3065,22 @@ public final class JarPort {
     }
 
     String desc(String d) {
+        if (d == null || d.indexOf('L') < 0 || classMap.isEmpty()) {
+            return d;
+        }
+        if (routesDropped == 0) {
+            return descCache.computeIfAbsent(d, k -> mapDesc(k, classMap));
+        }
         return mapDesc(d, classMap);
     }
 
     String oldDesc(String d) {
+        if (d == null || d.indexOf('L') < 0 || inverse.isEmpty()) {
+            return d;
+        }
+        if (routesDropped == 0) {
+            return oldDescCache.computeIfAbsent(d, k -> mapDesc(k, inverse));
+        }
         return mapDesc(d, inverse);
     }
 
@@ -2971,7 +3134,7 @@ public final class JarPort {
         }
         for (String n : bundledMods.loadedNested(entries, name)) {
             String inner = name + "!" + n.substring(n.lastIndexOf('/') + 1);
-            carried(JarEntries.entries(entries.get(n), inner, new HashMap<>()), inner, out);
+            carried(JarEntries.entriesCodeAndMeta(entries.get(n), inner), inner, out);
         }
     }
 
@@ -3016,10 +3179,11 @@ public final class JarPort {
         List<GameDiff.RawCls> allClasses = new ArrayList<>(mod.classes.values());
         if (pool != null && allClasses.size() >= 256) {
             int n = allClasses.size();
+            Set<String> changedIfaces = routesDropped == 0 ? changedInterfaces() : null;
             @SuppressWarnings("unchecked") List<Object[]>[] scanned = new List[n];
             runChunks(n, 32, (lo, hi) -> {
                 for (int i = lo; i < hi; i++) {
-                    scanned[i] = Overrides.scanLambdas(mod.bytes.get(allClasses.get(i).name));
+                    scanned[i] = Overrides.scanLambdas(mod.bytes.get(allClasses.get(i).name), changedIfaces);
                 }
             });
             for (int i = 0; i < n; i++) {
@@ -3295,9 +3459,16 @@ public final class JarPort {
      * cannot follow), the class again without moving it: that override is reported, so the mod is not said to link.
      */
     byte[] rewriteOrReport(Mod mod, byte[] bytes) {
+        return rewriteOrReport(mod, bytes, null);
+    }
+
+    byte[] rewriteOrReport(Mod mod, byte[] bytes, boolean[] touched) {
         try {
-            return rewrite(mod, bytes);
+            return rewrite(mod, bytes, touched);
         } catch (RuntimeException failed) {
+            if (touched != null) {
+                touched[0] = true;
+            }
             String clsName = new ClassReader(bytes).getClassName();
             List<Overrides.Bridge> own = mod.bridges.get(clsName);
             if (own == null || own.stream().noneMatch(br -> br.via() != null)) {
@@ -3375,6 +3546,10 @@ public final class JarPort {
     }
 
     byte[] rewrite(Mod mod, byte[] bytes) {
+        return rewrite(mod, bytes, null);
+    }
+
+    byte[] rewrite(Mod mod, byte[] bytes, boolean[] touched) {
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(0) {
             @Override
@@ -3389,13 +3564,118 @@ public final class JarPort {
                 // DataResult) names one class as both, which the JVM refuses to load.
                 if (!name.equals(outerName)) {
                     super.visitInnerClass(name, outerName, innerName, access);
+                } else if (touched != null) {
+                    touched[0] = true;
                 }
             }
         };
-        ClassVisitor remap = new ClassRemapper(nests, new SimpleRemapper(Opcodes.ASM9, classMap));
+        // Fast class-only Remapper: classMap holds only internal class names, so method/field/indy names never allocate or probe classMap.
+        org.objectweb.asm.commons.Remapper classOnlyRemapper = new org.objectweb.asm.commons.Remapper() {
+            @Override
+            public String map(String internalName) {
+                String mapped = classMap.get(internalName);
+                if (mapped != null) {
+                    if (touched != null && !mapped.equals(internalName)) {
+                        touched[0] = true;
+                    }
+                    return mapped;
+                }
+                return internalName;
+            }
+
+            @Override
+            public String mapType(String internalName) {
+                if (internalName == null) {
+                    return null;
+                }
+                if (!internalName.isEmpty() && internalName.charAt(0) == '[') {
+                    return super.mapType(internalName);
+                }
+                return map(internalName);
+            }
+
+            @Override
+            public String mapSignature(String signature, boolean typeSignature) {
+                if (signature == null || classMap.isEmpty() || !signatureReferencesMapped(signature)) {
+                    return signature;
+                }
+                String mapped = super.mapSignature(signature, typeSignature);
+                if (touched != null && !mapped.equals(signature)) {
+                    touched[0] = true;
+                }
+                return mapped;
+            }
+
+            private boolean signatureReferencesMapped(String sig) {
+                if (sig.indexOf('.') >= 0) {
+                    return true;
+                }
+                int len = sig.length();
+                for (int at = sig.indexOf('L'); at >= 0; ) {
+                    int end = at + 1;
+                    while (end < len) {
+                        char ch = sig.charAt(end);
+                        if (ch == ';' || ch == '<') {
+                            break;
+                        }
+                        end++;
+                    }
+                    if (end >= len) {
+                        break;
+                    }
+                    if (end > at + 1 && classMap.containsKey(sig.substring(at + 1, end))) {
+                        return true;
+                    }
+                    at = sig.indexOf('L', end + 1);
+                }
+                return false;
+            }
+
+            @Override
+            public String mapDesc(String descriptor) {
+                String mapped = desc(descriptor);
+                if (touched != null && mapped != descriptor && !mapped.equals(descriptor)) {
+                    touched[0] = true;
+                }
+                return mapped;
+            }
+
+            @Override
+            public String mapMethodDesc(String methodDescriptor) {
+                String mapped = desc(methodDescriptor);
+                if (touched != null && mapped != methodDescriptor && !mapped.equals(methodDescriptor)) {
+                    touched[0] = true;
+                }
+                return mapped;
+            }
+
+            @Override
+            public String mapMethodName(String owner, String name, String descriptor) {
+                return name;
+            }
+
+            @Override
+            public String mapInvokeDynamicMethodName(String name, String descriptor) {
+                return name;
+            }
+
+            @Override
+            public String mapRecordComponentName(String owner, String name, String descriptor) {
+                return name;
+            }
+
+            @Override
+            public String mapFieldName(String owner, String name, String descriptor) {
+                return name;
+            }
+        };
+        ClassVisitor remap = new ClassRemapper(nests, classOnlyRemapper);
         String[] self = new String[1];
         List<byte[]> bMarks = beforeMarks();
         Map<String, List<KeyFirst.Point>> keyFirst = bMarks.isEmpty() || !containsAnyBytes(bytes, bMarks) ? Map.of() : KeyFirst.points(this, bytes);
+        if (!keyFirst.isEmpty() && touched != null) {
+            touched[0] = true;
+        }
         ClassVisitor sites = new ClassVisitor(Opcodes.ASM9, remap) {
             List<String> targets = List.of();
             List<String> callers = List.of();
@@ -3408,11 +3688,14 @@ public final class JarPort {
                 mod.selfVersion = version & 0xFFFF;
                 mod.added.clear();
                 targets = mod.mixinTargets.getOrDefault(name, List.of());
+                if (!targets.isEmpty() && touched != null) {
+                    touched[0] = true;
+                }
                 // A mixin's code runs inside each target class, so access is checked from there.
                 callers = targets.isEmpty() ? List.of(name) : targets.stream().map(JarPort.this::cls).toList();
                 // A target in another mod is unknown here. Mixin makes a mixin extend its target's superclass, so the
                 // mixin's own parents stand in for the target's (protected members of the game class they extend).
-                if (targets.stream().anyMatch(t -> !mod.classes.containsKey(t) && !a.classes.containsKey(t))) {
+                if (!targets.isEmpty() && targets.stream().anyMatch(t -> !mod.classes.containsKey(t) && !a.classes.containsKey(t))) {
                     callers = new ArrayList<>(callers);
                     callers.add(name);
                 }
@@ -3422,6 +3705,9 @@ public final class JarPort {
                     replaced = null; // a mixin extends what its target extends, which still names the kept class
                 }
                 if (replaced != null) {
+                    if (touched != null) {
+                        touched[0] = true;
+                    }
                     // Mixin wants a mixin to extend its target's superclass, which the new release names itself.
                     GameDiff.Cls target = targets.size() == 1 ? b.classes.get(cls(targets.get(0))) : null;
                     if (target != null && target.sup != null) {
@@ -3437,8 +3723,10 @@ public final class JarPort {
                 } else if (superName != null) {
                     types(mod, "L" + superName + ";", where);
                 }
-                for (String i : interfaces == null ? new String[0] : interfaces) {
-                    types(mod, "L" + i + ";", where);
+                if (interfaces != null) {
+                    for (String i : interfaces) {
+                        types(mod, "L" + i + ";", where);
+                    }
                 }
                 types(mod, signature, where);
                 super.visit(version, access, name, signature, superName, interfaces);
@@ -3448,6 +3736,9 @@ public final class JarPort {
             public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
                 AnnotationVisitor av = super.visitAnnotation(desc, visible);
                 if (desc.equals(EventBuses.SUBSCRIBER) && av != null && mod.toModBus.contains(self[0])) {
+                    if (touched != null) {
+                        touched[0] = true;
+                    }
                     mod.change("event subscriber put on the mod bus");
                     return new AnnotationVisitor(Opcodes.ASM9, av) {
                         @Override
@@ -3459,6 +3750,9 @@ public final class JarPort {
                 }
                 if (!desc.equals("Lorg/spongepowered/asm/mixin/Mixin;") || av == null) {
                     return av;
+                }
+                if (touched != null) {
+                    touched[0] = true;
                 }
                 // @Mixin(targets = "a.b.C") names classes as text, which the class renamer does not touch.
                 String moved = mod.movedMixins.get(self[0]);
@@ -3490,14 +3784,22 @@ public final class JarPort {
 
             @Override
             public FieldVisitor visitField(int access, String name, String desc, String signature, Object value) {
-                if (mod.shadowTargets.containsKey(self[0] + "." + name)) {
+                if (!mod.shadowTargets.isEmpty() && mod.shadowTargets.containsKey(self[0] + "." + name)) {
+                    if (touched != null) {
+                        touched[0] = true;
+                    }
                     return null;
                 }
-                types(mod, desc, Exposure.dotted(self[0]) + "." + name);
-                String[] shadow = mod.renamedDecl.get(self[0] + "." + name);
+                if (desc.indexOf('L') >= 0) {
+                    types(mod, desc, Exposure.dotted(self[0]) + "." + name);
+                }
+                String[] shadow = mod.renamedDecl.isEmpty() ? null : mod.renamedDecl.get(self[0] + "." + name);
                 String newName = shadow == null ? name : shadow[0];
+                if (shadow != null && touched != null) {
+                    touched[0] = true;
+                }
                 FieldVisitor fv = super.visitField(access, newName, desc, signature, value);
-                return fv == null ? null : new FieldVisitor(Opcodes.ASM9, fv) {
+                return fv == null || targets.isEmpty() ? fv : new FieldVisitor(Opcodes.ASM9, fv) {
                     @Override
                     public AnnotationVisitor visitAnnotation(String d, boolean visible) {
                         return mixinMembers.mixinStrings(mod, targets, super.visitAnnotation(d, visible), null);
@@ -3508,29 +3810,63 @@ public final class JarPort {
             @Override
             public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
                 String where = Exposure.dotted(self[0]) + "." + name;
-                types(mod, desc, where);
-                String[] renamed = mod.renamedDecl.get(self[0] + "." + name + desc);
+                if (desc.indexOf('L') >= 0) {
+                    types(mod, desc, where);
+                }
+                String key = self[0] + "." + name + desc;
+                String[] renamed = mod.renamedDecl.isEmpty() ? null : mod.renamedDecl.get(key);
                 String newName = name, newDesc = desc;
                 if (renamed != null) {
                     newName = renamed[0];
                     newDesc = oldDesc(renamed[1]);
+                    if (touched != null) {
+                        touched[0] = true;
+                    }
                 }
-                if (!mod.kept.contains(name + desc)
-                    && mod.bridges.getOrDefault(self[0], List.of()).stream().anyMatch(br -> br.via() != null && br.target().equals(name) && br.targetDesc().equals(desc))) {
-                    return null; // its body moves to the game method's new signature (visitEnd)
+                if (!mod.bridges.isEmpty() && !mod.kept.contains(name + desc)) {
+                    List<Overrides.Bridge> bl = mod.bridges.get(self[0]);
+                    if (bl != null) {
+                        for (Overrides.Bridge br : bl) {
+                            if (br.via() != null && br.target().equals(name) && br.targetDesc().equals(desc)) {
+                                if (touched != null) {
+                                    touched[0] = true;
+                                }
+                                return null; // its body moves to the game method's new signature (visitEnd)
+                            }
+                        }
+                    }
                 }
-                String key = self[0] + "." + name + desc;
-                MixinRetargets.Adapter adapter = mod.adapters.get(key);
+                MixinRetargets.Adapter adapter = mod.adapters.isEmpty() ? null : mod.adapters.get(key);
                 String originalSignature = signature;
                 if (adapter != null) {
+                    if (touched != null) {
+                        touched[0] = true;
+                    }
                     // The handler keeps its name and annotations with the new parameters; its body moves to name$mmt.
                     newDesc = oldDesc(adapter.desc());
                     signature = null;
                 }
-                boolean moved = mod.split.getOrDefault(self[0], List.of()).stream().anyMatch(l -> l.name().equals(name) && l.desc().equals(desc));
-                boolean staticized = mod.staticized.contains(key) && mod.retargets.keySet().stream().anyMatch(r -> r.startsWith(key + " "));
+                boolean moved = false;
+                if (!mod.split.isEmpty()) {
+                    List<EventBuses.Listener> sl = mod.split.get(self[0]);
+                    if (sl != null) {
+                        for (EventBuses.Listener l : sl) {
+                            if (l.name().equals(name) && l.desc().equals(desc)) {
+                                moved = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                boolean staticized = !mod.staticized.isEmpty() && mod.staticized.contains(key) && mod.retargets.keySet().stream().anyMatch(r -> r.startsWith(key + " "));
                 if (staticized) {
                     access |= Opcodes.ACC_STATIC;
+                    if (touched != null) {
+                        touched[0] = true;
+                    }
+                }
+                if (moved && touched != null) {
+                    touched[0] = true;
                 }
                 MethodVisitor mv = super.visitMethod(moved ? access & ~Opcodes.ACC_PRIVATE : access, newName, newDesc, signature, exceptions);
                 if (moved && mv != null) {
@@ -3553,8 +3889,11 @@ public final class JarPort {
                     mv = new Split(JarPort.this, mv, staticized ? new Staticize(code) : code, self[0], name, desc, access, adapter, mod.selfInterface);
                     mod.change("mixin handler re-declared for its target's new parameters");
                 }
-                String test = mv == null || name.startsWith("<") || !desc.endsWith(")V") ? null : standIn.narrowed.get(Type.getArgumentTypes(desc).length == 0 ? "" : lastParam(desc));
+                String test = mv == null || standIn.narrowed.isEmpty() || name.startsWith("<") || !desc.endsWith(")V") ? null : standIn.narrowed.get(Type.getArgumentTypes(desc).length == 0 ? "" : lastParam(desc));
                 if (test != null) {
+                    if (touched != null) {
+                        touched[0] = true;
+                    }
                     mv = new Narrowed(mv, test, (access & Opcodes.ACC_STATIC) != 0, desc);
                     mod.change("listener of an event the old release split runs only for its part");
                 }
@@ -3562,21 +3901,33 @@ public final class JarPort {
                     return null;
                 }
                 String ownerForLocals = self[0];
-                Sites rewritten = new Sites(JarPort.this, mod, mv, () -> mod.maxLocals(ownerForLocals, key), targets, callers, key, where);
-                List<KeyFirst.Point> first = keyFirst.get(name + desc);
+                Sites rewritten = new Sites(JarPort.this, mod, mv, () -> mod.maxLocals(ownerForLocals, key), targets, callers, key, where, touched);
+                List<KeyFirst.Point> first = keyFirst.isEmpty() ? null : keyFirst.get(name + desc);
                 return first == null ? rewritten : new KeyFirst(JarPort.this, mod, rewritten, first);
             }
 
             @Override
             public void visitEnd() {
-                for (FinalOverrides.Copy copy : mod.copies.getOrDefault(self[0], List.of())) {
+                List<FinalOverrides.Copy> cp = mod.copies.isEmpty() ? List.of() : mod.copies.getOrDefault(self[0], List.of());
+                if (!cp.isEmpty() && touched != null) {
+                    touched[0] = true;
+                }
+                for (FinalOverrides.Copy copy : cp) {
                     finalOverrides.copyBody(copy, self[0], remap);
                 }
-                for (Overrides.Reference ref : mod.references.getOrDefault(self[0], List.of())) {
+                List<Overrides.Reference> refs = mod.references.isEmpty() ? List.of() : mod.references.getOrDefault(self[0], List.of());
+                if (!refs.isEmpty() && touched != null) {
+                    touched[0] = true;
+                }
+                for (Overrides.Reference ref : refs) {
                     int open = mod.selfInterface && mod.selfVersion < Opcodes.V9 ? Opcodes.ACC_PUBLIC : Opcodes.ACC_PRIVATE;
                     overrides.referenceCode(super.visitMethod(open | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, ref.name(), oldDesc(ref.desc()), null, null), ref);
                 }
-                for (Overrides.Bridge br : mod.bridges.getOrDefault(self[0], List.of())) {
+                List<Overrides.Bridge> brs = mod.bridges.isEmpty() ? List.of() : mod.bridges.getOrDefault(self[0], List.of());
+                if (!brs.isEmpty() && touched != null) {
+                    touched[0] = true;
+                }
+                for (Overrides.Bridge br : brs) {
                     if (br.via() != null) {
                         overrides.moved(mod, bytes, self[0], br, remap);
                     } else {
@@ -3585,6 +3936,9 @@ public final class JarPort {
                 }
                 // An interface's methods are public before Java 9 (fabric-permissions-api's Permissions, nested in many mods).
                 int open = mod.selfInterface && mod.selfVersion < Opcodes.V9 ? Opcodes.ACC_PUBLIC : Opcodes.ACC_PRIVATE;
+                if (!mod.added.isEmpty() && touched != null) {
+                    touched[0] = true;
+                }
                 for (RuleCode.Added m : mod.added.values()) {
                     MethodVisitor mv = super.visitMethod(open | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, m.name(), m.desc(), null, null);
                     mv.visitCode();
@@ -3592,7 +3946,11 @@ public final class JarPort {
                     mv.visitMaxs(m.code().max, m.locals());
                     mv.visitEnd();
                 }
-                for (var e : mod.raised.getOrDefault(self[0], Map.of()).entrySet()) {
+                Map<String, String> raisedMap = mod.raised.isEmpty() ? Map.of() : mod.raised.getOrDefault(self[0], Map.of());
+                if (!raisedMap.isEmpty() && touched != null) {
+                    touched[0] = true;
+                }
+                for (var e : raisedMap.entrySet()) {
                     raisedOverride(super.visitMethod(Opcodes.ACC_PUBLIC, e.getKey().substring(0, e.getKey().indexOf('(')), oldDesc(e.getKey().substring(e.getKey().indexOf('('))), null, null),
                         inverse.getOrDefault(e.getValue(), e.getValue()), e.getKey());
                 }

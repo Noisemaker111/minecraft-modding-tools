@@ -968,7 +968,181 @@ public final class ModNames {
             return methodNamesFromClasses(classesIn(entries, null));
         }
 
-        private static void scanMethodNames(byte[] bytes, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet) {
+        private static void scanMethodNames(byte[] b, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet) {
+            if (!scanMethodNamesFast(b, out, makeSet)) {
+                scanMethodNamesAsm(b, out, makeSet);
+            }
+        }
+
+        /** Direct constant-pool + method-table scan: avoids ASM bytecode decoding while recording all declared & referenced method names. */
+        private static boolean scanMethodNamesFast(byte[] b, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet) {
+            if (b == null || b.length < 16 || b[0] != (byte) 0xCA || b[1] != (byte) 0xFE || b[2] != (byte) 0xBA || b[3] != (byte) 0xBE) {
+                return false;
+            }
+            int end = b.length;
+            int cpCount = ((b[8] & 0xFF) << 8) | (b[9] & 0xFF);
+            int[] utfOff = new int[cpCount];
+            int[] utfLen = new int[cpCount];
+            int[] clsUtf = new int[cpCount];
+            int[] natUtf = new int[cpCount];
+            int[] mrefCls = null;
+            int[] mrefNat = null;
+            int mrefCount = 0;
+            int pos = 10;
+            for (int i = 1; i < cpCount; i++) {
+                if (pos >= end) {
+                    return false;
+                }
+                int tag = b[pos++] & 0xFF;
+                switch (tag) {
+                    case 1 -> { // Utf8
+                        if (pos + 2 > end) {
+                            return false;
+                        }
+                        int len = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                        pos += 2;
+                        if (pos + len > end) {
+                            return false;
+                        }
+                        utfOff[i] = pos;
+                        utfLen[i] = len;
+                        pos += len;
+                    }
+                    case 7 -> { // Class
+                        if (pos + 2 > end) {
+                            return false;
+                        }
+                        clsUtf[i] = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                        pos += 2;
+                    }
+                    case 10, 11 -> { // Methodref, InterfaceMethodref
+                        if (pos + 4 > end) {
+                            return false;
+                        }
+                        int cIdx = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                        int nIdx = ((b[pos + 2] & 0xFF) << 8) | (b[pos + 3] & 0xFF);
+                        pos += 4;
+                        if (mrefCls == null) {
+                            int cap = Math.min(cpCount, 64);
+                            mrefCls = new int[cap];
+                            mrefNat = new int[cap];
+                        } else if (mrefCount == mrefCls.length) {
+                            mrefCls = Arrays.copyOf(mrefCls, mrefCls.length * 2);
+                            mrefNat = Arrays.copyOf(mrefNat, mrefNat.length * 2);
+                        }
+                        mrefCls[mrefCount] = cIdx;
+                        mrefNat[mrefCount] = nIdx;
+                        mrefCount++;
+                    }
+                    case 12 -> { // NameAndType
+                        if (pos + 4 > end) {
+                            return false;
+                        }
+                        natUtf[i] = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                        pos += 4;
+                    }
+                    case 3, 4, 9, 17, 18 -> pos += 4;
+                    case 5, 6 -> {
+                        pos += 8;
+                        i++;
+                    }
+                    case 8, 16, 19, 20 -> pos += 2;
+                    case 15 -> pos += 3;
+                    default -> {
+                        return false;
+                    }
+                }
+            }
+            if (pos + 8 > end) {
+                return false;
+            }
+            int thisCls = ((b[pos + 2] & 0xFF) << 8) | (b[pos + 3] & 0xFF);
+            int ifaceCount = ((b[pos + 6] & 0xFF) << 8) | (b[pos + 7] & 0xFF);
+            pos += 8 + ifaceCount * 2;
+            if (pos + 2 > end || thisCls <= 0 || thisCls >= cpCount) {
+                return false;
+            }
+            int thisUtf = clsUtf[thisCls];
+            if (thisUtf <= 0 || thisUtf >= cpCount || utfOff[thisUtf] == 0) {
+                return false;
+            }
+            String[] utfCache = new String[cpCount];
+            String selfName = utfAt(b, utfOff, utfLen, utfCache, thisUtf);
+            Set<String> selfNames = out.computeIfAbsent(selfName, k -> makeSet.get());
+            // Skip fields table.
+            int fieldsCount = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+            pos += 2;
+            for (int f = 0; f < fieldsCount; f++) {
+                if (pos + 8 > end) {
+                    return false;
+                }
+                int attrs = ((b[pos + 6] & 0xFF) << 8) | (b[pos + 7] & 0xFF);
+                pos = skipAttributes(b, pos + 8, end, attrs);
+                if (pos < 0) {
+                    return false;
+                }
+            }
+            if (pos + 2 > end) {
+                return false;
+            }
+            // Read declared method names and skip their attributes (including Code).
+            int methodsCount = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+            pos += 2;
+            for (int m = 0; m < methodsCount; m++) {
+                if (pos + 8 > end) {
+                    return false;
+                }
+                int nameIdx = ((b[pos + 2] & 0xFF) << 8) | (b[pos + 3] & 0xFF);
+                if (nameIdx > 0 && nameIdx < cpCount && utfOff[nameIdx] != 0) {
+                    selfNames.add(utfAt(b, utfOff, utfLen, utfCache, nameIdx));
+                }
+                int attrs = ((b[pos + 6] & 0xFF) << 8) | (b[pos + 7] & 0xFF);
+                pos = skipAttributes(b, pos + 8, end, attrs);
+                if (pos < 0) {
+                    return false;
+                }
+            }
+            for (int k = 0; k < mrefCount; k++) {
+                int cIdx = mrefCls[k];
+                int nIdx = mrefNat[k];
+                if (cIdx <= 0 || cIdx >= cpCount || nIdx <= 0 || nIdx >= cpCount) {
+                    continue;
+                }
+                int oUtf = clsUtf[cIdx];
+                int mUtf = natUtf[nIdx];
+                if (oUtf > 0 && oUtf < cpCount && utfOff[oUtf] != 0 && mUtf > 0 && mUtf < cpCount && utfOff[mUtf] != 0) {
+                    String owner = utfAt(b, utfOff, utfLen, utfCache, oUtf);
+                    String called = utfAt(b, utfOff, utfLen, utfCache, mUtf);
+                    out.computeIfAbsent(owner, x -> makeSet.get()).add(called);
+                }
+            }
+            return true;
+        }
+
+        private static int skipAttributes(byte[] b, int pos, int end, int attrs) {
+            for (int a = 0; a < attrs; a++) {
+                if (pos + 6 > end) {
+                    return -1;
+                }
+                int aLen = ((b[pos + 2] & 0xFF) << 24) | ((b[pos + 3] & 0xFF) << 16) | ((b[pos + 4] & 0xFF) << 8) | (b[pos + 5] & 0xFF);
+                pos += 6 + aLen;
+                if (pos < 0 || pos > end) {
+                    return -1;
+                }
+            }
+            return pos;
+        }
+
+        private static String utfAt(byte[] b, int[] off, int[] len, String[] cache, int idx) {
+            String s = cache[idx];
+            if (s == null) {
+                s = new String(b, off[idx], len[idx], StandardCharsets.UTF_8);
+                cache[idx] = s;
+            }
+            return s;
+        }
+
+        private static void scanMethodNamesAsm(byte[] bytes, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet) {
             ClassReader r = new ClassReader(bytes);
             Set<String> names = out.computeIfAbsent(r.getClassName(), k -> makeSet.get());
             r.accept(new ClassVisitor(Opcodes.ASM9) {
@@ -1118,11 +1292,13 @@ public final class ModNames {
         private void collectNestedForCheck(byte[] jarBytes, String release, boolean skipRemap,
                 List<byte[]> allClasses, List<byte[]> remappedClasses, List<byte[]> skippedClasses) throws IOException {
             Map<String, byte[]> jars = new LinkedHashMap<>();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+            byte[] buf = new byte[16384];
             try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(jarBytes))) {
                 for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                     String n = e.getName();
                     if (n.endsWith(".class") && !n.startsWith("META-INF/versions/")) {
-                        byte[] bytes = zip.readAllBytes();
+                        byte[] bytes = JarEntries.readZipEntry(zip, baos, buf);
                         allClasses.add(bytes);
                         if (skipRemap) {
                             skippedClasses.add(bytes);
@@ -1130,7 +1306,7 @@ public final class ModNames {
                             remappedClasses.add(bytes);
                         }
                     } else if (n.endsWith(".jar") || n.equals("fabric.mod.json") || n.equals("META-INF/jarjar/metadata.json")) {
-                        jars.put(n, zip.readAllBytes());
+                        jars.put(n, JarEntries.readZipEntry(zip, baos, buf));
                     }
                 }
             }
@@ -1205,12 +1381,14 @@ public final class ModNames {
         static List<byte[]> classesIn(byte[] bytes, String release) throws IOException {
             List<byte[]> out = new ArrayList<>();
             Map<String, byte[]> jars = new LinkedHashMap<>();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+            byte[] buf = new byte[16384];
             try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
                 for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                     if (e.getName().endsWith(".class") && !e.getName().startsWith("META-INF/versions/")) {
-                        out.add(zip.readAllBytes());
+                        out.add(JarEntries.readZipEntry(zip, baos, buf));
                     } else if (e.getName().endsWith(".jar") || e.getName().equals("fabric.mod.json") || e.getName().equals("META-INF/jarjar/metadata.json")) {
-                        jars.put(e.getName(), zip.readAllBytes());
+                        jars.put(e.getName(), JarEntries.readZipEntry(zip, baos, buf));
                     }
                 }
             }

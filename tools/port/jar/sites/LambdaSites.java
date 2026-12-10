@@ -122,7 +122,7 @@ final class LambdaSites {
                     String opDesc = tag == Opcodes.H_INVOKESTATIC ? h.getDesc()
                         : tag == Opcodes.H_NEWINVOKESPECIAL ? h.getDesc().substring(0, h.getDesc().indexOf(')') + 1) + "L" + h.getOwner() + ";"
                         : "(L" + h.getOwner() + ";" + h.getDesc().substring(1);
-                    String[] added = sites.ruleAnswers.fix(List.of(h.getOwner(), decl.owner()), h.getName(), h.getDesc(), opDesc, tag != Opcodes.H_INVOKESTATIC && tag != Opcodes.H_NEWINVOKESPECIAL);
+                    String[] added = sites.ruleAnswers().fix(List.of(h.getOwner(), decl.owner()), h.getName(), h.getDesc(), opDesc, tag != Opcodes.H_INVOKESTATIC && tag != Opcodes.H_NEWINVOKESPECIAL);
                     if (added != null) {
                         sites.mod.change("method reference replaced by a port rule");
                         return new Handle(Opcodes.H_INVOKESTATIC, sites.mod.self, added[0], added[1], sites.mod.selfInterface);
