@@ -2118,7 +2118,7 @@ public final class ModNames {
                 }
                 List<String> owners = owner != null ? List.of(owner) : targets;
                 for (String o : owners) {
-                    if (fdesc != null || mdesc == null && owner != null && game('f', o, name, null) != null) {
+                    if (fdesc != null || key.equals("field") || mdesc == null && owner != null && game('f', o, name, null) != null) {
                         String hit = game('f', o, name, null);
                         if (hit != null) {
                             return List.of(prefix + hit + (fdesc == null ? "" : ":" + desc(fdesc)));
@@ -2196,7 +2196,7 @@ public final class ModNames {
         }
     }
 
-    static final Set<String> MEMBER_KEYS = Set.of("method", "target", "value");
+    static final Set<String> MEMBER_KEYS = Set.of("method", "target", "value", "field");
     /** A Mixin selector written as a regular expression: "/pattern/", or "name=/pattern/ desc=/pattern/". */
     static final Pattern REGEX = Pattern.compile("^(?:name=)?/.+/(?:\\s+desc=/.+/)?$");
 
