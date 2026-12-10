@@ -3,10 +3,12 @@ package mmt.standin.net.minecraft.world.item.alchemy;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.alchemy.Potion;
 import net.minecraft.world.item.alchemy.PotionContents;
 
 /**
@@ -14,14 +16,21 @@ import net.minecraft.world.item.alchemy.PotionContents;
  * PotionUtils read the potion, custom color, and custom effects from NBT. PotionContents holds all three in the
  * POTION_CONTENTS component (see NeoForge's 1.20.5 primer, "Data Components"). Keep the old RGB color and its
  * two defaults: a stack without a potion used the empty potion color and a potion without effects used the water color.
+ * Custom effects were decoded from NBT on each read. Use PotionContents.customEffects(), which copies the instances,
+ * so callers can edit that list's effects without changing the stack's component.
  */
 public final class PotionUtils {
 
     private PotionUtils() {}
 
     public static List getMobEffects(ItemStack stack) {
+        PotionContents potion = contents(stack);
         List effects = new ArrayList();
-        contents(stack).getAllEffects().forEach(effects::add);
+        if (potion.potion().isPresent()) {
+            Potion base = (Potion) ((Holder) potion.potion().get()).value();
+            effects.addAll(base.getEffects());
+        }
+        effects.addAll(potion.customEffects());
         return effects;
     }
 
