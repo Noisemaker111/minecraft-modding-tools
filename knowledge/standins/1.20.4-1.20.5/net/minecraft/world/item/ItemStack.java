@@ -36,7 +36,12 @@ import net.minecraft.util.datafix.fixes.References;
  * (DataFixers.getDataFixer(), the ITEM_STACK type, from 1.20.4's data version 3700), as it does for an old world's
  * items. So an old stack is the fixer's conversion read with ItemStack.parseOptional (the built-in registries, which
  * every 1.20.4 item lived in), and a tag is set by resetting the stack's components to its item's defaults and
- * applying those the fixer makes of the stack with that tag.
+ * applying those the fixer makes of the stack with that tag. 1.20.4's save(tag) wrote the stack into tag as {id, Count,
+ * tag} (an empty stack as minecraft:air, Count 0) and returned it; 1.20.5's save(registries, prefix) writes {id, count,
+ * components} on top of a copy of prefix and refuses an empty stack. So save writes 1.20.5's form into the tag it is
+ * given (an empty stack as before), and of(nbt) reads that form as it is and only passes the old one through the fixer.
+ * Both use the built-in registries, as of always did: an item whose components name an entry of a data pack registry
+ * (an armor trim) cannot be written that way, where 1.20.4 wrote its NBT as it was.
  *
  * The rest of the old tag: 1.20.4's getTag() gave the stack's tag (null for none) and getOrCreateTag() made an empty
  * one first; getTagElement(key) gave a compound under key or null, getOrCreateTagElement(key) put an empty one there
@@ -73,7 +78,20 @@ public final class ItemStack {
         return self;
     }
 
+    public static CompoundTag save(net.minecraft.world.item.ItemStack self, CompoundTag tag) {
+        if (self.isEmpty()) {
+            tag.putString("id", "minecraft:air");
+            tag.putByte("Count", (byte) 0);
+            return tag;
+        }
+        tag.merge((CompoundTag) self.save(RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY), new CompoundTag()));
+        return tag;
+    }
+
     public static net.minecraft.world.item.ItemStack of(CompoundTag nbt) {
+        if (nbt.contains("count") && !nbt.contains("Count")) {
+            return net.minecraft.world.item.ItemStack.parseOptional(RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY), nbt);
+        }
         int now = SharedConstants.getCurrentVersion().getDataVersion().getVersion();
         Dynamic fixed = DataFixers.getDataFixer().update(References.ITEM_STACK, new Dynamic(NbtOps.INSTANCE, nbt), 3700, now);
         return net.minecraft.world.item.ItemStack.parseOptional(RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY), (CompoundTag) fixed.getValue());
