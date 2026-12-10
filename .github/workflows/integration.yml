@@ -29,6 +29,8 @@ on:
       - 'mmt'
       - 'tools/launcher/**'
       - 'tools/cli/**'
+      # mmt why only reads logs: no job here runs it, and portable.yml's package and self-test (WhyTest) build and test it.
+      - '!tools/cli/Why.java'
       - 'tools/servercheck/**'
       - 'tools/plugincheck/**'
       - 'tools/tests/Server*'
