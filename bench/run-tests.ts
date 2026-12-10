@@ -689,12 +689,14 @@ export class Slots {
   }
 }
 
-/** About how long each check takes on a 4-core GitHub runner beside the others (run 48439566546, Linux): lanes start
- * longest first, so the run does not end on a long check started last. A check not listed counts as 30 s. */
+/** About how long each check takes on a 4-core Windows runner beside the others (run 48444435042): lanes start longest
+ * first, so the run does not end on a long check started last. The Gradle lane runs its checks one after another and
+ * was the last to finish in every run measured; started late, it made the run 90 s longer. A check not listed counts as
+ * 30 s. */
 const SECONDS: Record<string, number> = {
-  "self-test": 125, "fastlane-isolation": 140, copies: 120, python: 110, "jar-port": 105, "bun-tests": 100, "build-setup": 85,
-  launcher: 85, fast: 40, fingerprint: 60, "port-preflight": 60, "port-plan": 25, "legacy-agent": 15, "hidden-window": 15,
-  "runtime-natives": 10, "console-accessor": 35, zip: 25,
+  fast: 100, "port-plan": 30, "legacy-agent": 10, "hidden-window": 12, "runtime-natives": 7, "fastlane-isolation": 140, copies: 130,
+  "self-test": 125, "build-setup": 100, "bun-tests": 80, python: 75, fingerprint: 65, "jar-port": 60, launcher: 60, zip: 50,
+  "port-preflight": 45, "console-accessor": 30, "checkout-data": 10, "agent-world-open": 10,
 };
 const seconds = (lane: string[]) => lane.reduce((sum, n) => sum + (SECONDS[n] ?? 30), 0);
 

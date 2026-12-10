@@ -210,10 +210,11 @@ test("before the Gradle wrapper is unpacked its leader's lane starts first and n
   const leaderDone = events.indexOf("end build-setup");
   for (const n of ["fast", "port-plan", "hidden-window", "fastlane-isolation"]) expect(events.indexOf(`start ${n}`)).toBeGreaterThan(leaderDone);
   expect(events.filter((e) => e.startsWith("start")).length).toBe(rest.length);
-  // Unpacked already: no leader, and the longest lane starts first.
+  // Unpacked already: no leader, and the longest lane starts first: the Gradle checks, which run one after another.
   const free = lanesOf(rest, true);
   expect(free.leader).toBeUndefined();
-  expect(free.lanes[0]).toEqual(["fastlane-isolation"]);
+  expect(free.lanes[0]).toEqual(["fast", "port-plan", "hidden-window"]);
+  expect(free.lanes.at(-1)).toEqual(["zip"]);
 });
 
 // A failed check's block names its root cause first (mmt why, tools/cli/Why.java), above the raw end of its output, so
