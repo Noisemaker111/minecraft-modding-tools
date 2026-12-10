@@ -113,7 +113,21 @@ final class MixinMembers {
         }
         String name = spec[1] != null ? spec[1] : inferred;
         if (name.equals("<init>") || invoker && spec[1] == null && m.name.matches("^(new|create).*")) {
-            return; // a constructor invoker: its descriptor follows the class, which renames already cover
+            int end = m.desc.lastIndexOf(')');
+            if (end > 0) {
+                String initDesc = m.desc.substring(0, end + 1) + "V";
+                String mappedInit = port.desc(initDesc);
+                for (String t : targets) {
+                    if (!constructorDescs(port.a, t).contains(initDesc)) {
+                        continue;
+                    }
+                    if (!constructorDescs(port.b, port.cls(t)).contains(mappedInit)) {
+                        mod.unlinked.add("mixin invoker target gone: " + Exposure.dotted(t) + ".<init>" + initDesc + " (in " + Exposure.dotted(mixin) + ")");
+                    }
+                    return;
+                }
+            }
+            return;
         }
         String key = mixin + "." + m.name + m.desc;
         Type[] args = Type.getArgumentTypes(m.desc);

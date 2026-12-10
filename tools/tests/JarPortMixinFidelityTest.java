@@ -29,6 +29,7 @@ final class JarPortMixinFidelityTest {
         checkDefinitionField(scratch);
         checkOverloadDisambiguation(scratch);
         checkAnonymousConstructor(scratch);
+        checkConstructorInvoker(scratch);
         checkKeptLocalCapture(scratch);
         JarPortTest.finish("JarPortMixinFidelityTest");
     }
@@ -256,6 +257,47 @@ final class JarPortMixinFidelityTest {
         List<String> unlinkedShift = Json.array(runsShift.get(0).get("unlinked")).stream().map(String::valueOf).toList();
         JarPortTest.expect(unlinkedShift.stream().anyMatch(u -> u.contains("mixin target changed signature: net.minecraft.f3.Pinger$1.<init>")),
             "shifted anonymous Pinger$1.<init> is flagged instead of false-linking: " + unlinkedShift);
+    }
+
+    // ------------------------------------------------------------------ 3b. @Invoker("<init>") signature change
+    static void checkConstructorInvoker(Path scratch) throws Exception {
+        GameDiff.Snap a = new GameDiff.Snap("1.20.1"), b = new GameDiff.Snap("1.20.2");
+        JarPortTest.snap(a, "net/minecraft/f3/Icon", Opcodes.ACC_PUBLIC | Opcodes.ACC_ENUM, "java/lang/Enum",
+            "<init>(Ljava/lang/String;IIIII)V");
+        JarPortTest.snap(b, "net/minecraft/f3/Icon", Opcodes.ACC_PUBLIC | Opcodes.ACC_ENUM, "java/lang/Enum",
+            "<init>(Ljava/lang/String;ILjava/lang/Object;II)V");
+        JarPortTest.snap(a, "net/minecraft/f3/Kept", Opcodes.ACC_PUBLIC, null, "<init>(II)V");
+        JarPortTest.snap(b, "net/minecraft/f3/Kept", Opcodes.ACC_PUBLIC, null, "<init>(II)V");
+        Path map = scratch.resolve("inv-route.json");
+        Files.writeString(map, "{}");
+        JarPort port = new JarPort(a, b, map);
+        byte[] meta = "{\"schemaVersion\":1,\"id\":\"m3\",\"version\":\"1\"}".getBytes(StandardCharsets.UTF_8);
+
+        ClassWriter wBad = mixinHeader("mod/IconInvoker", "net/minecraft/f3/Icon");
+        MethodVisitor mBad = wBad.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT,
+            "create", "(Ljava/lang/String;IIIII)Lnet/minecraft/f3/Icon;", null, null);
+        AnnotationVisitor invBad = mBad.visitAnnotation("Lorg/spongepowered/asm/mixin/gen/Invoker;", false);
+        invBad.visit("value", "<init>");
+        invBad.visitEnd();
+        mBad.visitEnd();
+        wBad.visitEnd();
+        List<Map<String, Object>> badRuns = new ArrayList<>();
+        port.port(JarPortTest.jar(Map.of("mod/IconInvoker.class", wBad.toByteArray(), "fabric.mod.json", meta)), "inv-bad.jar", badRuns);
+        List<String> badUnlinked = Json.array(badRuns.get(0).get("unlinked")).stream().map(String::valueOf).toList();
+        JarPortTest.expect(badUnlinked.stream().anyMatch(u -> u.contains("mixin invoker target gone") && u.contains("Icon.<init>(Ljava/lang/String;IIIII)V")),
+            "changed @Invoker(\"<init>\") must flag mixin invoker target gone: " + badUnlinked);
+
+        ClassWriter wOk = mixinHeader("mod/KeptInvoker", "net/minecraft/f3/Kept");
+        MethodVisitor mOk = wOk.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT,
+            "createKept", "(II)Lnet/minecraft/f3/Kept;", null, null);
+        mOk.visitAnnotation("Lorg/spongepowered/asm/mixin/gen/Invoker;", false).visitEnd();
+        mOk.visitEnd();
+        wOk.visitEnd();
+        List<Map<String, Object>> okRuns = new ArrayList<>();
+        port.port(JarPortTest.jar(Map.of("mod/KeptInvoker.class", wOk.toByteArray(), "fabric.mod.json", meta)), "inv-ok.jar", okRuns);
+        List<String> okUnlinked = Json.array(okRuns.get(0).get("unlinked")).stream().map(String::valueOf).toList();
+        JarPortTest.expect(okUnlinked.isEmpty(),
+            "unchanged @Invoker create* constructor must link cleanly: " + okUnlinked);
     }
 
     // ------------------------------------------------------------------ 4. Kept-signature LocalCapture mismatch (PoseStack -> Matrix4fStack)
