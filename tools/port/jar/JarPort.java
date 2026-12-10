@@ -498,8 +498,13 @@ public final class JarPort {
      * caller adds the mods whose last port carried it. Returns {closure, typesChanged, affected: jar file names}.
      */
     static Map<String, Object> affected(String from, String to, String map, String loader, String book, List<String> changed, List<Path> jars) throws Exception {
-        GameDiff.Snap was = Exposure.snap(from, loader, false);
-        GameDiff.Snap now = Exposure.snap(to, loader, false);
+        return affected(Exposure.snap(from, loader, false), Exposure.snap(to, loader, false), map, loader, book, changed, jars);
+    }
+
+    /** affected, on the releases was (from) and now (to) as read. */
+    static Map<String, Object> affected(GameDiff.Snap was, GameDiff.Snap now, String map, String loader, String book, List<String> changed, List<Path> jars) throws Exception {
+        String from = was.version;
+        String to = now.version;
         JarPort port = new JarPort(was, now, Path.of(map));
         if (loader != null) {
             port.loader = loader;
