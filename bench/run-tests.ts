@@ -21,7 +21,8 @@
  * one rule edit ran every jar check and every suite: 200 s and more.
  *
  * The porter's 52 test classes run in one JVM (tools/tests/TestMains.java); they were 52 JVMs, one per core at once,
- * and beside self-test's suites they froze a 24-thread Windows PC (2026-12-08). Checks run side by side; the ones that
+ * and beside self-test's suites they froze a 24-thread Windows PC (2026-12-08). Checks run side by side, at most one
+ * command per core at once (Slots), longest lane first; unbounded, a 4-core runner timed self-test out. The ones that
  * build the demo mod with Gradle share one lane and one warm daemon, and on a machine whose Gradle wrapper is not
  * unpacked yet the first Gradle check runs before the others start Gradle (two at once failed unpacking the same zip on
  * Windows). The self-test runs on Linux with LC_ALL=C so a child's non-ASCII output is read through a non-UTF-8 console.
@@ -30,7 +31,7 @@
  * or cannot run, the raw output alone is shown.
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { availableParallelism, homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 export const ROOT = resolve(import.meta.dir, "..");
@@ -615,13 +616,16 @@ export async function execute(name: string, command: Command, javaExe?: string):
   return { line: `ok   ${name} (${took} s): ${shown.slice(-90)}  ${last.startsWith("{") ? "" : last}`, ok: true };
 }
 
-async function runCheck(name: string, plan: Plan, fromSource: boolean): Promise<Result> {
+/** Runs work once a slot is free (Slots.run with the check's lane rank). */
+type Gate = <T>(work: () => Promise<T>) => Promise<T>;
+
+async function runCheck(name: string, plan: Plan, fromSource: boolean, gate: Gate): Promise<Result> {
   const started = performance.now();
   const lines: string[] = [];
   let ok = true;
   try {
     for (const step of await CHECKS[name].steps(plan, fromSource)) {
-      const results = "together" in step ? await Promise.all(step.together.map((c) => execute(name, c))) : [await execute(name, step)];
+      const results = "together" in step ? await Promise.all(step.together.map((c) => gate(() => execute(name, c)))) : [await gate(() => execute(name, step))];
       lines.push(...results.map((r) => r.line));
       if (!results.every((r) => r.ok)) {
         ok = false;
@@ -652,11 +656,86 @@ async function stopFixtureDaemons() {
   await Promise.all(copies.map((c) => Bun.spawn(java(["-jar", JAR, "game-stop", "--root", c, "--json"]), { cwd: ROOT, stdout: "ignore", stderr: "ignore" }).exited));
 }
 
-/** Runs package first, alone, then the other checks side by side, printing each check's block whole; the failed names. */
-async function runAll(names: string[], plan: Plan, fromSource: boolean): Promise<string[]> {
+/** How many commands the checks run at once: one per core this process may use. Unbounded, a --all run started every
+ * check and every python test at once (about 35 processes); on a 4-core Windows runner self-test's perf suite then
+ * passed its 120 s limit twice in a row (run 48439566546). */
+export const PARALLEL = availableParallelism();
+
+/** At most size commands at once. A waiting command of a lower rank (an earlier lane) goes first, so a lane that has
+ * started runs its next command before a later lane starts; equal ranks go in the order they asked. */
+export class Slots {
+  private free: number;
+  private readonly waiting: { rank: number; go: () => void }[] = [];
+  constructor(readonly size: number) {
+    this.free = Math.max(1, size);
+  }
+
+  async run<T>(rank: number, work: () => Promise<T>): Promise<T> {
+    if (this.free > 0) this.free--;
+    else {
+      await new Promise<void>((go) => {
+        const at = this.waiting.findIndex((w) => w.rank > rank);
+        this.waiting.splice(at < 0 ? this.waiting.length : at, 0, { rank, go });
+      });
+    }
+    try {
+      return await work();
+    } finally {
+      // Handed straight to the next waiter, so a command that asks later cannot take the slot first.
+      const next = this.waiting.shift();
+      if (next) next.go();
+      else this.free++;
+    }
+  }
+}
+
+/** About how long each check takes on a 4-core GitHub runner beside the others (run 48439566546, Linux): lanes start
+ * longest first, so the run does not end on a long check started last. A check not listed counts as 30 s. */
+const SECONDS: Record<string, number> = {
+  "self-test": 125, "fastlane-isolation": 140, copies: 120, python: 110, "jar-port": 105, "bun-tests": 100, "build-setup": 85,
+  launcher: 85, fast: 40, fingerprint: 60, "port-preflight": 60, "port-plan": 25, "legacy-agent": 15, "hidden-window": 15,
+  "runtime-natives": 10, "console-accessor": 35, zip: 25,
+};
+const seconds = (lane: string[]) => lane.reduce((sum, n) => sum + (SECONDS[n] ?? 30), 0);
+
+/** The checks of rest as lanes, in the order they start: the Gradle checks share one lane (one warm daemon); the lane of
+ * the Gradle leader, when the wrapper still has to be unpacked, goes first, then the longest. */
+export function lanesOf(rest: string[], unpacked: boolean): { lanes: string[][]; leader?: string } {
+  const gradle = GRADLE.filter((n) => rest.includes(n));
+  const lanes: string[][] = rest.filter((n) => !gradle.slice(1).includes(n)).map((n) => (gradle.length && n === gradle[0] ? gradle : [n]));
+  // On a machine whose Gradle wrapper is not unpacked yet, one Gradle check unpacks it before the others start:
+  // two at once failed unpacking the same zip on Windows ("another program has it open"). Prefer build-setup.
+  const leader = unpacked ? undefined : (["build-setup", "fast", "fastlane-isolation"].find((n) => rest.includes(n)) ??
+    lanes.flat().find((n) => STARTS_GRADLE.has(n)));
+  const first = (lane: string[]) => (leader && lane.includes(leader) ? 1 : 0);
+  lanes.sort((a, b) => first(b) - first(a) || seconds(b) - seconds(a));
+  return { lanes, leader };
+}
+
+/** Runs each lane's checks in order, lanes side by side; one gets the check and its lane's rank (0 starts first). A
+ * Gradle check other than the leader waits, holding no slot, until the leader is done. */
+export async function runLanes(lanes: string[][], leader: string | undefined, one: (name: string, rank: number) => Promise<unknown>) {
+  let unpack = () => {};
+  const unpacked = leader ? new Promise<void>((done) => (unpack = done)) : Promise.resolve();
+  await Promise.all(lanes.map(async (lane, rank) => {
+    for (const n of lane) {
+      if (STARTS_GRADLE.has(n) && n !== leader) await unpacked;
+      try {
+        await one(n, rank);
+      } finally {
+        if (n === leader) unpack();
+      }
+    }
+  }));
+}
+
+/** Runs package first, alone, then the other checks side by side, at most parallel commands at once, printing each
+ * check's block whole; the failed names. */
+export async function runAll(names: string[], plan: Plan, fromSource: boolean, parallel = PARALLEL): Promise<string[]> {
   const failed: string[] = [];
-  const one = async (name: string) => {
-    const result = await runCheck(name, plan, fromSource);
+  const slots = new Slots(parallel);
+  const one = async (name: string, rank = 0) => {
+    const result = await runCheck(name, plan, fromSource, (work) => slots.run(rank, work));
     console.log(result.line);
     if (!result.ok) failed.push(name);
     return result.ok;
@@ -668,21 +747,9 @@ async function runAll(names: string[], plan: Plan, fromSource: boolean): Promise
     failed.push(...jar);
     rest = rest.filter((n) => !jar.includes(n));
   }
-  const gradle = GRADLE.filter((n) => rest.includes(n));
-  const lanes: string[][] = rest.filter((n) => !gradle.slice(1).includes(n)).map((n) => (gradle.length && n === gradle[0] ? gradle : [n]));
-  // On a machine whose Gradle wrapper is not unpacked yet, one Gradle check unpacks it before the others start:
-  // two at once failed unpacking the same zip on Windows ("another program has it open"). Prefer build-setup (~10 s).
-  const leader = (["build-setup", "fast", "fastlane-isolation"].find((n) => rest.includes(n)) ??
-    lanes.flat().find((n) => STARTS_GRADLE.has(n)));
-  let unpack = () => {};
-  const unpacked = !leader || gradleUnpacked() ? Promise.resolve() : new Promise<void>((done) => (unpack = done));
-  await Promise.all(lanes.map(async (lane) => {
-    for (const n of lane) {
-      if (STARTS_GRADLE.has(n) && n !== leader) await unpacked;
-      await one(n);
-      if (n === leader) unpack();
-    }
-  }));
+  const starts = rest.some((n) => STARTS_GRADLE.has(n));
+  const { lanes, leader } = lanesOf(rest, !starts || gradleUnpacked());
+  await runLanes(lanes, leader, one);
   return names.filter((n) => failed.includes(n));
 }
 
