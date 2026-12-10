@@ -473,16 +473,16 @@ public final class JarPort {
 
     java.util.concurrent.ForkJoinPool pool; // shared step work-stealing pool for mega-jar intra-jar parallelism
 
-    private Set<String> cachedHierarchyChanged;
-    private Set<String> cachedRuleOwners;
-    private Set<String> cachedRewriteRelevant;
-    private List<JarEntries.Needle> cachedBeforeMarks;
-    private Set<String> cachedGoneInA;
-    private Set<String> cachedUnmakeableInA;
-    private Set<String> cachedChangedInterfaces;
-    private Map<String, List<String>> cachedOwnSubclassesA;
-    private Map<String, String[]> cachedUniqueSuppliersB;
-    private PortChains.Index cachedChainIndex;
+    private volatile Set<String> cachedHierarchyChanged;
+    private volatile Set<String> cachedRuleOwners;
+    private volatile Set<String> cachedRewriteRelevant;
+    private volatile List<JarEntries.Needle> cachedBeforeMarks;
+    private volatile Set<String> cachedGoneInA;
+    private volatile Set<String> cachedUnmakeableInA;
+    private volatile Set<String> cachedChangedInterfaces;
+    private volatile Map<String, List<String>> cachedOwnSubclassesA;
+    private volatile Map<String, String[]> cachedUniqueSuppliersB;
+    private volatile PortChains.Index cachedChainIndex;
     private static final String[] AMBIGUOUS_SUPPLIER = new String[0];
     Map<String, String> descCache = new java.util.concurrent.ConcurrentHashMap<>();
     Map<String, String> oldDescCache = new java.util.concurrent.ConcurrentHashMap<>();

@@ -695,7 +695,7 @@ final class DataIds {
             for (Object item : l) {
                 walk(key, item, goneRegistryOf, missing);
             }
-        } else if (value instanceof String s && DECODED_BY.contains(key)) {
+        } else if (value instanceof String s && key != null && DECODED_BY.contains(key)) {
             String reg = goneRegistryOf.get(s);
             if (reg != null && GAME_ID.matcher(s).matches()) {
                 add(missing, reg + " " + s);
