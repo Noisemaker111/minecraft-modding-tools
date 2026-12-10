@@ -72,7 +72,7 @@ Results from the verified run: `.\ask.ps1 root` →
 captured the host mod's own screen (`shots/host-ui.png`), which is the case that matters:
 a screen belonging to another mod, driven without touching it.
 
-## What the installer must emit
+## What a launcher must add
 
 1. Build the jar once: `bench\bridge\gradlew.bat jar --console=plain` (or ship the jar
    and skip Gradle), then use the absolute jar path.
