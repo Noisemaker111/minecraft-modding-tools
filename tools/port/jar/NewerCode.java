@@ -35,9 +35,9 @@ final class NewerCode {
      * the members copied (owner.name+desc, a's names), the jar's classes rewritten in entries.
      */
     /** Precomputed copy result passed straight into portOnce so forward-copy never runs copy() twice. */
-    record Copied(Map<String, byte[]> entries, List<String> members) {}
+    record Copied(Map<String, byte[]> entries, List<String> members, Set<String> dirtyKeys) {}
 
-    /** Reusable nested-jar results from the first port of portForward (copy() only edits .class files, never nested jars). */
+    /** Reusable state from the first port of portForward so second port only re-ports the few dirty classes. */
     static final class FirstCarry {
         Map<String, byte[]> portedNested;
         List<Map<String, Object>> nestedResults;
@@ -45,9 +45,28 @@ final class NewerCode {
         boolean nestedTypesUsed;
         Map<String, byte[]> nestedTreeStandins;
         Map<String, GameDiff.Library> nestedLibsUsed;
+        // Incremental state (valid when first port had no lowered/split/foreign-error).
+        boolean canIncremental;
+        boolean multiPass;
+        boolean judged;
+        Map<String, byte[]> entriesAfterData;
+        Map<String, byte[]> rewrittenBeforeBundle;
+        JarPort.Mod firstMod;
+        Set<String> planUnlinked;
+        Set<String> planSilent;
+        Set<String> planGrants;
+        Map<String, Integer> planChanged;
+        Map<String, List<String>> classUnlinked;
+        Map<String, List<String>> classSilent;
+        Map<String, List<String>> classGrants;
+        Map<String, Map<String, Integer>> classChanged;
     }
 
     List<String> copy(Map<String, byte[]> entries, String jarName, Set<String> only) {
+        return copy(entries, jarName, only, null);
+    }
+
+    List<String> copy(Map<String, byte[]> entries, String jarName, Set<String> only, Set<String> dirtyOut) {
         boolean back = JarPort.compareVersions(port.a.version, port.b.version) > 0;
         if (back ? only != null : only == null || only.isEmpty()) {
             return List.of();
@@ -107,8 +126,13 @@ final class NewerCode {
         if (copier.copies.isEmpty()) {
             return List.of();
         }
+        Map<String, byte[]> written = copier.write();
         entries.putAll(redirected);
-        entries.putAll(copier.write());
+        entries.putAll(written);
+        if (dirtyOut != null) {
+            dirtyOut.addAll(redirected.keySet());
+            dirtyOut.addAll(written.keySet());
+        }
         return copier.called.stream().sorted().map(Exposure::dotted).toList();
     }
 
@@ -147,7 +171,8 @@ final class NewerCode {
         }
         long trying = System.nanoTime();
         Map<String, byte[]> copiedEntries = new LinkedHashMap<>(jar.files());
-        List<String> copiedMembers = copy(copiedEntries, name, gone);
+        Set<String> dirtyKeys = new LinkedHashSet<>();
+        List<String> copiedMembers = copy(copiedEntries, name, gone, dirtyKeys);
         JarPort.Stages.add("  forward copy: what to copy", trying);
         if (copiedMembers.isEmpty()) {
             results.addAll(first);
@@ -161,7 +186,7 @@ final class NewerCode {
         port.olderJava.treeStandins.putAll(carriedBefore);
         List<Map<String, Object>> second = new ArrayList<>();
         long again = System.nanoTime();
-        JarEntries.Unpacked twice = port.portOnce(jar, name, second, grants, gone, new Copied(copiedEntries, copiedMembers), null, carry);
+        JarEntries.Unpacked twice = port.portOnce(jar, name, second, grants, gone, new Copied(copiedEntries, copiedMembers, dirtyKeys), null, carry);
         JarPort.Stages.add("  forward copy: second port", again);
         JarPort.Stages.count("forward copy: second ports");
         List<String> after = unlinked(second);

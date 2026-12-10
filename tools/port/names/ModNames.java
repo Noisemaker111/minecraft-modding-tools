@@ -643,15 +643,27 @@ public final class ModNames {
             final Map<String, Own> own = new HashMap<>();
             final Map<String, String> renamed = new HashMap<>(); // class.name+desc or class.name -> intermediary
 
-            final Map<String, Set<String>> originals; // class -> its method names in the jar as it came, in intermediary
+            final java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier;
+            Map<String, Set<String>> originals; // class -> its method names in the jar as it came, in intermediary
             final Map<String, String> restored = new HashMap<>(); // unreadable class.name+desc -> the intermediary name an override of it took
 
+            Map<String, Set<String>> originals() {
+                if (originals == null) {
+                    originals = originalsSupplier.get();
+                }
+                return originals;
+            }
+
             Jar(Collection<byte[]> classFiles) {
-                this(classFiles, Map.of());
+                this(classFiles, () -> Map.of());
             }
 
             Jar(Collection<byte[]> classFiles, Map<String, Set<String>> originals) {
-                this.originals = originals;
+                this(classFiles, () -> originals);
+            }
+
+            Jar(Collection<byte[]> classFiles, java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier) {
+                this.originalsSupplier = originalsSupplier;
                 for (byte[] bytes : classFiles) {
                     read(bytes);
                 }
@@ -748,9 +760,12 @@ public final class ModNames {
              * one id the class already used. Intermediary ids hold across releases. Null when that is not one.
              */
             String original(String cls, String name, String desc) {
-                Set<String> had = originals.get(cls);
-                Set<String> ids = had == null ? null : byMojang().get(name + desc);
+                Set<String> ids = byMojang().get(name + desc);
                 if (ids == null) {
+                    return null;
+                }
+                Set<String> had = originals().get(cls);
+                if (had == null) {
                     return null;
                 }
                 List<String> both = ids.stream().filter(had::contains).toList();
@@ -1005,7 +1020,12 @@ public final class ModNames {
         }
 
         List<String> gaps(Jar jar, Map<String, Set<String>> originals) {
+            return gaps(jar, () -> originals);
+        }
+
+        List<String> gaps(Jar jar, java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier) {
             Set<String> gNames = gameNames();
+            Map<String, Set<String>> orig = null;
             List<String> out = new ArrayList<>();
             for (var e : jar.own.entrySet()) {
                 Own o = e.getValue();
@@ -1013,7 +1033,10 @@ public final class ModNames {
                 if (unseen == null) {
                     continue;
                 }
-                Set<String> had = originals.get(e.getKey());
+                if (orig == null) {
+                    orig = originalsSupplier.get();
+                }
+                Set<String> had = orig.get(e.getKey());
                 for (String m : o.methods) {
                     // Only a descriptor naming the game's own types tells an override apart from a name another library
                     // shares; and a name the class already had in the jar as it came was its own, not an intermediary one.
@@ -1033,16 +1056,29 @@ public final class ModNames {
          * --runtime-names caller can reuse it without rebuilding.
          */
         Jar checkUnpacked(Map<String, byte[]> entries, Map<String, Set<String>> originals, List<Object> unlinked) throws IOException {
+            return checkUnpacked(entries, () -> originals, unlinked);
+        }
+
+        Jar checkUnpacked(Map<String, byte[]> entries, java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier, List<Object> unlinked) throws IOException {
             List<byte[]> allClasses = new ArrayList<>();
             List<byte[]> remappedClasses = new ArrayList<>();
             List<byte[]> skippedClasses = new ArrayList<>();
             collectForCheck(entries, game.version, false, allClasses, remappedClasses, skippedClasses);
-            Jar jar = new Jar(allClasses, originals);
-            for (String gap : gaps(jar, originals)) {
+            Jar jar = new Jar(allClasses, originalsSupplier);
+            for (String gap : gaps(jar, jar::originals)) {
                 unlinked.add("method name lost in the Fabric hand-back: " + gap);
             }
-            for (byte[] c : remappedClasses) {
-                checkDeclaredTwice(jar, c, unlinked);
+            if (remappedClasses.size() >= 256) {
+                List<String> parallelDupes = remappedClasses.parallelStream().flatMap(c -> {
+                    List<String> local = new ArrayList<>();
+                    checkDeclaredTwice(jar, c, local);
+                    return local.stream();
+                }).toList();
+                unlinked.addAll(parallelDupes);
+            } else {
+                for (byte[] c : remappedClasses) {
+                    checkDeclaredTwice(jar, c, unlinked);
+                }
             }
             for (byte[] c : skippedClasses) {
                 for (String twice : JarEntries.declaredTwice(c)) {
@@ -1109,7 +1145,7 @@ public final class ModNames {
             }
         }
 
-        private void checkDeclaredTwice(Jar jar, byte[] bytes, List<Object> unlinked) {
+        private void checkDeclaredTwice(Jar jar, byte[] bytes, List<? super String> unlinked) {
             ClassReader r;
             try {
                 r = new ClassReader(bytes);

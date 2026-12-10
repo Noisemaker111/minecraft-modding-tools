@@ -23,20 +23,32 @@ final class Sites extends MethodVisitor {
     final String key;
     final String where;
     final Dropped dropped;
-    int nextLocal;
+    final java.util.function.IntSupplier localsSupplier;
+    int nextLocal = -1;
     int extraStack; // what code written in place of an instruction may push beyond it
     int fieldsSeen = -1, callsSeen = -1; // the method's field and method instructions so far, as ReadUses numbers them
 
     Sites(JarPort port, JarPort.Mod mod, MethodVisitor mv, int locals, List<String> targets, List<String> callers, String key, String where) {
+        this(port, mod, mv, () -> locals, targets, callers, key, where);
+    }
+
+    Sites(JarPort port, JarPort.Mod mod, MethodVisitor mv, java.util.function.IntSupplier localsSupplier, List<String> targets, List<String> callers, String key, String where) {
         super(Opcodes.ASM9, new Dropped(mod, mv));
         this.port = port;
         dropped = (Dropped) this.mv;
         this.mod = mod;
-        this.nextLocal = locals;
+        this.localsSupplier = localsSupplier;
         this.targets = targets;
         this.callers = callers;
         this.key = key;
         this.where = where;
+    }
+
+    int nextLocal() {
+        if (nextLocal < 0) {
+            nextLocal = localsSupplier.getAsInt();
+        }
+        return nextLocal;
     }
 
     @Override
@@ -65,7 +77,7 @@ final class Sites extends MethodVisitor {
 
     @Override
     public void visitMaxs(int maxStack, int maxLocals) {
-        super.visitMaxs(maxStack + 4 + extraStack, Math.max(maxLocals, nextLocal));
+        super.visitMaxs(maxStack + 4 + extraStack, nextLocal < 0 ? maxLocals : Math.max(maxLocals, nextLocal));
     }
 
     @Override
@@ -484,7 +496,7 @@ final class Sites extends MethodVisitor {
                     if (!(node instanceof FixExpr.New made) || !made.type().replace('.', '/').equals(now) || RuleCode.dropsUnnamed(f, node, old.length)) {
                         continue;
                     }
-                    Lowering low = new Lowering(port, mod, callers, params, false, nextLocal);
+                    Lowering low = new Lowering(port, mod, callers, params, false, nextLocal());
                     Linking.Member m = low.choose(low.methods(now, "<init>"), made.args(), now + ".<init>");
                     RuleCode.Code code = new RuleCode.Code();
                     low.arguments(m, made.args(), code);
@@ -519,11 +531,13 @@ final class Sites extends MethodVisitor {
     /** Stores the arguments from index from on, which are on top of the stack, in fresh locals; returns each one's slot. */
     int[] spill(Type[] args, int from) {
         int[] slots = new int[args.length];
+        int nl = nextLocal();
         for (int i = args.length - 1; i >= from; i--) {
-            slots[i] = nextLocal;
-            nextLocal += args[i].getSize();
+            slots[i] = nl;
+            nl += args[i].getSize();
             super.visitVarInsn(args[i].getOpcode(Opcodes.ISTORE), slots[i]);
         }
+        nextLocal = nl;
         return slots;
     }
 

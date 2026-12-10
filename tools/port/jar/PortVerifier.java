@@ -176,6 +176,10 @@ final class PortVerifier {
      * route unfit for this jar (fitting), whatever else the jar lacks.
      */
     void verify(JarPort.Mod mod, Map<String, byte[]> ported, Map<String, byte[]> read) {
+        verify(mod, ported, read, null);
+    }
+
+    void verify(JarPort.Mod mod, Map<String, byte[]> ported, Map<String, byte[]> read, Set<String> onlyKeys) {
         // A failure in a jar that already has a reference that does not link is mostly that reference, left as written.
         boolean report = mod.unlinked.isEmpty();
         Map<String, GameDiff.Cls> now = headers(mod, ported, true);
@@ -221,6 +225,9 @@ final class PortVerifier {
         // Only verify classes that either changed bytes or reference a type whose hierarchy changed between a and b.
         List<Map.Entry<String, byte[]>> toVerify = new ArrayList<>();
         for (var e : ported.entrySet()) {
+            if (onlyKeys != null && !onlyKeys.contains(e.getKey())) {
+                continue;
+            }
             byte[] bytes = e.getValue();
             // Before Java 6's class files the JVM verifies by inference, which the JDK's copy of the verifier does not do.
             if (bytes.length < 8 || ((bytes[6] & 0xFF) << 8 | (bytes[7] & 0xFF)) < 50) {

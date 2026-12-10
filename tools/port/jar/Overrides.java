@@ -956,7 +956,7 @@ final class Overrides {
                 if (targets.stream().anyMatch(t -> !mod.classes.containsKey(t) && !port.a.classes.containsKey(t))) {
                     callers.add(owner);
                 }
-                Sites sites = new Sites(port, mod, shift, mod.maxLocals(owner, key), targets, callers, key, Exposure.dotted(owner) + "." + name);
+                Sites sites = new Sites(port, mod, shift, () -> mod.maxLocals(owner, key), targets, callers, key, Exposure.dotted(owner) + "." + name);
                 sites.moved = shift;
                 return sites;
             }
