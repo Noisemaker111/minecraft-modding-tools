@@ -1631,4 +1631,55 @@ quiet = {}
 portboard.board.timer(quiet)("map", lambda: None)
 check("map" in quiet, "a quiet run (all's side-by-side jobs) keeps its times and prints nothing")
 
+# exposure.py compare handles single-update jars summaries (which also carry a verdicts dict, unlike load summaries whose
+# verdicts are strings), reporting link/data/broken-use deltas, newly linked and regressed mods, and type changes.
+with tempfile.TemporaryDirectory() as tmp:
+    before_jars = {
+        "loader": "fabric", "from": "1.21.1", "to": "1.21.2",
+        "modsRead": 3, "modsThatLink": 1, "modsThatLinkAndData": 1, "brokenUses": 3,
+        "links": ["a--a.jar"],
+        "unreadable": {},
+        "verdicts": {
+            "a--a.jar": {"left": [], "types": [], "ported": "1111"},
+            "b--b.jar": {"left": ["call: net.minecraft.Old.foo()V"], "types": ["call, game: linked"], "ported": "2222"},
+            "c--c.jar": {"left": ["call: net.minecraft.Old.bar()V", "field: net.minecraft.Old.x"], "types": ["call, game: linked", "field, game: gone"], "ported": "3333"},
+        },
+        "types": [
+            {"type": "call, game: linked", "finishes": 1, "mods": 2, "references": 2, "examples": ["call: net.minecraft.Old.foo()V"]},
+            {"type": "field, game: gone", "finishes": 0, "mods": 1, "references": 1, "examples": ["field: net.minecraft.Old.x"]},
+        ],
+    }
+    after_jars = {
+        "loader": "fabric", "from": "1.21.1", "to": "1.21.2",
+        "modsRead": 3, "modsThatLink": 1, "modsThatLinkAndData": 1, "brokenUses": 2,
+        "links": ["b--b.jar"],
+        "unreadable": {},
+        "verdicts": {
+            "a--a.jar": {"left": ["call: net.minecraft.Regressed.boom()V"], "types": ["call, game: gone"], "ported": "1112"},
+            "b--b.jar": {"left": [], "types": [], "ported": "2223"},
+            "c--c.jar": {"left": ["field: net.minecraft.Old.x"], "types": ["field, game: gone"], "ported": "3334"},
+        },
+        "types": [
+            {"type": "field, game: gone", "finishes": 1, "mods": 1, "references": 1, "examples": ["field: net.minecraft.Old.x"]},
+            {"type": "call, game: gone", "finishes": 1, "mods": 1, "references": 1, "examples": ["call: net.minecraft.Regressed.boom()V"]},
+        ],
+    }
+    b_path, a_path = Path(tmp) / "before.json", Path(tmp) / "after.json"
+    b_path.write_text(json.dumps(before_jars), encoding="utf-8")
+    a_path.write_text(json.dumps(after_jars), encoding="utf-8")
+    ran = E.subprocess.run([sys.executable, str(repo / "bench" / "exposure.py"), "compare", str(b_path), str(a_path)], capture_output=True, text=True)
+    check(ran.returncode == 0, f"compare on two jars summaries succeeds: rc={ran.returncode} err={ran.stderr}")
+    check("fabric 1.21.1 -> 1.21.2" in ran.stdout and "broken uses: 3 -> 2 (-1)" in ran.stdout
+          and "no longer link (1): a--a.jar" in ran.stdout and "newly link (1): b--b.jar" in ran.stdout,
+          f"compare on jars summaries names counts, regressions and gains: {ran.stdout}")
+    same_ran = E.subprocess.run([sys.executable, str(repo / "bench" / "exposure.py"), "compare", str(b_path), str(b_path)], capture_output=True, text=True)
+    check(same_ran.returncode == 0 and "no mod verdict moved" in same_ran.stdout, f"compare of a jars summary with itself reports no change: {same_ran.stdout}")
+    # Load summaries still dispatch to compare_loads, and mismatched summary kinds fail cleanly.
+    load_path = Path(tmp) / "load.json"
+    load_path.write_text(json.dumps(proof), encoding="utf-8")
+    load_ran = E.subprocess.run([sys.executable, str(repo / "bench" / "exposure.py"), "compare", str(load_path), str(load_path)], capture_output=True, text=True)
+    check(load_ran.returncode == 0 and "no verdict moved" in load_ran.stdout, f"compare still works on load summaries: {load_ran.stdout} {load_ran.stderr}")
+    bad_ran = E.subprocess.run([sys.executable, str(repo / "bench" / "exposure.py"), "compare", str(b_path), str(load_path)], capture_output=True, text=True)
+    check(bad_ran.returncode != 0 and "cannot compare" in bad_ran.stderr, f"compare refuses mismatched summary kinds cleanly: rc={bad_ran.returncode} err={bad_ran.stderr}")
+
 print(f"exposure: {checks} checks passed")

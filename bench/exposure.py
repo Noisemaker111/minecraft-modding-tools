@@ -128,6 +128,19 @@ def tree_at(ref):
     return sha, tree
 
 
+def summary_kind(data):
+    """Which summary shape a JSON file holds: a single-update jars summary, a load/start-check summary, or an all/join table."""
+    if not isinstance(data, dict):
+        return "unknown"
+    if "modsThatLink" in data and "modsRead" in data:
+        return "jars"
+    if "verdicts" in data and ("client" in data or all(isinstance(v, str) for v in data["verdicts"].values())):
+        return "load"
+    if "total" in data:
+        return "table"
+    return "unknown"
+
+
 def main():
     if "--at" in sys.argv:
         # Runs this command on another commit's porter: e.g. all --at origin/main for the base a branch is compared with.
@@ -188,7 +201,7 @@ def main():
     jo = sub.add_parser("join")
     jo.add_argument("folder")
     jo.add_argument("--out", type=Path, help="write the table to this file")
-    co = sub.add_parser("compare", help="what one table (a branch's) changes against another (main's)")
+    co = sub.add_parser("compare", help="what one table (all), jars summary, or load/start-check summary changes against another")
     co.add_argument("before", type=Path)
     co.add_argument("after", type=Path)
     st = sub.add_parser("steps")
@@ -248,7 +261,11 @@ def main():
         board.join(a.folder, a.out)
     elif a.command == "compare":
         before, after = (json.loads(f.read_text(encoding="utf-8")) for f in (a.before, a.after))
-        print("\n".join((gameload.compare_loads if "verdicts" in after else mainrecord.compare)(before, after)))
+        b_kind, a_kind = summary_kind(before), summary_kind(after)
+        if b_kind != a_kind or b_kind == "unknown":
+            raise SystemExit(f"cannot compare {b_kind} summary ({a.before}) with {a_kind} summary ({a.after})")
+        comparer = {"jars": board.compare_jars, "load": gameload.compare_loads, "table": mainrecord.compare}[a_kind]
+        print("\n".join(comparer(before, after)))
     else:
         print(f"{len(modrinth.fetch(a.loader, a.version, a.repin))} {a.loader} mods for {a.version} in {settings.HOME / 'jars' / f'{a.loader}-{a.version}'}")
 

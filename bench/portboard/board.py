@@ -375,6 +375,62 @@ def verdicts_moved(before, after):
     return moved
 
 
+def compare_jars(before, after):
+    """What one single-update jars summary changes against another, as lines: link/data/broken-use deltas, regressed
+    and newly linked mods, and break types that moved."""
+    def signed(n):
+        return f" ({n:+,})" if n else ""
+
+    old_v, new_v = before.get("verdicts", {}), after.get("verdicts", {})
+    old_all = set(old_v) | set(before.get("unreadable", {})) | set(before.get("links", [])) | set(before.get("heldBy", {}))
+    new_all = set(new_v) | set(after.get("unreadable", {})) | set(after.get("links", [])) | set(after.get("heldBy", {}))
+    both = sorted(old_all & new_all)
+    b_pair = f"{before['loader']} {before['from']} -> {before['to']}"
+    a_pair = f"{after['loader']} {after['from']} -> {after['to']}"
+    lines = [f"{a_pair}: {len(both)} mods in both runs" if b_pair == a_pair else f"{b_pair} vs {a_pair}: {len(both)} mods in both runs"]
+    b_link, a_link = before["modsThatLink"], after["modsThatLink"]
+    lines.append(f"mods that link: {b_link}/{before['modsRead']} -> {a_link}/{after['modsRead']}{signed(a_link - b_link)}")
+    b_data, a_data = before.get("modsThatLinkAndData"), after.get("modsThatLinkAndData")
+    if b_data is not None and a_data is not None:
+        lines.append(f"and their data: {b_data} -> {a_data}{signed(a_data - b_data)}")
+    b_broken, a_broken = before.get("brokenUses", 0), after.get("brokenUses", 0)
+    lines.append(f"broken uses: {b_broken:,} -> {a_broken:,}{signed(a_broken - b_broken)}")
+
+    was_linked = set(before["links"]) if "links" in before else {m for m, v in old_v.items() if not v.get("left")}
+    now_linked = set(after["links"]) if "links" in after else {m for m, v in new_v.items() if not v.get("left")}
+    both_set = set(both)
+    lost = sorted((was_linked - now_linked) & both_set)
+    gained = sorted((now_linked - was_linked) & both_set)
+    moved = verdicts_moved(before, after)
+    other_refs = moved["other references left"]
+    port_changed = moved["link, port changed"]
+    if lost:
+        lines.append(f"no longer link ({len(lost)}): {', '.join(lost)}")
+    if gained:
+        lines.append(f"newly link ({len(gained)}): {', '.join(gained)}")
+    if other_refs:
+        tail = f" (+{len(other_refs) - 15} more)" if len(other_refs) > 15 else ""
+        lines.append(f"other references left ({len(other_refs)}): {', '.join(other_refs[:15])}{tail}")
+    if port_changed:
+        tail = f" (+{len(port_changed) - 15} more)" if len(port_changed) > 15 else ""
+        lines.append(f"link, port changed ({len(port_changed)}): {', '.join(port_changed[:15])}{tail}")
+
+    old_t = {t["type"]: t for t in before.get("types", [])}
+    new_t = {t["type"]: t for t in after.get("types", [])}
+    changes = [
+        f"'{k}' finishes {old_t.get(k, {}).get('finishes', 0)} -> {new_t.get(k, {}).get('finishes', 0)}, "
+        f"mods {old_t.get(k, {}).get('mods', 0)} -> {new_t.get(k, {}).get('mods', 0)}"
+        for k in sorted(set(old_t) | set(new_t))
+        if (old_t.get(k, {}).get("finishes", 0) != new_t.get(k, {}).get("finishes", 0)
+            or old_t.get(k, {}).get("mods", 0) != new_t.get(k, {}).get("mods", 0))
+    ]
+    if changes:
+        lines.append("types: " + "; ".join(changes))
+    if not (lost or gained or other_refs or port_changed or b_broken != a_broken or changes):
+        lines.append("no mod verdict moved")
+    return lines
+
+
 def every_update(loaders, only, jobs, out_file=None):
     """jars for every update, every jump and every any-version target of each loader, side by side, in the jobs the cloud
     sweep runs (plan); joined into one table."""
