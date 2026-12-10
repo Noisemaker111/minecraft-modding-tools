@@ -1,5 +1,6 @@
 package mmt.standin.net.minecraft.client.gui.components.toasts;
 
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.toasts.ToastComponent;
 import net.minecraft.network.chat.Component;
@@ -22,6 +23,11 @@ public final class SystemToast {
 
     public static net.minecraft.client.gui.components.toasts.SystemToast init(SystemToast$SystemToastIds id, Component title, Component message) {
         return new net.minecraft.client.gui.components.toasts.SystemToast(id.id, title, message);
+    }
+
+    // The internal multiline constructor still accepts preformatted lines and width in 1.20.3.
+    public static net.minecraft.client.gui.components.toasts.SystemToast init(SystemToast$SystemToastIds id, Component title, List lines, int width) {
+        return new net.minecraft.client.gui.components.toasts.SystemToast(id.id, title, lines, width);
     }
 
     public static net.minecraft.client.gui.components.toasts.SystemToast multiline(Minecraft minecraft, SystemToast$SystemToastIds id, Component title, Component message) {
