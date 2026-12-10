@@ -594,20 +594,19 @@ public final class Why {
     /** A GitHub Actions run's failed jobs, from every attempt (a re-run that passed keeps the failure that made it), through gh. */
     static final class GitHub {
 
+        /** Every job as id, attempt, name and conclusion, tab-separated. It holds no double quote: Windows' command line
+         * strips one inside an argument, and gh then failed to parse the filter (run 48439566546, read on Windows). */
+        static final String JOBS = ".jobs[] | [.id, .run_attempt, .name, .conclusion] | @tsv";
+        static final Set<String> FAILED = Set.of("failure", "timed_out", "startup_failure");
+        /** The gh to start: GH, else gh on the PATH; a test puts its own stand-in here. */
+        static List<String> program = List.of(System.getenv().getOrDefault("GH", "gh"));
+
         static List<Verdict> run(String id, String repo) throws IOException {
             String base = "repos/" + (repo == null ? "{owner}/{repo}" : repo) + "/actions/runs/" + id;
-            String jobs = gh(
-                "api",
-                base + "/jobs?filter=all&per_page=100",
-                "--jq",
-                ".jobs[] | select(.conclusion==\"failure\" or .conclusion==\"timed_out\" or .conclusion==\"startup_failure\")" +
-                    " | \"\\(.id)\\t\\(.run_attempt)\\t\\(.name)\""
-            );
+            String jobs = gh("api", base + "/jobs?filter=all&per_page=100", "--jq", JOBS);
             List<Verdict> out = new ArrayList<>();
-            for (String row : jobs.split("\\R")) {
-                String[] cells = row.split("\t", 3);
-                if (cells.length < 3) continue;
-                String label = cells[2] + (cells[1].equals("1") ? "" : "") + " (job " + cells[0] + ", attempt " + cells[1] + ")";
+            for (String[] cells : failedJobs(jobs)) {
+                String label = cells[2] + " (job " + cells[0] + ", attempt " + cells[1] + ")";
                 String log;
                 try {
                     log = repo == null ? gh("run", "view", "--job", cells[0], "--log") : gh("run", "view", "--job", cells[0], "--log", "--repo", repo);
@@ -621,9 +620,26 @@ public final class Why {
             return out;
         }
 
+        /** The failed jobs of JOBS' rows, each id, attempt and name. */
+        static List<String[]> failedJobs(String tsv) {
+            List<String[]> out = new ArrayList<>();
+            for (String row : tsv.split("\\R")) {
+                String[] cells = row.split("\t", -1);
+                if (cells.length != 4) continue;
+                if (!FAILED.contains(cells[3].strip())) continue;
+                String name = cells[2].replace("\\t", " ").replace("\\n", " ").replace("\\r", " ").replace("\\\\", "\\");
+                out.add(new String[] {cells[0], cells[1], name});
+            }
+            return out;
+        }
+
         static String gh(String... args) throws IOException {
-            List<String> command = new ArrayList<>();
-            command.add(System.getenv().getOrDefault("GH", "gh"));
+            for (String arg : args) {
+                if (arg.indexOf('"') >= 0) {
+                    throw new IllegalArgumentException("gh argument " + arg + " holds a double quote, which Windows' command line strips; write it without one");
+                }
+            }
+            List<String> command = new ArrayList<>(program);
             command.addAll(List.of(args));
             Process process = new ProcessBuilder(command).redirectErrorStream(false).start();
             byte[] stdout;
