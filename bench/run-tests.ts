@@ -257,7 +257,6 @@ export const CHECKS: Record<string, Check> = {
   "jar-port": {
     jar: false,
     tests: ["tools/tests/TestMains.java"],
-    reads: () => [...porterSources(), ...jarPortTests(), ...ASM, ...standinsTestsRead(), "tools/tests/TestMains.java"],
     steps: async (plan) => {
       const out = join(ROOT, ".runs", "jarport-tests");
       const asm = ASM.join(SEP);
@@ -362,14 +361,13 @@ export function inJar(path: string): boolean {
 // ---------------------------------------------------------------------------------------------- what a python test reads
 
 /** The bench modules a python file imports, as paths. */
-function pythonImports(file: string): string[] {
-  const text = read(file);
+function pythonImports(text: string, present: (file: string) => boolean): string[] {
   const out: string[] = [];
   const add = (dotted: string) => {
     const parts = dotted.split(".");
     for (let i = parts.length; i > 0; i--) {
       for (const candidate of [`bench/${parts.slice(0, i).join("/")}.py`, `bench/${parts.slice(0, i).join("/")}/__init__.py`]) {
-        if (existsSync(join(ROOT, candidate))) out.push(candidate);
+        if (present(candidate)) out.push(candidate);
       }
     }
   };
@@ -403,6 +401,12 @@ export function pythonReads(): Map<string, Set<string>> {
   const files = new Set(gitFiles());
   const folders = new Set<string>();
   for (const f of files) for (let i = f.indexOf("/"); i > 0; i = f.indexOf("/", i + 1)) folders.add(f.slice(0, i));
+  const paths = new Map<string, boolean>();
+  const present = (file: string) => {
+    if (!paths.has(file)) paths.set(file, existsSync(join(ROOT, file)));
+    return paths.get(file)!;
+  };
+  const imports = new Map<string, string[]>();
   readsCache = new Map();
   for (const test of pythonTests()) {
     const reads = new Set<string>();
@@ -411,9 +415,11 @@ export function pythonReads(): Map<string, Set<string>> {
       const file = open.pop()!;
       if (reads.has(file)) continue;
       reads.add(file);
-      open.push(...pythonImports(file));
+      const text = file === test || !imports.has(file) ? read(file) : "";
+      if (!imports.has(file)) imports.set(file, pythonImports(text, present));
+      open.push(...imports.get(file)!);
       if (file !== test) continue;
-      for (const path of namedPaths(read(file))) {
+      for (const path of namedPaths(text)) {
         if (files.has(path)) reads.add(path);
         else if (folders.has(path)) reads.add(path + "/");
       }
@@ -426,10 +432,12 @@ export function pythonReads(): Map<string, Set<string>> {
 /** The python tests that read file. A python test is read only by itself: a test that names its folder (to import from
  * it, or to read its modules) does not run another test. */
 function readers(file: string): string[] {
-  const test = /(^|\/)test_[^/]*\.py$/.test(file);
+  if (/(^|\/)test_[^/]*\.py$/.test(file)) {
+    return file.startsWith("bench/") && existsSync(join(ROOT, file)) ? [file] : [];
+  }
   const out: string[] = [];
   for (const [t, reads] of pythonReads()) {
-    if (test ? t === file : reads.has(file) || [...reads].some((r) => r.endsWith("/") && file.startsWith(r))) out.push(t);
+    if (reads.has(file) || [...reads].some((r) => r.endsWith("/") && file.startsWith(r))) out.push(t);
   }
   return out;
 }
@@ -459,13 +467,17 @@ export function affected(changed: string[], names: string[]): Plan {
   const plan = emptyPlan();
   const suiteOf = new Map([...suites()].map(([name, main]) => [`tools/tests/${main}.java`, name]));
   const porterTests = new Set(jarPortTests());
-  const porter = new Set([...porterSources().filter((f) => f.startsWith(PORT + "/")), ...porterTests]);
-  const testSources = walk("tools/tests", (p) => p.endsWith(".java"));
+  let testTexts: Map<string, string> | undefined;
+  const javaTests = () => testTexts ??= new Map(walk("tools/tests", (p) => p.endsWith(".java")).map((p) => [p, read(p)]));
+  let standins: Set<string> | undefined;
   const jarWide = () => {
     for (const n of names) if (CHECKS[n].jar && !CHECKS[n].reads) plan.checks.add(n);
     plan.suites = "all";
   };
-  const reads = Object.fromEntries(Object.entries(CHECKS).filter(([, c]) => c.reads).map(([n, c]) => [n, new Set(c.reads!(changed))]));
+  const reads = names.flatMap((n) => {
+    const paths = CHECKS[n].reads?.(changed);
+    return paths ? [[n, new Set(paths)] as const] : [];
+  });
   const also = Object.fromEntries(Object.entries(ALSO_READS).map(([n, r]) => [n, new Set(r())]));
 
   /** Runs what a test file is: a check's, a suite, a porter test or a python test. True when something ran it. */
@@ -492,7 +504,7 @@ export function affected(changed: string[], names: string[]): Plan {
     if (test.startsWith("tools/tests/")) {
       // A class other tests use (JarPortTest's expect, PackCheckFixtures): the tests that name it.
       const word = new RegExp(`\\b${javaClass(test)}\\b`);
-      for (const other of testSources) if (other !== test && word.test(read(other))) found = runTest(other, seen) || found;
+      for (const [other, text] of javaTests()) if (other !== test && word.test(text)) found = runTest(other, seen) || found;
     }
     return found;
   };
@@ -504,7 +516,7 @@ export function affected(changed: string[], names: string[]): Plan {
       for (const t of py) runTest(t);
       plan.why.push(`${f}: ${py.length} python test(s) read it`);
     }
-    for (const [n, r] of Object.entries(reads)) if (names.includes(n) && r.has(f) && n !== "jar-port") (plan.checks.add(n), plan.why.push(`${f}: ${n} compiles or reads it`));
+    for (const [n, r] of reads) if (r.has(f)) (plan.checks.add(n), plan.why.push(`${f}: ${n} compiles or reads it`));
     for (const [n, r] of Object.entries(also)) if (names.includes(n) && r.has(f)) (plan.checks.add(n), plan.why.push(`${f}: ${n} reads it`));
     if (f.startsWith("tools/tests/") && f.endsWith(".java")) {
       if (!runTest(f)) {
@@ -519,7 +531,8 @@ export function affected(changed: string[], names: string[]): Plan {
       plan.why.push(`${f}: runs itself`);
       continue;
     }
-    if (porter.has(f) || ASM.includes(f) || standinsTestsRead().includes(f)) {
+    if ((f.startsWith(PORT + "/") && f.endsWith(".java")) || ASM.includes(f) ||
+      (f.startsWith("knowledge/standins/") && (standins ??= new Set(standinsTestsRead())).has(f))) {
       plan.checks.add("jar-port");
       plan.jarTests = "all";
       if (inJar(f)) (plan.checks.add("self-test"), (plan.suites = addAll(plan.suites, ["port", "port-scaffold", "port-repair"])));
@@ -532,7 +545,7 @@ export function affected(changed: string[], names: string[]): Plan {
     }
     if (!f.endsWith(".java")) {
       // Data the jar carries: the tests that name its path.
-      const named = testSources.filter((t) => read(t).includes(`"${f}"`) || read(t).includes(`/${f}"`));
+      const named = [...javaTests()].filter(([, text]) => text.includes(`"${f}"`) || text.includes(`/${f}"`)).map(([test]) => test);
       let found = false;
       for (const t of named) found = runTest(t) || found;
       if (found || py.length) {
