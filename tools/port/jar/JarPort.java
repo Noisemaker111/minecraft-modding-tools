@@ -350,6 +350,22 @@ public final class JarPort {
         return false;
     }
 
+    private static boolean isExtensibleThirdPartyLib(GameDiff.Cls c) {
+        return c.library && (c.flags & Opcodes.ACC_FINAL) == 0 && (c.flags & Opcodes.ACC_PUBLIC) != 0
+            && !c.name.startsWith("com/mojang/") && !c.name.startsWith("net/minecraft/") && !c.name.startsWith("net/neoforged/");
+    }
+
+    private static List<GameDiff.Cls> ownAndDiffLibraries(GameDiff.Classes from, GameDiff.Classes other) {
+        List<GameDiff.Cls> list = new ArrayList<>(from.own());
+        for (String name : from.diffLibraryNames(other)) {
+            GameDiff.Cls c = from.get(name);
+            if (c != null) {
+                list.add(c);
+            }
+        }
+        return list;
+    }
+
     /**
      * Exact subset of a.classes that actually changed (class/method/field added, removed, or flags/desc changed) or
      * has a route/rule/standin/chain, closed downward over subclasses in a.classes. Unchanged library classes
@@ -386,8 +402,9 @@ public final class JarPort {
             rel.add(sp.yOwner());
         }
         Map<String, List<String>> children = new HashMap<>();
-        for (var e : a.classes.entrySet()) {
-            GameDiff.Cls ac = e.getValue();
+        // Inspect release-own classes + only library classes whose jar differs between a and b (avoids parsing 26k+ identical library classes).
+        boolean thirdPartyLibChanged = false;
+        for (GameDiff.Cls ac : ownAndDiffLibraries(a.classes, b.classes)) {
             indexSuper(children, ac.name, ac.sup, ac.ifaces);
             if (rel.contains(ac.name)) {
                 continue;
@@ -396,6 +413,7 @@ public final class JarPort {
             if (bc == null || ac.flags != bc.flags || !Objects.equals(ac.sup, bc.sup) || !ac.ifaces.equals(bc.ifaces)
                 || ac.methods.size() != bc.methods.size() || ac.fields.size() != bc.fields.size()) {
                 rel.add(ac.name);
+                thirdPartyLibChanged |= isExtensibleThirdPartyLib(ac);
                 continue;
             }
             boolean diff = false;
@@ -417,6 +435,16 @@ public final class JarPort {
             }
             if (diff) {
                 rel.add(ac.name);
+                thirdPartyLibChanged |= isExtensibleThirdPartyLib(ac);
+            }
+        }
+        if (thirdPartyLibChanged) {
+            // Rare: a third-party library itself changed; index unchanged library classes too for full downward closure.
+            for (var e : a.classes.entrySet()) {
+                GameDiff.Cls ac = e.getValue();
+                if (ac.library && a.classes.sameLibraryJar(ac.name, b.classes)) {
+                    indexSuper(children, ac.name, ac.sup, ac.ifaces);
+                }
             }
         }
         closeDownward(rel, children);
@@ -491,20 +519,34 @@ public final class JarPort {
         }
         Set<String> changed = new HashSet<>();
         Map<String, List<String>> children = new HashMap<>();
-        for (Map<String, GameDiff.Cls> map : List.of(a.classes, a.libraries)) {
-            for (GameDiff.Cls ac : map.values()) {
-                indexSuper(children, ac.name, ac.sup, List.of());
-                GameDiff.Cls bc = b.classes.getOrDefault(ac.name, b.libraries.get(ac.name));
-                if (bc == null || ((ac.flags & 0x0200) != 0) != ((bc.flags & 0x0200) != 0) || !Objects.equals(ac.sup, bc.sup)) {
-                    changed.add(ac.name);
-                }
+        boolean thirdPartyLibChanged = false;
+        List<GameDiff.Cls> aList = ownAndDiffLibraries(a.classes, b.classes);
+        aList.addAll(a.libraries.values());
+        for (GameDiff.Cls ac : aList) {
+            indexSuper(children, ac.name, ac.sup, List.of());
+            GameDiff.Cls bc = b.classes.getOrDefault(ac.name, b.libraries.get(ac.name));
+            if (bc == null || ((ac.flags & 0x0200) != 0) != ((bc.flags & 0x0200) != 0) || !Objects.equals(ac.sup, bc.sup)) {
+                changed.add(ac.name);
+                thirdPartyLibChanged |= isExtensibleThirdPartyLib(ac);
             }
         }
-        for (Map<String, GameDiff.Cls> map : List.of(b.classes, b.libraries)) {
-            for (GameDiff.Cls bc : map.values()) {
-                indexSuper(children, bc.name, bc.sup, List.of());
-                if (!a.classes.containsKey(bc.name) && !a.libraries.containsKey(bc.name)) {
-                    changed.add(bc.name);
+        List<GameDiff.Cls> bList = ownAndDiffLibraries(b.classes, a.classes);
+        bList.addAll(b.libraries.values());
+        for (GameDiff.Cls bc : bList) {
+            indexSuper(children, bc.name, bc.sup, List.of());
+            if (!a.classes.containsKey(bc.name) && !a.libraries.containsKey(bc.name)) {
+                changed.add(bc.name);
+            }
+        }
+        if (thirdPartyLibChanged) {
+            for (GameDiff.Cls ac : a.classes.values()) {
+                if (ac.library && a.classes.sameLibraryJar(ac.name, b.classes)) {
+                    indexSuper(children, ac.name, ac.sup, List.of());
+                }
+            }
+            for (GameDiff.Cls bc : b.classes.values()) {
+                if (bc.library && b.classes.sameLibraryJar(bc.name, a.classes)) {
+                    indexSuper(children, bc.name, bc.sup, List.of());
                 }
             }
         }
@@ -1395,8 +1437,8 @@ public final class JarPort {
                 back.gameNames();
             }
         }
-        porters.add(template);
-        for (int w = 1; w < workers; w++) {
+        // Keep template immutable (workers share template.retype, which reads template.classMap/route); every worker gets its own clone.
+        for (int w = 0; w < workers; w++) {
             porters.add(new JarPort(template));
         }
         Stages.add("porters made (rules, stand-ins)", making);

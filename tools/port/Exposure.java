@@ -213,11 +213,24 @@ public final class Exposure {
 
     /**
      * code false: for a port, which names the game's members and reads little of its code: the release's declarations,
-     * each class's code read when the port asks for it (GameDiff.read).
+     * each class's code read when the port asks for it (GameDiff.read). Declaration-only snapshots are persisted in a
+     * compact binary form under ~/.mmt/exposure/snaps/<key>.snap (invalidated by content hash + schema version).
      */
     static GameDiff.Snap snap(String version, String loader, boolean code) throws Exception {
-        Platform p = platform(loader, version);
         String vj = GameDiff.versionJson(version);
+        Path snapFile = null;
+        if (!code) {
+            snapFile = SnapCache.fileFor(version, loader, vj);
+            GameDiff.Snap cached = SnapCache.read(snapFile, version, loader);
+            if (cached != null) {
+                long ofLoader = cached.classes.own().stream().filter(c -> c.loader).count();
+                int own = cached.classes.own().size();
+                System.out.printf("  read %s with %s: %,d classes (%,d of the loader)%n", version, loader == null ? "no loader" : loader + " " + cached.loaderVersion,
+                    cached.classes.size(), ofLoader + cached.classes.size() - own);
+                return cached;
+            }
+        }
+        Platform p = platform(loader, version);
         GameDiff.Client client = GameDiff.client(version);
         VersionMap.Proguard pg = client.names();
         List<byte[]> game = client.classes();
@@ -236,9 +249,232 @@ public final class Exposure {
         List<GameDiff.Library> libs = new ArrayList<>(GameDiff.libraries(vj));
         libs.addAll(p.libraries());
         s.classes.libraries(libs);
+        if (!code && snapFile != null) {
+            SnapCache.write(snapFile, s);
+        }
         System.out.printf("  read %s with %s: %,d classes (%,d of the loader)%n", version, loader == null ? "no loader" : loader + " " + p.version(),
             s.classes.size(), ofLoader + s.classes.size() - own);
         return s;
+    }
+
+    /** Populates bytecode Origins onto a declaration-only Snap loaded from SnapCache, when a caller needs method bodies. */
+    static void hydrateOrigins(GameDiff.Snap target, String loader) {
+        try {
+            Platform p = platform(loader, target.version);
+            GameDiff.Client client = GameDiff.client(target.version);
+            VersionMap.Proguard pg = client.names();
+            List<byte[]> game = client.classes();
+            if (!p.injected().isEmpty()) {
+                game = injected(game, pg, p.injected());
+            }
+            GameDiff.Snap full = GameDiff.read(target.version, game, pg, p.classes(), false);
+            for (GameDiff.Cls c : target.classes.own()) {
+                GameDiff.Origin o = full.origins.get(c.name);
+                if (o != null) {
+                    c.origin = o;
+                    target.origins.put(c.name, o);
+                }
+            }
+        } catch (Exception failed) {
+            throw new RuntimeException("failed to hydrate release origins for " + target.version + " (" + loader + ")", failed);
+        }
+    }
+
+    /** Compact binary persistence for declaration-only release snapshots (data-shape redesign for fast startup). */
+    static final class SnapCache {
+        static final int MAGIC = 0x4D4D5453; // "MMTS"
+        static final int SCHEMA = 1;
+
+        static Path fileFor(String version, String loader, String vj) throws Exception {
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+            sha.update(("snap-v" + SCHEMA + "\0" + version + "\0" + (loader == null ? "" : loader) + "\0" + VersionMap.cache.toAbsolutePath() + "\0").getBytes(StandardCharsets.UTF_8));
+            sha.update(vj.getBytes(StandardCharsets.UTF_8));
+            if ("fabric".equals(loader)) {
+                String loaderMeta = VersionMap.fetchText(FABRIC_MAVEN + "fabric-loader/maven-metadata.xml", "fabric-loader-maven-metadata.xml");
+                String loaderVersion = tag(loaderMeta, "release");
+                if (loaderVersion != null) {
+                    Path loaderJar = VersionMap.fetch(FABRIC_MAVEN + "fabric-loader/" + loaderVersion + "/fabric-loader-" + loaderVersion + ".jar", "fabric-loader-" + loaderVersion + ".jar");
+                    VersionMap.SnapIO.updateFileMeta(sha, loaderJar);
+                }
+                Path api = FabricApi.of(version);
+                if (api != null) {
+                    VersionMap.SnapIO.updateFileMeta(sha, api);
+                }
+                if (compare(version, "26.1") < 0) {
+                    VersionMap.SnapIO.updateFileMeta(sha, VersionMap.intermediary(version));
+                }
+            } else if ("neoforge".equals(loader)) {
+                String lv = neoforgeVersion(version);
+                sha.update(("\0nf:" + (lv == null ? "" : lv)).getBytes(StandardCharsets.UTF_8));
+                if (lv != null) {
+                    Path universal = VersionMap.fetch(GameDiff.NEOFORGE + lv + "/neoforge-" + lv + "-universal.jar", "neoforge-" + lv + "-universal.jar");
+                    VersionMap.SnapIO.updateFileMeta(sha, universal);
+                    sha.update(neoforgePom(lv).getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            String hex = java.util.HexFormat.of().formatHex(sha.digest()).substring(0, 24);
+            return HOME.resolve("snaps").resolve(version + "-" + (loader == null ? "none" : loader) + "-" + hex + ".snap");
+        }
+
+        static GameDiff.Snap read(Path file, String version, String loader) {
+            if (file == null || !Files.isRegularFile(file)) {
+                return null;
+            }
+            try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(file), 65536))) {
+                if (in.readInt() != MAGIC || in.readInt() != SCHEMA) {
+                    return null;
+                }
+                String[] pool = VersionMap.SnapIO.readPool(in);
+                GameDiff.Snap s = new GameDiff.Snap(version);
+                s.code = false;
+                int lvIdx = in.readInt();
+                s.loaderVersion = lvIdx < 0 ? null : pool[lvIdx];
+                s.java = in.readInt();
+                int clsCount = in.readInt();
+                List<GameDiff.Cls> own = new ArrayList<>(clsCount);
+                for (int i = 0; i < clsCount; i++) {
+                    String name = pool[in.readInt()];
+                    int flags = in.readInt();
+                    int supIdx = in.readInt();
+                    String sup = supIdx < 0 ? null : pool[supIdx];
+                    int ifaceCount = in.readInt();
+                    List<String> ifaces = ifaceCount == 0 ? List.of() : new ArrayList<>(ifaceCount);
+                    for (int j = 0; j < ifaceCount; j++) {
+                        ifaces.add(pool[in.readInt()]);
+                    }
+                    boolean isLoader = in.readBoolean();
+                    GameDiff.Cls c = new GameDiff.Cls(name, flags, sup, ifaces, isLoader);
+                    c.releaseClass = true;
+                    c.snap = s;
+                    int mCount = in.readInt();
+                    for (int j = 0; j < mCount; j++) {
+                        String mn = pool[in.readInt()];
+                        String md = pool[in.readInt()];
+                        int mf = in.readInt();
+                        boolean hasCode = in.readBoolean();
+                        GameDiff.Meth m = new GameDiff.Meth(c, mn, md, mf);
+                        m.hasCode = hasCode;
+                        m.ops = null;
+                        m.refs = null;
+                        c.methods.put(mn + md, m);
+                    }
+                    int fCount = in.readInt();
+                    for (int j = 0; j < fCount; j++) {
+                        String fn = pool[in.readInt()];
+                        String fd = pool[in.readInt()];
+                        int ff = in.readInt();
+                        int constIdx = in.readInt();
+                        GameDiff.Fld fld = new GameDiff.Fld(c, fn, fd, ff);
+                        fld.constant = constIdx < 0 ? null : pool[constIdx];
+                        c.fields.put(fn, fld);
+                    }
+                    s.classes.put(name, c);
+                    own.add(c);
+                }
+                for (GameDiff.Cls c : own) {
+                    if (c.sup != null) {
+                        GameDiff.Cls p = s.classes.get(c.sup);
+                        if (p != null) {
+                            p.children.add(c);
+                        }
+                    }
+                    for (String iface : c.ifaces) {
+                        GameDiff.Cls p = s.classes.get(iface);
+                        if (p != null) {
+                            p.children.add(c);
+                        }
+                    }
+                }
+                int libCount = in.readInt();
+                List<GameDiff.Classes.LibraryEntries> libs = new ArrayList<>(libCount);
+                for (int i = 0; i < libCount; i++) {
+                    String artifact = pool[in.readInt()];
+                    Path jarPath = Path.of(pool[in.readInt()]);
+                    if (!Files.isRegularFile(jarPath)) {
+                        return null;
+                    }
+                    int eCount = in.readInt();
+                    List<String> entries = new ArrayList<>(eCount);
+                    for (int j = 0; j < eCount; j++) {
+                        entries.add(in.readUTF());
+                    }
+                    libs.add(new GameDiff.Classes.LibraryEntries(new GameDiff.Library(artifact, jarPath), entries));
+                }
+                s.classes.librariesFromIndex(libs);
+                s.originHydrator = () -> hydrateOrigins(s, loader);
+                return s;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        static void write(Path file, GameDiff.Snap s) {
+            List<GameDiff.Cls> own = s.classes.own();
+            List<GameDiff.Classes.LibraryEntries> libs = s.classes.libraryIndex();
+            VersionMap.SnapIO.Pool pool = new VersionMap.SnapIO.Pool(own.size() * 6);
+            pool.id(s.loaderVersion);
+            for (GameDiff.Cls c : own) {
+                pool.id(c.name);
+                pool.id(c.sup);
+                for (String iface : c.ifaces) {
+                    pool.id(iface);
+                }
+                for (GameDiff.Meth m : c.methods.values()) {
+                    pool.id(m.name);
+                    pool.id(m.desc);
+                }
+                for (GameDiff.Fld f : c.fields.values()) {
+                    pool.id(f.name);
+                    pool.id(f.desc);
+                    pool.id(f.constant);
+                }
+            }
+            for (GameDiff.Classes.LibraryEntries le : libs) {
+                pool.id(le.library().artifact());
+                pool.id(le.library().jar().toAbsolutePath().toString());
+            }
+            VersionMap.SnapIO.writeAtomic(file, out -> {
+                out.writeInt(MAGIC);
+                out.writeInt(SCHEMA);
+                pool.write(out);
+                out.writeInt(pool.id(s.loaderVersion));
+                out.writeInt(s.java);
+                out.writeInt(own.size());
+                for (GameDiff.Cls c : own) {
+                    out.writeInt(pool.id(c.name));
+                    out.writeInt(c.flags);
+                    out.writeInt(pool.id(c.sup));
+                    out.writeInt(c.ifaces.size());
+                    for (String iface : c.ifaces) {
+                        out.writeInt(pool.id(iface));
+                    }
+                    out.writeBoolean(c.loader);
+                    out.writeInt(c.methods.size());
+                    for (GameDiff.Meth m : c.methods.values()) {
+                        out.writeInt(pool.id(m.name));
+                        out.writeInt(pool.id(m.desc));
+                        out.writeInt(m.flags);
+                        out.writeBoolean(m.hasCode);
+                    }
+                    out.writeInt(c.fields.size());
+                    for (GameDiff.Fld f : c.fields.values()) {
+                        out.writeInt(pool.id(f.name));
+                        out.writeInt(pool.id(f.desc));
+                        out.writeInt(f.flags);
+                        out.writeInt(pool.id(f.constant));
+                    }
+                }
+                out.writeInt(libs.size());
+                for (GameDiff.Classes.LibraryEntries le : libs) {
+                    out.writeInt(pool.id(le.library().artifact()));
+                    out.writeInt(pool.id(le.library().jar().toAbsolutePath().toString()));
+                    out.writeInt(le.entries().size());
+                    for (String e : le.entries()) {
+                        out.writeUTF(e);
+                    }
+                }
+            });
+        }
     }
 
     /**
