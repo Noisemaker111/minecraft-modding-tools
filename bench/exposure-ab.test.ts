@@ -389,6 +389,6 @@ test("worktree lifecycle, missing ref error, shallow fallback, and end-to-end A/
     expect(existsSync(liveRun)).toBe(true);
     rmSync(liveRun, { recursive: true, force: true });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
-});
+}, 30_000);

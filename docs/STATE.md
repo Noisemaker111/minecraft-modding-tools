@@ -11,7 +11,7 @@ Keep current work and decisions here. Link evidence and remove items when they l
 
 ## Evidence
 
-- Wave 1 landed through [`bc7fd63e`](https://github.com/Noisemaker111/minecraft-modding-tools/commit/bc7fd63e). Its preceding commits record the engine, stand-in and loader changes. Use the refreshed scoreboard to reconcile gains across hops.
+- Wave 1 landed through [`bc7fd63e`](https://github.com/Noisemaker111/minecraft-modding-tools/commit/bc7fd63e); 22-transcript hardening landed through [`537ded47`](https://github.com/Noisemaker111/minecraft-modding-tools/commit/537ded47) (`inspect-port.ts`, `StartCheck` Windows AppContainer & cold Linux receipts, zero-npm `copies.ts` + `.tool-versions` + shallow `run-tests.ts`, saved-receipt A/B & `--affected` porting loop). Use the refreshed scoreboard to reconcile gains across hops.
 - [Porting loop](../bench/README.md#porting-loop) for focused proof. Kept evidence lives in the [port ledger](../coverage/ledger.json), [measures](../coverage/measures.json) and [exposure receipts](../bench/exposure/).
 
 ## Open decisions
