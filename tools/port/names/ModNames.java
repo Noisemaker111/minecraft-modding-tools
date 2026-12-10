@@ -30,11 +30,20 @@ public final class ModNames {
     final Exposure.Intermediary names;
     final Map<String, String> classes;
     final Map<String, String> members;
+    final boolean hasM;
 
     ModNames(Exposure.Intermediary names) {
         this.names = names;
         classes = names.classes;
         members = names.members;
+        boolean m = false;
+        for (String k : members.keySet()) {
+            if (k.startsWith("m_")) {
+                m = true;
+                break;
+            }
+        }
+        hasM = m;
     }
 
     public static void main(String[] args) throws Exception {
@@ -179,7 +188,7 @@ public final class ModNames {
     byte[] jar(byte[] bytes, Counts n, java.util.concurrent.ForkJoinPool pool) throws IOException {
         Map<String, Long> times = new HashMap<>();
         Map<String, byte[]> entries = JarEntries.entries(bytes, "", times);
-        return jarEntries(entries, times, null, n, pool).zip(Deflater.DEFAULT_COMPRESSION);
+        return jarEntries(entries, times, null, n, pool).zip(Deflater.DEFAULT_COMPRESSION, pool);
     }
 
     /** One unpacked jar, nested jars included, in Mojang names, keeping untouched passive entries lazy. */
@@ -450,7 +459,7 @@ public final class ModNames {
     /** One class in Mojang names; its new internal name goes in renamed[0]. */
     byte[] cls(byte[] bytes, Map<String, Map<String, String>> refmap, Counts n, String[] renamed) {
         ClassReader reader = new ClassReader(bytes);
-        Set<String> delegates = METHOD_PREFIX.indexIn(bytes) >= 0 || M_PREFIX.indexIn(bytes) >= 0 ? delegates(reader) : Set.of();
+        Set<String> delegates = METHOD_PREFIX.indexIn(bytes) >= 0 || (hasM && M_PREFIX.indexIn(bytes) >= 0) ? delegates(reader) : Set.of();
         ClassWriter writer = new ClassWriter(0);
         ClassVisitor remap = new ClassRemapper(writer, remapper) {
             @Override

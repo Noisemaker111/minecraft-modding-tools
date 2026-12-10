@@ -2175,7 +2175,7 @@ public final class JarPort {
      * applies an access transformer to the game for every mod, so a nested helper may rely on its parent's.
      */
     byte[] port(byte[] jar, String name, List<Map<String, Object>> results, Set<String> grants) throws IOException {
-        return port(JarEntries.Unpacked.of(jar, name), name, results, grants).zip(between && grants == null ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION);
+        return port(JarEntries.Unpacked.of(jar, name), name, results, grants).zip(between && grants == null ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION, pool);
     }
 
     /** The port of a jar as its files (JarEntries.Unpacked), which it leaves as they are. */
@@ -4002,10 +4002,12 @@ public final class JarPort {
         ClassVisitor sites = new ClassVisitor(Opcodes.ASM9, remap) {
             List<String> targets = List.of();
             List<String> callers = List.of();
+            String dottedSelf = "";
 
             @Override
             public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
                 self[0] = name;
+                dottedSelf = Exposure.dotted(name);
                 mod.self = name;
                 mod.selfInterface = (access & Opcodes.ACC_INTERFACE) != 0;
                 mod.selfVersion = version & 0xFFFF;
@@ -4022,7 +4024,7 @@ public final class JarPort {
                     callers = new ArrayList<>(callers);
                     callers.add(name);
                 }
-                String where = Exposure.dotted(name);
+                String where = dottedSelf;
                 String replaced = superName == null || (access & Opcodes.ACC_INTERFACE) != 0 ? null : links.successor(superName);
                 if (replaced != null && !targets.isEmpty() && replaced.startsWith(StandinClasses.STANDIN) && b.classes.containsKey(superName)) {
                     replaced = null; // a mixin extends what its target extends, which still names the kept class
@@ -4114,7 +4116,7 @@ public final class JarPort {
                     return null;
                 }
                 if (desc.indexOf('L') >= 0) {
-                    types(mod, desc, Exposure.dotted(self[0]) + "." + name);
+                    types(mod, desc, dottedSelf + "." + name);
                 }
                 String[] shadow = mod.renamedDecl.isEmpty() ? null : mod.renamedDecl.get(self[0] + "." + name);
                 String newName = shadow == null ? name : shadow[0];
@@ -4132,7 +4134,7 @@ public final class JarPort {
 
             @Override
             public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                String where = Exposure.dotted(self[0]) + "." + name;
+                String where = dottedSelf + "." + name;
                 if (desc.indexOf('L') >= 0) {
                     types(mod, desc, where);
                 }

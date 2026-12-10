@@ -166,6 +166,10 @@ final class NewerCode {
         List<Map<String, Object>> first = new ArrayList<>();
         FirstCarry carry = new FirstCarry();
         JarEntries.Unpacked once = port.portOnce(jar, name, first, grants, null, null, carry, null);
+        if (grants == null && port.verifier.fittingCanRetry && !port.verifier.unfit.isEmpty()) {
+            results.addAll(first);
+            return once;
+        }
         List<String> before = unlinked(first);
         Set<String> gone = new TreeSet<>();
         for (String u : before) {
