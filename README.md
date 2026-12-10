@@ -88,4 +88,5 @@ Run `mmt help` for every command and `mmt help <command>` for options.
 - [`SCOPE.md`](SCOPE.md) — exact compatibility matrix and verified numbers
 - [`ROADMAP.md`](https://github.com/Noisemaker111/minecraft-modding-tools/blob/generated/ROADMAP.md) — where the project is going next
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — how to contribute and build from source
+- [Porting proof](bench/README.md#porting-loop) — inspect a blocker, compare pinned ports, and read startup receipts
 - [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) — common setup traps

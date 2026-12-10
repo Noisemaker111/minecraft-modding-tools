@@ -8,12 +8,13 @@ Every agent reads this whole file before every reply, so each line costs every t
 
 ## Commands
 
-JDK 17+, Bun and Python 3.12+; no install step. On Windows use `mmt.cmd` and `python` for `./mmt` and `python3`.
+JDK 17+ for the CLI, JDK 25+ to compile the porter and benches, Bun and Python 3.12+. On Windows use `mmt.cmd` and `python` for `./mmt` and `python3`.
 
 ```sh
 ./mmt help                            # every command
 bun bench/run-tests.ts                # the checks your changed files can affect, file by file (--all: every one)
 tools/cloud-run packs|ports|convert|load|exposure   # sweeps and port game proofs on GitHub's runners
+wait-audit --since YYYY-MM-DD          # audit agent waits
 ```
 
 Use mmt for builds and game launches, never raw Gradle or `--no-daemon`: launches outside it outlive their command.
@@ -21,7 +22,7 @@ Use mmt for builds and game launches, never raw Gradle or `--no-daemon`: launche
 ## Rules
 
 - **Land proven commits directly on `main`.** Sub-threads work in isolated worktrees and push to a branch; once proven locally or on the VPS (`bun bench/run-tests.ts` + real-scope proof), the Lead fast-forwards or cherry-picks the verified commits straight onto `main` and pushes. `portable.yml` (`linux` + `windows`) and path-filtered `integration.yml`/`app.yml` verify every push to `main`. Use a PR only for outside contributors or large cross-cutting changes Jon wants to review first. Every commit's claims (tests pass, numbers) must match an actual run or receipt.
-- **Prove every change at the smallest real scope, in the game when that is what it changes.** `compute run --need cpu -- ./mmt <check> --focus <mod>` runs one mod plus its dependencies off Jon's PC (VPS, Boat or an idle PC) and shuts it down after; a headless server when the metric is server-side. Ports: `bench/exposure.py jars --type/--mods` (what moved against main's row) and `mmt start-check` on the ported jars; a real-mod Port check of a branch is started by hand (`gh workflow run port-check.yml --ref BRANCH`). Time A/B runs interleaved on one machine, never on cloud runners (software graphics). "Not tested" is never a PR result.
+- **Prove the smallest real scope, in-game when changing game behavior.** Ports start with `bun bench/exposure-ab.ts` for pinned A/B and `bun bench/inspect-port.ts` for signatures, blockers and receipts. Run `mmt start-check` on the changed jars ([exact loop](bench/README.md#porting-loop)). For game proof, `compute run --need cpu -- ./mmt <check> --focus <mod>` runs one mod plus dependencies. Run the branch Port check by hand with `gh workflow run port-check.yml --ref BRANCH`. Time A/B runs interleaved on one machine.
 - **Sweeps go to the cloud** (all packs, the whole port corpus, every convert, the jar scoreboard): `tools/cloud-run ...`; results land in `.runs/cloud/`. The scoreboard also runs with each release.
 - **A test proves something users depend on,** fails on a wrong answer (vary inputs; change cached inputs mid-run). Delete tests that can't fail. A new check is added to `bench/run-tests.ts`, nowhere else; repo runners and tools are Bun + TypeScript (no new `.py` glue).
 - **No runtime AI calls doing the agent's job; never learn from other mod creators' ports.**

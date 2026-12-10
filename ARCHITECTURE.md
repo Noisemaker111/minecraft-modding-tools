@@ -26,6 +26,10 @@ size: there is no line limit anywhere.
 
 ## The porter: `tools/port`
 
+Start with `bun bench/inspect-port.ts` for blocker refs, declaring owners, signatures, bytecode and receipt logs. Pass the
+GameDiff map with `--route` to use its loader builds. Use `bun bench/exposure-ab.ts` to prove a change on a pinned pair
+and mod set. The [porting loop](bench/README.md#porting-loop) has the commands.
+
 Everything under `tools/port` is one program, compiled together. Two functions list it, and nothing else may:
 `port_tools.sources()` (bench/port_tools.py) for the checks and the scoreboard, `JavaTools.portSources` for mmt.
 

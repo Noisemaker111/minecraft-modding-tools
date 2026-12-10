@@ -45,5 +45,8 @@ nest it.
   like the rest. Before reaching for one, the port copies the newer game's own code for a method the older game lacks
   where that code uses only what the older game has (`JarPort.copyNewer`), so a stand-in is only needed where it does not
   (a new class, field or state); a member with no honest older form stays a break.
-- **Check:** `python bench/exposure.py jars --loader neoforge --from FROM --to TO` (the mods it frees link), then
-  `python bench/exposure.py load ...` (they start on a real server).
+- **Forward ports:** `copyOlder` already carries dropped methods whose bodies use APIs the new game still has. Add stand-ins
+  for general APIs that need a new implementation. Tests run together under `TestMains`, so throw `AssertionError` on failure.
+- **Check:** Follow the [pinned porting loop](../../bench/README.md#porting-loop). Inspect the blocker with `bun bench/inspect-port.ts`,
+  prove the affected slugs with `bun bench/exposure-ab.ts`, then run `mmt start-check` on the ported jars and read its receipt
+  with `bun bench/inspect-port.ts receipt`.
