@@ -2,21 +2,30 @@
 
 Keep current work and decisions here. Link evidence and remove items when they land or are acknowledged.
 
-## Speed Redesign (priority — running)
+## Active (Speed Round 2 + Wave 3B)
 
-- **100x Speed Redesign (Neon)** ([Speed Redesign: 100x faster MMT tests, JarPort, A/B, CLI & start-check (Neon)](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Aa59ac7d8-eabc-4291-980d-b7e617e82e49%3Adelegate-task%3Ammt-speed-100x-neon), local worktree, Gemini 4 Neon high): profiles every stage (`JarPort`/A-B, `Bootstrap.java` CLI, `start-check`, `dev test`), creates a speed ledger with physical floors and permanent JSONL timing, and redesigns the biggest CPU-second and wall-time bottlenecks away (VPS hit load avg `42.9` during Wave 3A: 4× `JarPort -Xmx10g` @ 128–249% CPU + 6× `start-check` JVMs + 4× `Bootstrap.java` compiles).
+- **Speed Redesign Round 2 (Neon)** ([Speed Redesign Round 2](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3A5b6efbed-2f15-4cfb-8114-e3d79910ef81%3Adelegate-task%3Ammt-speed-r2-neon), local worktree, Gemini 4 Neon high): intra-jar parallelism on mega-jars (`cobblemon` 29–36 s tail → <10 s), compact binary release snapshot (`releases read` 3.2 s → ~0.15 s), `JarPort` `rewrite`/`plan` CPU-second cut (368–440 → <180 CPU-s), and `bench/run-tests.ts` stand-in affected-test mapping (`178 s → ~10 s`) + `bun-tests` fixture speedup. Ledger: [PERF.md](PERF.md).
+- **Hop `1.20.4→1.20.5`** ([Wave 3B: Hop 1.20.4 -> 1.20.5](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:1c48ee1c83c1bc3b9508f9ee2654c04b393a2f7ed771fd21d8bd3ab05febce87), `dev-box`, GPT-6.2 Sol high): Fabric `59/150`, NeoForge `53/150` (#1 blocked hop, running on Round 1 speedup).
+- **Hop `1.21.1→1.21.2`** ([Wave 3B: Hop 1.21.1 -> 1.21.2](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:38e3afea95cd7e6ec1f90bd8e41b31f8636affc5fab601fa7a7984f1f061a662), `dev-box`, GPT-6.2 Sol high): Fabric `63/149`, NeoForge `68/149` (NeoForge any-version base, running on shared `Registry.register` + NightConfig + Round 1 speedup).
+- **Hop `1.19.2→1.19.3`** ([Wave 3B: Hop 1.19.2 -> 1.19.3](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:bb139bb99014fedcbc51841ac1dde3c1a0ab672a7b4d76ac98759b53f9b27d57), `dev-box`, GPT-6.2 Sol high): Fabric `66/150` (#1 older Fabric blocked hop).
 
-## Wave 3B (held until Speed Redesign lands)
+## Queued next (after Speed Round 2 lands)
 
-- `1.20.4→1.20.5` (Fabric `59/150`, NeoForge `53/150` — #1 blocked hop; cancelled stalled Opus slot so `dev-box` stays quiet for Speed Redesign benchmarks), `1.21.1→1.21.2` (Fabric `63/149`, NeoForge `68/149` — unblocked now that `Registry.register` is shared), `1.19.2→1.19.3` (Fabric `66/150`), `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
-- Engine Rail follow-ups surfaced by Wave 3A:
+- **Engine Rail 3B** (held briefly so Speed Round 2 has exclusive ownership of `tools/port/jar/JarPort.java`):
   - Universal-jar NeoForge access-grant bug (confirmed independently on `1.21.8→1.21.9` and `1.21.5→1.21.6`): `JarPort.portOnce` checks `fmj == null` instead of `--loader neoforge`, writing grants to `*.accesswidener` instead of `META-INF/accesstransformer.cfg` when a dual-loader jar also carries `fabric.mod.json` (crashes NeoForge `collective` on first world tick; test copy with grants in AT passed server + client, and forced `1.21.6` `Screen.renderBlurredBackground` into `.fabric/`).
   - MixinExtras `@Definition.field` refmap erasure: porting Fabric jars leaves Mojang names in `@Definition(field=...)` while emptying `*.refmap.json`, breaking Fabric `sound` (`CreativeModeInventoryScreen.slotClicked` `CLONE` expression) at runtime.
   - Cross-owner Mixin retargeting on `26.1.2→26.2`: `Minecraft.setScreen`/`setOverlay` → `Gui.setScreen`/`setOverlay` (holds 22 Fabric + 14 NeoForge mods incl. `cubes-without-borders` 19/21 any-version) and `StructureProcessorType`/`StructureProcessor.codec()` MapCodec registry dispatch (holds 10 NeoForge mods incl. YUNG's 19/21 any-version mods).
   - `ServerStatusPinger$1.<init>` unflagged client Mixin constructor signature change (blocks `no-chat-reports` 1.20.2 client), `Screen.renderBackground` `INVOKESPECIAL` super-call bridge (5 jars), `RecipeSerializer.codec()`/`fromNetwork()` (11 jars), `ScreenMouseEvents` SAM parameter unpacking (3 Fabric mods), and `StandinClasses` old-type return descriptor mapping for moved FML `SecureJar` (`cpw.mods.jarhandling` → `net.neoforged.fml.classloading`).
+- Remaining Wave 3C hops: `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
 - Bridge mirrors and canonical version layers remain open. Use [roadmap steps](../coverage/roadmap/) for the other goals.
 
 ## Evidence
+
+- **Speed Redesign Round 1** landed on `main` (`23278cf4`..`b1ca03a4`; full floor/experiment ledger in [PERF.md](PERF.md); verified on `main`: `4/4` `jar-port`/`bun-tests`/`copies`/`port-preflight` in **10 s**, `68/68` `jar-port` in **5.6 s**, `228/228` `test_exposure.py`, `test_quick_jvm.py`, `614/614` `self-test`, 150/150 exact `fabric:1.21.1:1.21.2` verdict parity, `-62` copied lines):
+  - CLI `Bootstrap` cold: `6.14 s` (20–32 s busy VPS) / `28.45 CPU-s` → **`0.14 s` / `0.14 CPU-s`** (**44× wall, 200× CPU**); warm `0.61 s` → **`0.14 s`** (**4.4× wall, 13× CPU**).
+  - `JarPort --report-only` (150 jars, 8w): `116.3 s` / `765.6 CPU-s` / `7.1 GB` → **`32.0–38.7 s` / `368.6–440.6 CPU-s` / `4.7–4.9 GB`** (**3.0–3.6× wall, 1.7–2.1× CPU, -2.3 GB RAM**).
+  - `start-check` non-game overhead: `5.1 s` → **`0.85 s`** (**6.0×**; `static-checks` **23.4×**, `modrinth-sides` **216×**).
+  - `mmt dev test`: `bun-tests` `27.2 s` → **`6.86–9 s`** (**3–4×**); `jar-port` `19.4 s` → **`5.17–10 s`** (**2–3.75×**). Permanent JSONL stage timing via `./mmt dev perf`.
 
 - Wave 3A landed on `main` so far (`+16` direct-hop links + **4/4 `→ 26.3` regression recovered**, 0 regressions):
   - **Engine Rail** (`2dac92c1`..`06a78bec`, 68/68 `jar-port` on Linux + Windows, `copies` green):
