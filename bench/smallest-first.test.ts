@@ -21,13 +21,10 @@ import {
   ROOT,
   split,
   updateEntrySize,
-  version,
   wideJobs,
   WORKFLOWS,
   type Workflow,
 } from "./smallest-first.ts";
-
-const PYTHON_EXE = process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3");
 
 function allWorkflows(): Map<string, Workflow> {
   const out = new Map<string, Workflow>();
@@ -42,18 +39,6 @@ function wfRunning(script: string): Workflow {
     on: { workflow_dispatch: {} },
     jobs: { summary: { steps: [{ run: script }] } },
   };
-}
-
-let cachedUpdates: string[] | null = null;
-function realUpdates(): string[] {
-  if (cachedUpdates) return cachedUpdates;
-  const done = Bun.spawnSync([PYTHON_EXE, join(ROOT, "bench", "exposure.py"), "updates"], {
-    cwd: ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expect(done.exitCode).toBe(0);
-  return (cachedUpdates = JSON.parse(done.stdout.toString()) as string[]);
 }
 
 test("every workflow YAML parses cleanly and every wide matrix waits on its smallest-first job with valid imports", () => {
@@ -129,12 +114,13 @@ test("orderProblems catches missing canary, drifted steps, drifted env, missing 
   expect(orderProblems(prOnly)).toEqual([]);
 });
 
-test("cache keys pass for every real exposure and load entry, and reject commas, >512 chars, and step outputs", () => {
+test("cache keys pass for both loaders and batched updates, and reject commas, >512 chars, and step outputs", () => {
   const exposure = loadWorkflow(join(WORKFLOWS, "cloud-exposure.yml"));
   const load = loadWorkflow(join(WORKFLOWS, "cloud-load.yml"));
-  const updates = realUpdates();
+  // Each workflow's plan checks every actual matrix entry when dispatched. Exercise both matrix
+  // shapes here without evaluating the full sweep's port costs just to obtain input strings.
+  const updates = ["fabric:1.20.1:1.21,1.21.1", "neoforge:1.21.1:1.21.2", "fabric:1.21.1:1.21.2"];
 
-  expect(updates.length).toBeGreaterThan(50);
   expect(keyProblems(exposure, exposureEntries(updates))).toEqual([]);
   expect(keyProblems(load, ["fabric:1.21.1:1.21.2", "neoforge:1.21.1:1.21.2"])).toEqual([]);
 
@@ -183,7 +169,7 @@ test("cache keys pass for every real exposure and load entry, and reject commas,
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 test("entryPointProblems catches broken Python and Bun/TS scripts and imports before any job starts", () => {
   const real = `python -c "import sys; sys.path.insert(0, 'bench'); from portboard.gameload import load_plan; print(load_plan)"`;
@@ -216,14 +202,10 @@ test("entryPointProblems catches broken Python and Bun/TS scripts and imports be
 });
 
 test("split picks the smallest canary first, fans out remaining items without duplication, and skips matrix on single-item runs", () => {
-  const updates = realUpdates();
+  const updates = ["neoforge:1.21.1:26.3", "fabric:1.20.1:1.21,1.21.1", "fabric:1.21.1:1.21.2"];
   const [first, rest] = split(updates, updateEntrySize);
-  expect(rest).not.toContain(first);
-  expect(rest.length).toBe(updates.length - 1);
-  const [loader, frm, to] = first.split(":");
-  expect(loader).toBe("fabric");
-  expect(to).not.toContain(",");
-  expect(version(frm).slice(0, 2)).toEqual(version(to).slice(0, 2));
+  expect(first).toBe(updates[2]);
+  expect(rest).toEqual(updates.slice(0, 2));
 
   // Jump vs same-family update; multi-target batch vs single-target update.
   expect(split(["neoforge:1.21.1:26.3", "neoforge:1.21.1:1.21.2"], updateEntrySize)[0]).toBe("neoforge:1.21.1:1.21.2");

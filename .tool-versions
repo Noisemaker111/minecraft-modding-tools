@@ -1,0 +1,4 @@
+# Toolchain for the MMT offline checks and the Minecraft porter.
+java temurin-25.0.5.1+2.0.LTS
+bun 1.4.5
+python 3.12
