@@ -165,9 +165,9 @@ final class JarPortBackTest {
         JarPortTest.expect(trace.equals("a:b;10;15;6"),
             "the ported mod runs 2.0's code on 1.0: a private helper, an instance method, a lambda and a super call: " + trace);
 
-        // A port forward copies nothing: a method the newer release dropped is the old API, which stand-ins answer.
+        // A port forward copies only for the calls its own port left unlinked (JarPortForwardCopyTest), never up front.
         JarPort forward = new JarPort(b, a, map);
-        JarPortTest.expect(forward.newerCode.copyNewer(new HashMap<>(files), "forward.jar").isEmpty(), "a port forward copies nothing");
+        JarPortTest.expect(forward.newerCode.copy(new HashMap<>(files), "forward.jar", null).isEmpty(), "a port forward copies nothing up front");
         JarPortTest.finish("JarPortBackTest");
     }
 

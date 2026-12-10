@@ -959,6 +959,14 @@ public final class JarPort {
 
     /** The port of a jar as its files (JarEntries.Unpacked), which it leaves as they are. */
     JarEntries.Unpacked port(JarEntries.Unpacked jar, String name, List<Map<String, Object>> results, Set<String> grants) throws IOException {
+        if (compareVersions(a.version, b.version) < 0) {
+            return newerCode.portForward(jar, name, results, grants);
+        }
+        return portOnce(jar, name, results, grants, null);
+    }
+
+    /** One port of a jar; olderCopies: on a port forward, the calls (a's names) to copy a's own code for (NewerCode.copy). */
+    JarEntries.Unpacked portOnce(JarEntries.Unpacked jar, String name, List<Map<String, Object>> results, Set<String> grants, Set<String> olderCopies) throws IOException {
         Map<String, Long> times = new HashMap<>(jar.times());
         Map<String, byte[]> entries = new LinkedHashMap<>(jar.files());
         String renamed = null;
@@ -972,7 +980,7 @@ public final class JarPort {
         Map<String, String> notLoaded = bundledMods.notLoaded(entries, name);
         Set<String> nested = JarEntries.nested(entries);
         nested.removeAll(notLoaded.keySet());
-        List<String> copied = newerCode.copyNewer(entries, name);
+        List<String> copied = newerCode.copy(entries, name, olderCopies);
         boolean outermost = grants == null;
         if (outermost) {
             standIn.typesUsed = false;
@@ -991,7 +999,7 @@ public final class JarPort {
         }
         notLoaded.forEach((n, why) -> mod.skipped.add(n + ": " + why));
         if (!copied.isEmpty()) {
-            mod.change("newer game code copied for: " + copied);
+            mod.change((olderCopies == null ? "newer" : "older") + " game code copied for: " + copied);
         }
         mod.widened.addAll(grants);
         boolean judged = data(mod, entries);

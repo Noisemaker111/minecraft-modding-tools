@@ -1,23 +1,40 @@
 import java.util.*;
 import org.objectweb.asm.*;
 
-/** One jar's copies of the newer game's methods (copyNewer): which methods can be copied, the copies, and the calls moved to them. */
+/**
+ * One jar's copies of the game methods the release ported to lacks, from the release ported from (NewerCode.copy): which
+ * methods can be copied, the copies, and the calls moved to them.
+ */
 final class Copier {
     final JarPort port;
 
-    final GameCode code;
+    final java.util.function.Supplier<GameCode> codeOf;
+    GameCode code;
+    boolean codeRead;
     final Map<String, GameDiff.RawCls> own;
     final String home;
+    final Set<String> only; // a port forward: the calls (owner.name+desc, a's names) the port left unlinked; null: every call b lacks
+    Map<String, List<String>> subclasses; // a's classes by the classes they extend or implement, read when first asked
     final Map<String, String[]> copies = new LinkedHashMap<>(); // decl.name+desc (a's names) -> {copy class, copy name, copy desc}
     final Set<String> refused = new HashSet<>();
     final Set<String> called = new TreeSet<>(); // the copied methods the jar's own classes call
     final Map<String, Set<String>> names = new HashMap<>(); // copy class -> name+desc taken
 
-    Copier(JarPort port, GameCode code, Map<String, GameDiff.RawCls> own, String home) {
+    Copier(JarPort port, java.util.function.Supplier<GameCode> codeOf, Map<String, GameDiff.RawCls> own, String home, Set<String> only) {
         this.port = port;
-        this.code = code;
+        this.codeOf = codeOf;
         this.own = own;
         this.home = home;
+        this.only = only;
+    }
+
+    /** a's code, read when a method is first asked whether it can be copied (most jars call nothing b lacks); null when unreadable. */
+    GameCode code() {
+        if (!codeRead) {
+            codeRead = true;
+            code = codeOf.get();
+        }
+        return code;
     }
 
     /** One of the jar's classes with its calls (and method references) to the newer game's methods pointed at their copies, or null when it calls none. */
@@ -79,8 +96,13 @@ final class Copier {
             game = rc.sup;
         }
         GameDiff.Cls decl = Exposure.declaring(port.a, game, 'm', name, desc);
-        if (decl == null || decl.library || decl.loader || !GameDiff.gameClass(decl.name) || port.newerCode.handled(game, name, desc) || port.newerCode.handled(decl.name, name, desc)
-            || Exposure.declaring(port.b, port.cls(game), 'm', name, port.desc(desc)) != null || Exposure.declaring(port.b, port.cls(decl.name), 'm', name, port.desc(desc)) != null) {
+        if (decl == null || decl.library || decl.loader || !GameDiff.gameClass(decl.name)) {
+            return null;
+        }
+        if (only != null && !only.contains(game + "." + name + desc) && !only.contains(decl.name + "." + name + desc)) {
+            return null; // a port forward copies only for what nothing else of the port answers
+        }
+        if (port.newerCode.handled(game, name, desc) || port.newerCode.handled(decl.name, name, desc) || inB(game, name, desc) || inB(decl.name, name, desc)) {
             return null;
         }
         for (GameDiff.RawCls rc : op == Opcodes.INVOKESPECIAL || op == Opcodes.INVOKESTATIC ? List.<GameDiff.RawCls>of() : own.values()) {
@@ -97,6 +119,67 @@ final class Copier {
         }
         called.add(key);
         return copies.get(key);
+    }
+
+    /**
+     * Whether b has a's method owner.name+desc: under its own name, or where the route moves it (a rename the port
+     * follows, which the copy would only shadow).
+     */
+    boolean inB(String owner, String name, String desc) {
+        if (Exposure.declaring(port.b, port.cls(owner), 'm', name, port.desc(desc)) != null) {
+            return true;
+        }
+        String[] moved = port.route.method(owner, name, desc);
+        return Exposure.declaring(port.b, moved[0], 'm', moved[1], moved[2]) != null;
+    }
+
+    /** Whether b has a's field owner.name with the type it had (carried into b's names), under its name or where the route moves it. */
+    boolean fieldInB(String owner, String name, String desc) {
+        String now = port.desc(desc);
+        GameDiff.Cls holder = Exposure.declaring(port.b, port.cls(owner), 'f', name, null);
+        if (holder != null && holder.fields.get(name).desc.equals(now)) {
+            return true;
+        }
+        String[] moved = port.route.field(owner, name);
+        GameDiff.Cls there = Exposure.declaring(port.b, moved[0], 'f', moved[1], null);
+        return there != null && there.fields.get(moved[1]).desc.equals(now);
+    }
+
+    /**
+     * Whether a class of a's other than decl declares a's instance method decl.name+desc again: a copy is decl's own code,
+     * run whatever the receiver is, so where the game overrides the method the copy would answer for the override wrongly.
+     */
+    boolean overriddenInGame(String decl, String name, String desc) {
+        GameDiff.Cls c = port.a.classes.get(decl);
+        GameDiff.Meth m = c == null ? null : c.methods.get(name + desc);
+        if (m == null || m.isStatic() || (m.flags & (Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL)) != 0 || (c.flags & Opcodes.ACC_FINAL) != 0) {
+            return false;
+        }
+        if (subclasses == null) {
+            subclasses = new HashMap<>();
+            for (GameDiff.Cls k : port.a.classes.values()) {
+                if (k.sup != null) {
+                    subclasses.computeIfAbsent(k.sup, x -> new ArrayList<>()).add(k.name);
+                }
+                for (String i : k.ifaces) {
+                    subclasses.computeIfAbsent(i, x -> new ArrayList<>()).add(k.name);
+                }
+            }
+        }
+        Deque<String> todo = new ArrayDeque<>(subclasses.getOrDefault(decl, List.of()));
+        Set<String> seen = new HashSet<>();
+        while (!todo.isEmpty()) {
+            String x = todo.pop();
+            if (!seen.add(x)) {
+                continue;
+            }
+            GameDiff.Cls k = port.a.classes.get(x);
+            if (k != null && k.methods.containsKey(name + desc)) {
+                return true;
+            }
+            todo.addAll(subclasses.getOrDefault(x, List.of()));
+        }
+        return false;
     }
 
     /** Whether c (the jar's or a's class) is decl or extends it. */
@@ -123,9 +206,10 @@ final class Copier {
     }
 
     /**
-     * Whether a's method decl.name+desc (a's names) can be copied: it has code, and every class, field and method it
-     * uses is in b, is answered by the port (a route, rule or stand-in, which ports the copy as the jar's code), or
-     * is another method of a that can be copied. Each copyable method gets its copy's place in copies.
+     * Whether a's method decl.name+desc (a's names) can be copied: it has code, no other class of a's overrides it, its
+     * receiver's class is in b, and every class, field and method it uses is in b, is answered by the port (a route,
+     * rule or stand-in, which ports the copy as the jar's code), or is another method of a that can be copied. Each
+     * copyable method gets its copy's place in copies.
      */
     boolean copyable(String decl, String name, String desc, Set<String> closure) {
         String key = decl + "." + name + desc;
@@ -133,6 +217,11 @@ final class Copier {
             return true;
         }
         if (refused.contains(key)) {
+            return false;
+        }
+        GameCode code = code();
+        if (code == null || overriddenInGame(decl, name, desc)) {
+            refused.add(key);
             return false;
         }
         String jar = code.toJar.getOrDefault(decl, decl);
@@ -181,7 +270,7 @@ final class Copier {
                             ok[0] = false; // a super call, which only the class itself can make
                             return;
                         }
-                        if (Exposure.declaring(port.b, port.cls(mo), 'm', mn, port.desc(md)) != null || port.newerCode.handled(mo, mn, md) || port.newerCode.handled(md0, mn, md)) {
+                        if (inB(mo, mn, md) || port.newerCode.handled(mo, mn, md) || port.newerCode.handled(md0, mn, md)) {
                             return;
                         }
                         if (mn.startsWith("<")) {
@@ -204,8 +293,7 @@ final class Copier {
                             ok[0] &= port.a.classes.get(mo) == null || Exposure.declaring(port.b, mo, 'f', mn, null) != null;
                             return;
                         }
-                        GameDiff.Cls holder = Exposure.declaring(port.b, port.cls(mo), 'f', mn, null);
-                        ok[0] &= holder != null && holder.fields.get(mn).desc.equals(port.desc(md)) || port.newerCode.handled(mo, mn, "");
+                        ok[0] &= fieldInB(mo, mn, md) || port.newerCode.handled(mo, mn, "");
                     }
 
                     @Override
@@ -258,7 +346,8 @@ final class Copier {
                 };
             }
         }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        boolean all = ok[0];
+        // A copy takes an instance method's receiver as its first parameter, of a class b must have.
+        boolean all = ok[0] && (!instance[0] || present(Type.getObjectType(decl)));
         for (String[] c : calls) {
             all = all && port.a.classes.containsKey(c[0]) && !port.a.classes.get(c[0]).library && copyable(c[0], c[1], c[2], closure);
         }
@@ -311,6 +400,7 @@ final class Copier {
             String[] to = e.getValue();
             int dot = key.indexOf('.');
             String decl = key.substring(0, dot), member = key.substring(dot + 1);
+            GameCode code = code();
             String jar = code.toJar.getOrDefault(decl, decl);
             byte[] bytes = code.bytes.apply(jar);
             ClassWriter cw = classes.computeIfAbsent(to[0], place -> {
@@ -398,7 +488,7 @@ final class Copier {
 
     /** A descriptor in a's Mojang names written in its jar's names, for asking the mappings about it. */
     String mapDescToJar(String d) {
-        return JarPort.mapDesc(d, code.toJar);
+        return JarPort.mapDesc(d, code().toJar);
     }
 
     /** The copy of a's method owner.name+desc (Mojang names), or null when it is not copied. */
