@@ -17,6 +17,8 @@ Recording, so no one edits those files by hand:
 
 The porting scoreboard:
 
+- `bun bench/exposure-ab.ts --base origin/main --pairs fabric:1.21.1:1.21.2,neoforge:1.21.1:1.21.2 [--mods SLUG,...] [--type TEXT] [--json]` runs `bench/exposure.py jars` on a temporary detached worktree for `--base` and on HEAD (or diffs two saved `jars` JSONs with `--before FILE --after FILE`), printing a per-pair A/B table of linking mods, data-clean counts, broken-ref deltas, newly linked mods, regressed mods (exiting 1 on regressions), and top unblocked/remaining blockers. `bun test bench/exposure-ab.test.ts` checks it.
+- `python bench/exposure.py compare BEFORE.json AFTER.json` diffs two `all` tables, two `jars` summaries, or two `load`/`start-check` summaries.
 - `python bench/port_board.py` ports every pinned mod in `bench/port-cases.json` from a clean checkout with `mmt port --fix`, and shows each against what is recorded and against the last run, then the errors still left grouped by the game update that caused them. `--only ID`, `--changed` (only the cases a rule this branch changed crosses: the local check before merge), `--list`, `--record`, and `--mmt PATH` to test another worktree's mmt. Clones and results live in `.runs/port-board/`.
 - In the cloud, one runner per case: `tools/cloud-run ports [-f cases=ID,ID]` (`.github/workflows/cloud-ports.yml`).
 
