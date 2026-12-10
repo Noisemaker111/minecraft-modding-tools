@@ -57,6 +57,9 @@ final class JarPortBackTest {
             public int value() {
                 return text.length();
             }
+            public int scaled(String by) {
+                return text.length() * by.length();
+            }
         }
         """;
 
@@ -119,7 +122,10 @@ final class JarPortBackTest {
         GameDiff.Snap b = GameDiff.read("1.0", new ArrayList<>(older.values()), null, null);
         b.loaderVersion = "1.0.1";
         Path map = scratch.resolve("route.json");
-        Files.writeString(map, "{}");
+        // A route to a method the older release has whose parameters the call's do not fit links nothing: twice() is still copied.
+        Files.writeString(map, """
+            {"methods": [{"owner": "net.minecraft.c5.Loc", "from": "twice", "desc": "()I", "to": "scaled", "newDesc": "(Ljava/lang/String;)I"}]}
+            """);
         JarPort port = new JarPort(a, b, map);
         port.oldCode = new GameCode(newer::get, null, newer);
         port.newCode = new GameCode(older::get, null, older);
@@ -165,9 +171,9 @@ final class JarPortBackTest {
         JarPortTest.expect(trace.equals("a:b;10;15;6"),
             "the ported mod runs 2.0's code on 1.0: a private helper, an instance method, a lambda and a super call: " + trace);
 
-        // A port forward copies nothing: a method the newer release dropped is the old API, which stand-ins answer.
+        // A port forward copies only for the calls its own port left unlinked (JarPortForwardCopyTest), never up front.
         JarPort forward = new JarPort(b, a, map);
-        JarPortTest.expect(forward.newerCode.copyNewer(new HashMap<>(files), "forward.jar").isEmpty(), "a port forward copies nothing");
+        JarPortTest.expect(forward.newerCode.copy(new HashMap<>(files), "forward.jar", null).isEmpty(), "a port forward copies nothing up front");
         JarPortTest.finish("JarPortBackTest");
     }
 
