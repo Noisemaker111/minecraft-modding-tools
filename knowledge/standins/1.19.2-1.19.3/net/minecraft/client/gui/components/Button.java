@@ -21,12 +21,14 @@ import net.minecraft.network.chat.Component;
 public class Button extends net.minecraft.client.gui.components.Button {
 
     public interface OnTooltip {
+        OnTooltip NONE = (button, pose, mouseX, mouseY) -> {};
+
         void onTooltip(net.minecraft.client.gui.components.Button button, PoseStack pose, int mouseX, int mouseY);
 
         default void narrateTooltip(Consumer<Component> narration) {}
     }
 
-    public static final OnTooltip NO_TOOLTIP = (button, pose, mouseX, mouseY) -> {};
+    public static final OnTooltip NO_TOOLTIP = OnTooltip.NONE;
     protected final OnTooltip onTooltip;
 
     public Button(int x, int y, int width, int height, Component message, OnPress onPress) {
