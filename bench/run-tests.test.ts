@@ -9,7 +9,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { affected, CHECKS, changedFiles, commandsOnly, everything, jarPortTests, namedPaths, QUICK, RUNNER, selfTestFromSource, suites } from "./run-tests.ts";
+import { affected, CHECKS, changedFiles, commandsOnly, everything, execute, jarPortTests, java, namedPaths, QUICK, RUNNER, selfTestFromSource, suites } from "./run-tests.ts";
 
 const names = Object.keys(CHECKS);
 const jarWide = names.filter((n) => CHECKS[n].jar && !CHECKS[n].reads);
@@ -148,4 +148,79 @@ test("a base that is not here gives no list (every check runs); one that is, the
   } finally {
     rmSync(repo, { recursive: true, force: true, maxRetries: 5 });
   }
+}, 30_000);
+
+// A failed check's block names its root cause first (mmt why, tools/cli/Why.java), above the raw end of its output, so
+// a 8 KB tail of Gradle or test chatter is not the first thing read; when why finds nothing or cannot run, the raw
+// output alone is shown. Each case is a real failing command of a shape the checks run: Bun, Python, Java.
+const noise = (n: number) => Array.from({ length: n }, (_, i) => `step ${i} of the build went fine`).join("\n");
+
+/** The failure block of a real failing command, split into its root-cause part and its raw-output part. */
+async function failed(argv: string[], javaExe?: string) {
+  const result = await execute("demo", { argv }, javaExe);
+  expect(result.ok).toBe(false);
+  const lines = result.line.split("\n");
+  expect(lines[0]).toStartWith("FAIL demo (");
+  const tail = result.line.indexOf("last output:\n");
+  return { block: result.line, header: lines[1], cause: tail < 0 ? "" : result.line.slice(0, tail), raw: tail < 0 ? result.line : result.line.slice(tail) };
+}
+
+function scratch(name: string, text: string): { dir: string; file: string } {
+  const dir = mkdtempSync(join(tmpdir(), "run-tests-why-"));
+  const file = join(dir, name);
+  writeFileSync(file, text);
+  return { dir, file };
+}
+
+test("a failed Bun check names its thrown error first, above the raw output", async () => {
+  const { dir, file } = scratch("fails.ts", `console.log(${JSON.stringify(noise(400))});\nthrow new Error("widget count was 3, wanted 4");\n`);
+  try {
+    const f = await failed([process.execPath, file]);
+    expect(f.header).toBe("root cause (mmt why):");
+    expect(f.cause.split("\n")[2]).toContain("widget count was 3, wanted 4");
+    expect(f.cause).not.toContain("step 0 of the build");
+    expect(f.raw).toContain("step 399 of the build went fine");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("a failed Python test names its exception and its own frame, not the noise before it", async () => {
+  const script = `print(${JSON.stringify(noise(200))})\ndef check_total():\n    raise AssertionError("total was 7, wanted 9")\ncheck_total()\n`;
+  const { dir, file } = scratch("test_total.py", script);
+  try {
+    const f = await failed([process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3"), file]);
+    expect(f.header).toBe("root cause (mmt why):");
+    expect(f.cause.split("\n")[2]).toContain("AssertionError: total was 7, wanted 9");
+    expect(f.cause).toMatch(/test_total\.py:3/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("a failed Java run names the last Caused by, the root, not the wrapper above it", async () => {
+  const source = "public class Boom { public static void main(String[] a) {\n" +
+    `  for (int i = 0; i < 100; i++) System.out.println("step " + i + " of the build went fine");\n` +
+    "  try { throw new IllegalStateException(\"registry froze before item 12\"); }\n" +
+    "  catch (Exception e) { throw new RuntimeException(\"setup failed\", e); }\n} }\n";
+  const { dir, file } = scratch("Boom.java", source);
+  try {
+    const f = await failed(java([file]));
+    expect(f.header).toBe("root cause (mmt why):");
+    const first = f.cause.split("\n")[2];
+    expect(first).toContain("IllegalStateException: registry froze before item 12");
+    expect(first).not.toContain("setup failed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("a failure why finds no error in, or a why that cannot run, shows the raw output alone", async () => {
+  const quiet = [process.execPath, "-e", `console.log("all good so far"); process.exit(3)`];
+  const none = await failed(quiet);
+  expect(none.block).not.toContain("root cause");
+  expect(none.header).toBe("all good so far");
+  const broken = await failed([process.execPath, "-e", `throw new Error("widget count was 3")`], join(tmpdir(), "no-such-java-here"));
+  expect(broken.block).not.toContain("root cause");
+  expect(broken.block).toContain("widget count was 3");
 }, 30_000);
