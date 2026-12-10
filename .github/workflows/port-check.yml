@@ -34,6 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      first: ${{ steps.plan.outputs.first }}
+      rest: ${{ steps.plan.outputs.rest }}
       jobs: ${{ steps.plan.outputs.jobs }}
       base: ${{ steps.plan.outputs.base }}
     steps:
@@ -41,6 +43,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
       - id: plan
         env:
           PORTS: ${{ inputs.ports }}
@@ -53,24 +56,25 @@ jobs:
           printf '%s' "${PORTS:+Port check: $PORTS}" > "$RUNNER_TEMP/body.md"
           python3 bench/exposure.py check-plan --changed "$RUNNER_TEMP/changed.txt" --body "$RUNNER_TEMP/body.md" --base "$base" > "$RUNNER_TEMP/plan.json"
           python3 -c "import json,sys; print('\n'.join(json.load(open(sys.argv[1]))['why']))" "$RUNNER_TEMP/plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "jobs=$(python3 -c "import json,sys; print(json.dumps(json.load(open(sys.argv[1]))['jobs']))" "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
+          bun bench/smallest-first.ts port-check "$RUNNER_TEMP/plan.json"
   port:
-    needs: plan
-    if: needs.plan.outputs.jobs != '[]'
+    # The plan's other ports, once port-first (the same steps on its smallest) passed: bench/smallest-first.ts.
+    needs: [plan, port-first]
+    if: needs.plan.outputs.rest != '[]'
     name: ${{ matrix.job.loader }} ${{ matrix.job.from }} -> ${{ matrix.job.to }} (${{ matrix.side }})
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+        job: ${{ fromJSON(needs.plan.outputs.rest) }}
         side: [branch, base]
     runs-on: ubuntu-latest
     timeout-minutes: 45  # the longest of its last 40 runs took 10 min: a hung port stops here, not at GitHub's 6 h
-    env:
+    env: &port-env
       LOADER: ${{ matrix.job.loader }}
       FROM: ${{ matrix.job.from }}
       TO: ${{ matrix.job.to }}
       MODS: ${{ matrix.job.mods }}
-    steps:
+    steps: &port-steps
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -98,10 +102,25 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 14
+  port-first:
+    needs: plan
+    if: needs.plan.outputs.first != '[]'
+    name: ${{ matrix.job.loader }} ${{ matrix.job.from }} -> ${{ matrix.job.to }} (${{ matrix.side }}, first)
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.first) }}
+        side: [branch, base]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env: *port-env
+    steps: *port-steps
   # Each port's verdict: the branch's summary against the base's, the same mods of the same pair.
   gate:
-    needs: [plan, port]
-    if: needs.plan.outputs.jobs != '[]'
+    needs: [plan, port-first, port]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.first != '[]'
+      && needs.port-first.result == 'success' && (needs.port.result == 'success' || needs.port.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

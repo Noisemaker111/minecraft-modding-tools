@@ -27,39 +27,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      mods: ${{ steps.plan.outputs.mods }}
+      first: ${{ steps.plan.outputs.first }}
+      rest: ${{ steps.plan.outputs.rest }}
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
       - id: plan
         env:
           MODS: ${{ inputs.mods }}
-        run: |
-          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, os
-          mods = [m["id"] for m in json.load(open("bench/convert-sweep/corpus.json", encoding="utf-8"))["mods"]]
-          wanted = [x.strip() for x in os.environ["MODS"].split(",") if x.strip()]
-          if wanted != ["all"]:
-              unknown = [x for x in wanted if x not in mods]
-              if unknown:
-                  raise SystemExit(f"No mod {unknown} in bench/convert-sweep/corpus.json; it has {mods}")
-              mods = wanted
-          print("mods=" + json.dumps(mods))
-          EOF
+        run: bun bench/smallest-first.ts convert "$MODS"
   convert:
-    needs: plan
+    # The plan's other mods, once convert-first (the same steps on its smallest) passed: bench/smallest-first.ts.
+    needs: [plan, convert-first]
+    if: needs.plan.outputs.rest != '[]'
     name: ${{ matrix.mod }}
     strategy:
       fail-fast: false
       max-parallel: 12
       matrix:
-        mod: ${{ fromJSON(needs.plan.outputs.mods) }}
+        mod: ${{ fromJSON(needs.plan.outputs.rest) }}
     runs-on: ubuntu-latest
     # Cold: the loaders' setup for both builds, two compiles, two client starts on software OpenGL.
     timeout-minutes: 90
-    env:
+    env: &convert-env
       MOD: ${{ matrix.mod }}
       LABEL: ${{ inputs.label }}
-    steps:
+    steps: &convert-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
@@ -98,9 +91,19 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
+  convert-first:
+    needs: plan
+    name: ${{ matrix.mod }} (first)
+    strategy:
+      matrix:
+        mod: ${{ fromJSON(needs.plan.outputs.first) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: *convert-env
+    steps: *convert-steps
   summary:
-    needs: convert
-    if: always() && needs.convert.result != 'skipped'
+    needs: [convert-first, convert]
+    if: always() && needs.convert-first.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
