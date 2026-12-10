@@ -16,6 +16,7 @@ final class JarPortFixesTest {
     public static void main(String[] args) throws Exception {
         Path scratch = Files.createDirectories(Path.of(args[0]));
         check(scratch);
+        changedTargets(scratch);
         JarPortTest.finish("JarPortFixesTest");
     }
 
@@ -404,6 +405,288 @@ final class JarPortFixesTest {
         m.visitEnd();
         w.visitEnd();
         return w.toByteArray();
+    }
+
+    static final String CIR = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;";
+
+    /**
+     * Mixin targets whose signature changed in ways an @Inject or @Redirect handler can follow, in release 2.0 of g4:
+     * Win.go(boolean) took an int as well; size() returned an int and now nothing; count() returned nothing and now an
+     * int; the constructor Win(Light) took an int as well. Each handler follows only where it means what it meant:
+     * one also naming a method no release has (written for another one), or one of the game's lambdas, which the
+     * snapshot leaves out; one into size() that set its value (a cancel, now with nothing to return), not one that read
+     * it; one into count() that cannot cancel, which would make count() return a value the mod never chose; one into the
+     * constructor named by name alone, taking its arguments; a @Redirect into size(), which takes the call's arguments,
+     * not size()'s result. The handlers are run on this JVM with Mixin's two callback classes.
+     */
+    static void changedTargets(Path scratch) throws Exception {
+        GameDiff.Snap a = new GameDiff.Snap("1.0"), b = new GameDiff.Snap("2.0");
+        b.loaderVersion = "2.0.1";
+        for (GameDiff.Snap s : List.of(a, b)) {
+            JarPortTest.snap(s, "g4/Light", 0, null);
+        }
+        JarPortTest.snap(a, "g4/Win", 0, null, "go(Z)V", "size()I", "count()V", "tick()V", "<init>(Lg4/Light;)V");
+        JarPortTest.snap(b, "g4/Win", 0, null, "go(ZI)V", "size()V", "count()I", "tick()V", "<init>(Lg4/Light;I)V");
+        Path map = scratch.resolve("route-changed.json");
+        Files.writeString(map, """
+            {"signatures": [{"owner": "g4.Win", "from": "go", "desc": "(Z)V", "to": "go", "newDesc": "(ZI)V"},
+                            {"owner": "g4.Win", "from": "size", "desc": "()I", "to": "size", "newDesc": "()V"},
+                            {"owner": "g4.Win", "from": "count", "desc": "()V", "to": "count", "newDesc": "()I"}]}
+            """);
+        JarPort port = new JarPort(a, b, map);
+        port.oldCode = new GameCode(Map.of("g4/Win", win4(true))::get, null);
+        port.newCode = new GameCode(Map.of("g4/Win", win4(false))::get, null);
+        List<Map<String, Object>> results = new ArrayList<>();
+        Map<String, byte[]> ported = JarPortTest.entries(port.port(JarPortTest.jar(Map.of("m4/WinMixin.class", winMixin4())), "changed.jar", results));
+        List<String> unlinked = Json.array(results.get(0).get("unlinked")).stream().map(String::valueOf).toList();
+        Map<String, String> mixin = strings(ported.get("m4/WinMixin.class"));
+        JarPortTest.expect("go(ZI)V goLater INVOKE Lg4/Win;tick()V".equals(mixin.get("onStale(" + CI + ")V")),
+            "a selector naming a method the old release lacks (written for another release) found nothing, so the handler follows the one that did: " + mixin);
+        JarPortTest.expect("go(ZI)V lambda$go$0()V INVOKE Lg4/Win;tick()V".equals(mixin.get("onLambda(" + CI + ")V")),
+            "a selector naming one of the game's lambdas, which both releases have, is read from their code: " + mixin);
+        JarPortTest.expect("size()V HEAD".equals(mixin.get("onSize(" + CI + ")V")) && mixin.containsKey("onSize$mmt(" + CIR + ")V"),
+            "a handler setting the value of a target that now returns nothing takes a CallbackInfo, its body a CallbackInfoReturnable: " + mixin);
+        JarPortTest.expect(mixin.get("onSizeRead(" + CIR + ")V").startsWith("size()I"),
+            "one that reads the value stays as written: " + mixin);
+        JarPortTest.expect("count()I HEAD".equals(mixin.get("onCount(" + CIR + ")V")) && mixin.get("onCountCancel(" + CI + ")V").startsWith("count()V"),
+            "a handler into a target that now returns a value takes a CallbackInfoReturnable, unless it may cancel: " + mixin);
+        JarPortTest.expect("<init>(Lg4/Light;I)V TAIL".equals(mixin.get("onInit(Lg4/Light;I" + CI + ")V")) && mixin.containsKey("onInit$mmt(Lg4/Light;" + CI + ")V"),
+            "a constructor named by name alone, whose arguments the handler takes, follows the new constructor: " + mixin);
+        JarPortTest.expect("size()V INVOKE Lg4/Win;tick()V".equals(mixin.get("redirectTick(Lg4/Win;)V")),
+            "a @Redirect into a method whose result changed follows it: it takes the call's arguments, not the result: " + mixin);
+        JarPortTest.expect(unlinked.equals(List.of("mixin target changed signature: g4.Win.count()V", "mixin target changed signature: g4.Win.size()I")),
+            "and only the two that cannot follow are reported: " + unlinked);
+
+        Map<String, byte[]> classes = new HashMap<>(callbacks());
+        classes.put("g4/Light", JarPortTest.real("g4/Light", "java/lang/Object", 0, new String[0], w -> { }));
+        classes.put("g4/Win", JarPortTest.real("g4/Win", "java/lang/Object", 0, new String[0], w -> { }));
+        classes.put("m4/WinMixin", ported.get("m4/WinMixin.class"));
+        ClassLoader loader = new ClassLoader(null) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                byte[] bytes = classes.get(name.replace('.', '/'));
+                return bytes == null ? Class.forName(name, false, ClassLoader.getPlatformClassLoader()) : defineClass(name, bytes, 0, bytes.length);
+            }
+        };
+        String trace;
+        try {
+            Class<?> info = loader.loadClass("org.spongepowered.asm.mixin.injection.callback.CallbackInfo");
+            Class<?> returnable = loader.loadClass("org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable");
+            Object m = loader.loadClass("m4.WinMixin").getConstructor().newInstance();
+            Object ci = info.getConstructor(String.class, boolean.class).newInstance("size", true);
+            var onSize = m.getClass().getDeclaredMethod("onSize", info);
+            onSize.setAccessible(true);
+            onSize.invoke(m, ci);
+            Object light = loader.loadClass("g4.Light").getConstructor().newInstance();
+            var onInit = m.getClass().getDeclaredMethod("onInit", light.getClass(), int.class, info);
+            onInit.setAccessible(true);
+            onInit.invoke(m, light, 3, info.getConstructor(String.class, boolean.class).newInstance("<init>", false));
+            var onCount = m.getClass().getDeclaredMethod("onCount", returnable);
+            onCount.setAccessible(true);
+            onCount.invoke(m, returnable.getConstructor(String.class, boolean.class).newInstance("count", false));
+            trace = "cancelled:" + info.getMethod("isCancelled").invoke(ci) + ";light:" + (m.getClass().getField("seen").get(null) == light);
+        } catch (ReflectiveOperationException | LinkageError failed) {
+            trace = "failed: " + (failed.getCause() == null ? failed : failed.getCause());
+        }
+        JarPortTest.expect(trace.equals("cancelled:true;light:true"),
+            "the body's setReturnValue cancels the new target, and the constructor's handler gets the Light it took: " + trace);
+    }
+
+    /** g4.Win's code in one release: go, size and count each call tick(), go once more in a lambda. */
+    static byte[] win4(boolean old) {
+        return JarPortTest.real("g4/Win", "java/lang/Object", 0, new String[0], w -> {
+            for (String[] m : old ? new String[][] { { "go", "(Z)V" }, { "size", "()I" }, { "count", "()V" } }
+                : new String[][] { { "go", "(ZI)V" }, { "size", "()V" }, { "count", "()I" } }) {
+                MethodVisitor v = w.visitMethod(Opcodes.ACC_PUBLIC, m[0], m[1], null, null);
+                v.visitCode();
+                v.visitVarInsn(Opcodes.ALOAD, 0);
+                v.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "g4/Win", "tick", "()V", false);
+                if (m[0].equals("go")) {
+                    Handle factory = new Handle(Opcodes.H_INVOKESTATIC, "java/lang/invoke/LambdaMetafactory", "metafactory",
+                        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;"
+                            + "Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;", false);
+                    v.visitVarInsn(Opcodes.ALOAD, 0);
+                    v.visitInvokeDynamicInsn("run", "(Lg4/Win;)Ljava/lang/Runnable;", factory,
+                        Type.getType("()V"), new Handle(Opcodes.H_INVOKESPECIAL, "g4/Win", "lambda$go$0", "()V", false), Type.getType("()V"));
+                    v.visitInsn(Opcodes.POP);
+                }
+                if (Type.getReturnType(m[1]) == Type.INT_TYPE) {
+                    v.visitInsn(Opcodes.ICONST_1);
+                }
+                v.visitInsn(Type.getReturnType(m[1]).getOpcode(Opcodes.IRETURN));
+                v.visitMaxs(0, 0);
+                v.visitEnd();
+            }
+            MethodVisitor lambda = w.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC, "lambda$go$0", "()V", null, null);
+            lambda.visitCode();
+            lambda.visitVarInsn(Opcodes.ALOAD, 0);
+            lambda.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "g4/Win", "tick", "()V", false);
+            lambda.visitInsn(Opcodes.RETURN);
+            lambda.visitMaxs(0, 0);
+            lambda.visitEnd();
+            MethodVisitor tick = w.visitMethod(Opcodes.ACC_PUBLIC, "tick", "()V", null, null);
+            tick.visitCode();
+            tick.visitInsn(Opcodes.RETURN);
+            tick.visitMaxs(0, 0);
+            tick.visitEnd();
+        });
+    }
+
+    /** m4.WinMixin, a @Mixin(g4.Win); seen holds what onInit's body was handed. */
+    static byte[] winMixin4() {
+        ClassWriter w = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        w.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "m4/WinMixin", null, "java/lang/Object", null);
+        AnnotationVisitor target = w.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", false);
+        AnnotationVisitor value = target.visitArray("value");
+        value.visit(null, Type.getObjectType("g4/Win"));
+        value.visitEnd();
+        target.visitEnd();
+        w.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "seen", "Ljava/lang/Object;", null, null).visitEnd();
+        MethodVisitor init = w.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(0, 0);
+        init.visitEnd();
+        injector(w, INJECT, "onStale", "(" + CI + ")V", new String[] { "go(Z)V", "goLater" }, "INVOKE", "Lg4/Win;tick()V", false, null);
+        injector(w, INJECT, "onLambda", "(" + CI + ")V", new String[] { "go(Z)V", "lambda$go$0()V" }, "INVOKE", "Lg4/Win;tick()V", false, null);
+        String returnable = CIR.substring(1, CIR.length() - 1);
+        injector(w, INJECT, "onSize", "(" + CIR + ")V", new String[] { "size()I" }, "HEAD", null, true, m -> {
+            m.visitVarInsn(Opcodes.ALOAD, 1);
+            m.visitInsn(Opcodes.ICONST_5);
+            m.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;", false);
+            m.visitMethodInsn(Opcodes.INVOKEVIRTUAL, returnable, "setReturnValue", "(Ljava/lang/Object;)V", false);
+        });
+        injector(w, INJECT, "onSizeRead", "(" + CIR + ")V", new String[] { "size()I" }, "HEAD", null, false, m -> {
+            m.visitVarInsn(Opcodes.ALOAD, 1);
+            m.visitMethodInsn(Opcodes.INVOKEVIRTUAL, returnable, "getReturnValue", "()Ljava/lang/Object;", false);
+            m.visitInsn(Opcodes.POP);
+        });
+        injector(w, INJECT, "onCount", "(" + CI + ")V", new String[] { "count()V" }, "HEAD", null, false, null);
+        injector(w, INJECT, "onCountCancel", "(" + CI + ")V", new String[] { "count()V" }, "HEAD", null, true, null);
+        injector(w, INJECT, "onInit", "(Lg4/Light;" + CI + ")V", new String[] { "<init>" }, "TAIL", null, false, m -> {
+            m.visitVarInsn(Opcodes.ALOAD, 1);
+            m.visitFieldInsn(Opcodes.PUTSTATIC, "m4/WinMixin", "seen", "Ljava/lang/Object;");
+        });
+        injector(w, "Lorg/spongepowered/asm/mixin/injection/Redirect;", "redirectTick", "(Lg4/Win;)V", new String[] { "size()I" }, "INVOKE", "Lg4/Win;tick()V", false, null);
+        w.visitEnd();
+        return w.toByteArray();
+    }
+
+    static void injector(ClassWriter w, String kind, String name, String desc, String[] methods, String at, String atTarget, boolean cancellable,
+        java.util.function.Consumer<MethodVisitor> body) {
+        MethodVisitor m = w.visitMethod(Opcodes.ACC_PRIVATE, name, desc, null, null);
+        AnnotationVisitor av = m.visitAnnotation(kind, false);
+        AnnotationVisitor selectors = av.visitArray("method");
+        for (String s : methods) {
+            selectors.visit(null, s);
+        }
+        selectors.visitEnd();
+        AnnotationVisitor ats = av.visitArray("at");
+        AnnotationVisitor point = ats.visitAnnotation(null, "Lorg/spongepowered/asm/mixin/injection/At;");
+        point.visit("value", at);
+        if (atTarget != null) {
+            point.visit("target", atTarget);
+        }
+        point.visitEnd();
+        ats.visitEnd();
+        if (cancellable) {
+            av.visit("cancellable", true);
+        }
+        av.visitEnd();
+        m.visitCode();
+        if (body != null) {
+            body.accept(m);
+        }
+        m.visitInsn(Opcodes.RETURN);
+        m.visitMaxs(0, 0);
+        m.visitEnd();
+    }
+
+    /** Mixin's CallbackInfo and CallbackInfoReturnable as far as handlers use them: a name, cancel, and a value. */
+    static Map<String, byte[]> callbacks() {
+        String info = CI.substring(1, CI.length() - 1), returnable = CIR.substring(1, CIR.length() - 1);
+        Map<String, byte[]> out = new HashMap<>();
+        for (String name : List.of(info, returnable)) {
+            ClassWriter w = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+            boolean base = name.equals(info);
+            w.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, base ? "java/lang/Object" : info, null);
+            if (base) {
+                w.visitField(Opcodes.ACC_PUBLIC, "id", "Ljava/lang/String;", null, null).visitEnd();
+                w.visitField(Opcodes.ACC_PUBLIC, "cancellable", "Z", null, null).visitEnd();
+                w.visitField(Opcodes.ACC_PUBLIC, "cancelled", "Z", null, null).visitEnd();
+            } else {
+                w.visitField(Opcodes.ACC_PUBLIC, "value", "Ljava/lang/Object;", null, null).visitEnd();
+            }
+            MethodVisitor init = w.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(Ljava/lang/String;Z)V", null, null);
+            init.visitCode();
+            init.visitVarInsn(Opcodes.ALOAD, 0);
+            if (base) {
+                init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+                init.visitVarInsn(Opcodes.ALOAD, 0);
+                init.visitVarInsn(Opcodes.ALOAD, 1);
+                init.visitFieldInsn(Opcodes.PUTFIELD, info, "id", "Ljava/lang/String;");
+                init.visitVarInsn(Opcodes.ALOAD, 0);
+                init.visitVarInsn(Opcodes.ILOAD, 2);
+                init.visitFieldInsn(Opcodes.PUTFIELD, info, "cancellable", "Z");
+            } else {
+                init.visitVarInsn(Opcodes.ALOAD, 1);
+                init.visitVarInsn(Opcodes.ILOAD, 2);
+                init.visitMethodInsn(Opcodes.INVOKESPECIAL, info, "<init>", "(Ljava/lang/String;Z)V", false);
+            }
+            init.visitInsn(Opcodes.RETURN);
+            init.visitMaxs(0, 0);
+            init.visitEnd();
+            if (base) {
+                getter(w, info, "getId", "id", "Ljava/lang/String;");
+                getter(w, info, "isCancellable", "cancellable", "Z");
+                getter(w, info, "isCancelled", "cancelled", "Z");
+                // cancel() throws where the callback may not cancel, as Mixin's does.
+                MethodVisitor cancel = w.visitMethod(Opcodes.ACC_PUBLIC, "cancel", "()V", null, null);
+                cancel.visitCode();
+                Label ok = new Label();
+                cancel.visitVarInsn(Opcodes.ALOAD, 0);
+                cancel.visitFieldInsn(Opcodes.GETFIELD, info, "cancellable", "Z");
+                cancel.visitJumpInsn(Opcodes.IFNE, ok);
+                cancel.visitTypeInsn(Opcodes.NEW, "java/lang/IllegalStateException");
+                cancel.visitInsn(Opcodes.DUP);
+                cancel.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/IllegalStateException", "<init>", "()V", false);
+                cancel.visitInsn(Opcodes.ATHROW);
+                cancel.visitLabel(ok);
+                cancel.visitVarInsn(Opcodes.ALOAD, 0);
+                cancel.visitInsn(Opcodes.ICONST_1);
+                cancel.visitFieldInsn(Opcodes.PUTFIELD, info, "cancelled", "Z");
+                cancel.visitInsn(Opcodes.RETURN);
+                cancel.visitMaxs(0, 0);
+                cancel.visitEnd();
+            } else {
+                getter(w, returnable, "getReturnValue", "value", "Ljava/lang/Object;");
+                MethodVisitor set = w.visitMethod(Opcodes.ACC_PUBLIC, "setReturnValue", "(Ljava/lang/Object;)V", null, null);
+                set.visitCode();
+                set.visitVarInsn(Opcodes.ALOAD, 0);
+                set.visitMethodInsn(Opcodes.INVOKEVIRTUAL, info, "cancel", "()V", false);
+                set.visitVarInsn(Opcodes.ALOAD, 0);
+                set.visitVarInsn(Opcodes.ALOAD, 1);
+                set.visitFieldInsn(Opcodes.PUTFIELD, returnable, "value", "Ljava/lang/Object;");
+                set.visitInsn(Opcodes.RETURN);
+                set.visitMaxs(0, 0);
+                set.visitEnd();
+            }
+            w.visitEnd();
+            out.put(name, w.toByteArray());
+        }
+        return out;
+    }
+
+    static void getter(ClassWriter w, String owner, String name, String field, String desc) {
+        MethodVisitor m = w.visitMethod(Opcodes.ACC_PUBLIC, name, "()" + desc, null, null);
+        m.visitCode();
+        m.visitVarInsn(Opcodes.ALOAD, 0);
+        m.visitFieldInsn(Opcodes.GETFIELD, owner, field, desc);
+        m.visitInsn(Type.getType(desc).getOpcode(Opcodes.IRETURN));
+        m.visitMaxs(0, 0);
+        m.visitEnd();
     }
 
     /** Each method (name+desc) of a class with its annotations' string values, space-separated. */

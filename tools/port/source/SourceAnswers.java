@@ -125,11 +125,7 @@ final class SourceAnswers {
         if (!ruleLoader.isEmpty() && !ruleLoader.equals(loader)) {
             return false;
         }
-        String[] range = jump.replaceAll("\\(.*", "").trim().split("\\s*->\\s*");
-        if (range.length != 2 || from.isEmpty() || to.isEmpty()) {
-            return true;
-        }
-        return JarPort.compareVersions(from, range[1]) < 0 && JarPort.compareVersions(to, range[0]) > 0;
+        return from.isEmpty() || to.isEmpty() || JarPort.covers(jump, from, to);
     }
 
     /**
@@ -155,6 +151,9 @@ final class SourceAnswers {
                 expr = FixExpr.fill(a.expr(), n);
             } catch (RuntimeException unreadable) {
                 continue;
+            }
+            if (FixExpr.cascades(expr)) {
+                continue; // x..m(args) is no Java expression: only a jar port writes it
             }
             if (port.ruleCode.answerLinks(expr, opDesc, !statik && !name.equals("<init>"))) {
                 return new String[] { expr, a.source() };

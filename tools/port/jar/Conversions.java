@@ -16,6 +16,18 @@ final class Conversions {
         Map.entry("JI", Opcodes.L2I), Map.entry("FD", Opcodes.F2D), Map.entry("DF", Opcodes.D2F), Map.entry("FI", Opcodes.F2I),
         Map.entry("DI", Opcodes.D2I));
 
+    /** A local of type t as a stack map frame names it. */
+    static Object frameType(Type t) {
+        return switch (t.getSort()) {
+            case Type.BOOLEAN, Type.CHAR, Type.BYTE, Type.SHORT, Type.INT -> Opcodes.INTEGER;
+            case Type.FLOAT -> Opcodes.FLOAT;
+            case Type.LONG -> Opcodes.LONG;
+            case Type.DOUBLE -> Opcodes.DOUBLE;
+            case Type.ARRAY -> t.getDescriptor();
+            default -> t.getInternalName();
+        };
+    }
+
     /** Each parameter's local slot in an instance method. */
     static int[] slots(Type[] params) {
         return slots(params, 1);

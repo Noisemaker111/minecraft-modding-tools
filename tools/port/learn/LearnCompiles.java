@@ -85,6 +85,12 @@ final class LearnCompiles {
             List<GameDiff.Meth> ctors = cls == null ? List.of() : cls.methods.values().stream().filter(m -> m.name.equals("<init>")).toList();
             return called(ctors, made.args(), types) == null ? null : "L" + k + ";";
         }
+        if (n instanceof FixExpr.Then t) {
+            String on = typeIn(t.target(), types);
+            boolean made = on != null && on.startsWith("L") && called(learner.learnByTypes.instanceMethods(on.substring(1, on.length() - 1)).stream()
+                .filter(m -> m.name.equals(t.name())).toList(), t.args(), types) != null;
+            return made ? on : null;
+        }
         if (n instanceof FixExpr.Invoke call) {
             if (call.target() instanceof FixExpr.Path p && p.dotted().startsWith("java.") && !learner.h.b.classes.containsKey(p.dotted().replace('.', '/'))) {
                 return jdkStatic(p.dotted(), call.name(), call.args(), types);

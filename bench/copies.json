@@ -53,7 +53,7 @@
   "tools/port/jar/JarPort.java": 9,
   "tools/port/jar/Lining.java": 14,
   "tools/port/jar/Linking.java": 37,
-  "tools/port/jar/MixinRetargets.java": 53,
+  "tools/port/jar/MixinRetargets.java": 48,
   "tools/port/jar/Overrides.java": 13,
   "tools/port/jar/ReadUses.java": 8,
   "tools/port/jar/sites/RetypedValues.java": 12,

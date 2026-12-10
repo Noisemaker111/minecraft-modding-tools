@@ -102,7 +102,7 @@ final class LearnReading {
             }
             cast = "(" + mappedName(use.type) + ") ";
         }
-        String body = express(m, use.kids, first, use.type, 0);
+        String body = thenCalls(express(m, use.kids, first, use.type, 0), m, use.kids, first);
         if (use.type.equals("V") && endsLike(use, m)) {
             // A void call whose place b fills with only its receiver's value (the vertex chain endVertex() ended,
             // even where the game also rewrote that chain: color(255, 255, 255, 255) became color(-1)) did nothing
@@ -149,6 +149,46 @@ final class LearnReading {
                 readings.add(alt);
             }
         }
+    }
+
+    /** The body of b each value read in place of a use was found in: the calls b goes on to make on that value. */
+    final Map<GameDiff.Node, GameDiff.Body> madeIn = new IdentityHashMap<>();
+
+    /**
+     * A reading of b's value m that leaves out operands b passes to calls it then makes on that value, for what they do
+     * (1.20.6 makes tesselator.getBuilder() and then calls builder.begin(mode, format) where 1.21 called
+     * tesselator.begin(mode, format)): those calls cascaded on the reading, $0.getBuilder()..begin($1, $2), when that
+     * keeps every operand. Without them the reading leaves the work out, so it stays as it was (and keeps out an
+     * operand, which the vote weighs).
+     */
+    String thenCalls(String body, GameDiff.Node m, GameDiff.Node[] ops, int first) {
+        GameDiff.Body in = madeIn.get(m);
+        if (body == null || body.isEmpty() || in == null || !m.type.startsWith("L")) {
+            return body;
+        }
+        List<Integer> left = new ArrayList<>();
+        for (int i = 0; i < ops.length; i++) {
+            if (!Pattern.compile("\\$" + (i + first) + "(?!\\d)").matcher(body).find()) {
+                left.add(i + first);
+            }
+        }
+        if (left.isEmpty()) {
+            return body;
+        }
+        StringBuilder out = new StringBuilder(receiver(body));
+        for (GameDiff.Node s : in.statements) {
+            GameDiff.Node c = s.kids.length == 1 ? s.kids[0] : null;
+            if (!"expr".equals(s.value) || c == null || c.op != 'v' || c.ref == null || c.kids.length == 0 || c.kids[0] != m || !open(c.ref, false)) {
+                continue;
+            }
+            String args = arguments(c, 1, ops, first, 0);
+            if (args == null) {
+                return body; // b does more to the value than the operands say
+            }
+            out.append("..").append(c.ref.name()).append('(').append(args).append(')');
+        }
+        String r = out.toString();
+        return left.stream().allMatch(i -> Pattern.compile("\\$" + i + "(?!\\d)").matcher(r).find()) ? r : body;
     }
 
     /** A value read from the method's own parameters or locals, nothing else: what a mod's call site does not have. */

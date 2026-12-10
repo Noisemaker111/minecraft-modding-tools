@@ -113,7 +113,8 @@ final class JarPortSuperTest {
             "m7.mixins.json", "{\"package\": \"m7\", \"mixins\": [\"InitMixin\"]}".getBytes(java.nio.charset.StandardCharsets.UTF_8))), "init.jar", runs);
         JarPortTest.expect(unlinked(runs).equals(List.of("mixin target changed signature: s7.ArrowR.<init>(Ls7/Disp;)V")),
             "an injector into a reshaped constructor taking its old arguments is reported, one taking none is not: " + unlinked(runs));
-        // A handler taking the old arguments where the new constructor takes one more: Mixin wants all of them.
+        // A handler taking the old arguments where the new constructor takes one more: Mixin wants all of them, so it is
+        // re-declared with the new constructor's and its body gets the old ones.
         ClassWriter bub = JarPortRetypeTest.writer("m7/BubbleMixin", "java/lang/Object");
         AnnotationVisitor bt = bub.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", false);
         AnnotationVisitor bv = bt.visitArray("value");
@@ -123,10 +124,11 @@ final class JarPortSuperTest {
         JarPortFixesTest.handler(bub, JarPortFixesTest.INJECT, "onInit", "(I" + ci + ")V", "<init>", "TAIL", null, null);
         bub.visitEnd();
         List<Map<String, Object>> bubbles = new ArrayList<>();
-        port.port(JarPortTest.jar(Map.of("m7/BubbleMixin.class", bub.toByteArray(),
-            "m7.mixins.json", "{\"package\": \"m7\", \"mixins\": [\"BubbleMixin\"]}".getBytes(java.nio.charset.StandardCharsets.UTF_8))), "bubble.jar", bubbles);
-        JarPortTest.expect(unlinked(bubbles).equals(List.of("mixin target changed signature: s7.Bubble.<init>(I)V")),
-            "a handler taking the old arguments of a constructor that now takes more is reported: " + unlinked(bubbles));
+        Map<String, byte[]> bubbled = JarPortTest.entries(port.port(JarPortTest.jar(Map.of("m7/BubbleMixin.class", bub.toByteArray(),
+            "m7.mixins.json", "{\"package\": \"m7\", \"mixins\": [\"BubbleMixin\"]}".getBytes(java.nio.charset.StandardCharsets.UTF_8))), "bubble.jar", bubbles));
+        Map<String, String> bubble = JarPortFixesTest.strings(bubbled.get("m7/BubbleMixin.class"));
+        JarPortTest.expect(unlinked(bubbles).isEmpty() && "<init>(IZ)V TAIL".equals(bubble.get("onInit(IZ" + ci + ")V")) && bubble.containsKey("onInit$mmt(I" + ci + ")V"),
+            "a handler taking the old arguments of a constructor named by name alone follows the constructor that now takes one more: " + unlinked(bubbles) + " " + bubble);
         // Named by its old descriptor where the new constructor takes the old arguments and one more: it follows there.
         ClassWriter grown = JarPortRetypeTest.writer("m7/GrownMixin", "java/lang/Object");
         AnnotationVisitor gt = grown.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", false);
