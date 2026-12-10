@@ -201,15 +201,7 @@ final class Copier {
             return false;
         }
         if (subclasses == null) {
-            subclasses = new HashMap<>();
-            for (GameDiff.Cls k : port.a.classes.values()) {
-                if (k.sup != null) {
-                    subclasses.computeIfAbsent(k.sup, x -> new ArrayList<>()).add(k.name);
-                }
-                for (String i : k.ifaces) {
-                    subclasses.computeIfAbsent(i, x -> new ArrayList<>()).add(k.name);
-                }
-            }
+            subclasses = port.ownSubclassesA();
         }
         Deque<String> todo = new ArrayDeque<>(subclasses.getOrDefault(decl, List.of()));
         Set<String> seen = new HashSet<>();

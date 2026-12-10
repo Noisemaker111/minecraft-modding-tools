@@ -151,35 +151,55 @@ final class Linking {
 
     /** The class that declares a member reached through owner in the old release: the mod's own classes first, then the game. */
     JarPort.Decl declaringOld(JarPort.Mod mod, String owner, char kind, String name, String desc) {
-        Deque<String> queue = new ArrayDeque<>(List.of(owner));
+        boolean field = kind == 'f';
+        String mkey = field ? null : name + desc;
+        GameDiff.RawCls firstOwn = mod.classes.get(owner);
+        if (firstOwn == null) {
+            GameDiff.RawCls carried = provided(owner);
+            if (carried != null) {
+                return field ? carried.fields.containsKey(name) ? new JarPort.Decl(owner, false) : null
+                    : carried.methods.containsKey(mkey) ? new JarPort.Decl(owner, false) : null;
+            }
+            GameDiff.Cls game = Exposure.declaring(port.a, owner, kind, name, desc);
+            return game == null ? null : new JarPort.Decl(game.name, true);
+        }
+        if (field ? firstOwn.fields.containsKey(name) : firstOwn.methods.containsKey(mkey)) {
+            return new JarPort.Decl(owner, false);
+        }
+        Deque<String> queue = new ArrayDeque<>();
         Set<String> seen = new HashSet<>();
+        seen.add(owner);
+        if (firstOwn.sup != null) {
+            queue.add(firstOwn.sup);
+        }
+        queue.addAll(firstOwn.ifaces);
         while (!queue.isEmpty()) {
             String c = queue.poll();
             if (!seen.add(c)) {
                 continue;
             }
             GameDiff.RawCls own = mod.classes.get(c);
-            if (own == null && provided(c) != null) {
-                // A class another of the mod's jars carries: its own members are the mod's; what it inherits is left as
-                // written, as for any library class this jar does not hold.
+            if (own == null) {
                 GameDiff.RawCls carried = provided(c);
-                return kind == 'f' ? carried.fields.containsKey(name) ? new JarPort.Decl(c, false) : null
-                    : carried.methods.containsKey(name + desc) ? new JarPort.Decl(c, false) : null;
-            }
-            if (own != null) {
-                if (kind == 'f' ? own.fields.containsKey(name) : own.methods.containsKey(name + desc)) {
-                    return new JarPort.Decl(c, false);
+                if (carried != null) {
+                    // A class another of the mod's jars carries: its own members are the mod's; what it inherits is left as
+                    // written, as for any library class this jar does not hold.
+                    return field ? carried.fields.containsKey(name) ? new JarPort.Decl(c, false) : null
+                        : carried.methods.containsKey(mkey) ? new JarPort.Decl(c, false) : null;
                 }
-                if (own.sup != null) {
-                    queue.add(own.sup);
+                GameDiff.Cls game = Exposure.declaring(port.a, c, kind, name, desc);
+                if (game != null) {
+                    return new JarPort.Decl(game.name, true);
                 }
-                queue.addAll(own.ifaces);
                 continue;
             }
-            GameDiff.Cls game = Exposure.declaring(port.a, c, kind, name, desc);
-            if (game != null) {
-                return new JarPort.Decl(game.name, true);
+            if (field ? own.fields.containsKey(name) : own.methods.containsKey(mkey)) {
+                return new JarPort.Decl(c, false);
             }
+            if (own.sup != null) {
+                queue.add(own.sup);
+            }
+            queue.addAll(own.ifaces);
         }
         return null;
     }
@@ -192,8 +212,19 @@ final class Linking {
         if (!classOpen(mod, callers, owner)) {
             return false;
         }
+        boolean field = kind == 'f';
+        if (!mod.classes.containsKey(owner)) {
+            GameDiff.Cls holder = Exposure.declaring(port.b, owner, kind, name, field ? null : desc);
+            if (holder != null) {
+                String member = field ? name : name + desc;
+                int flags = field ? holder.fields.get(name).flags : holder.methods.get(member).flags;
+                return memberOpen(mod, callers, holder.name, member, flags);
+            }
+            return owner.startsWith("java/") && kind == 'm';
+        }
         Deque<String> queue = new ArrayDeque<>(List.of(owner));
         Set<String> seen = new HashSet<>();
+        boolean hasRenamed = !mod.renamedDecl.isEmpty();
         while (!queue.isEmpty()) {
             String c = queue.poll();
             if (!seen.add(c)) {
@@ -201,18 +232,21 @@ final class Linking {
             }
             GameDiff.RawCls own = mod.classes.get(c);
             if (own != null) {
-                String[] renamed = mod.renamedDecl.get(c + "." + name + (kind == 'f' ? "" : desc));
+                String[] renamed = hasRenamed ? mod.renamedDecl.get(c + "." + name + (field ? "" : desc)) : null;
                 if (renamed == null) {
-                    if (kind == 'f' ? own.fields.containsKey(name) : own.methods.containsKey(name + port.oldDesc(desc))) {
+                    if (field ? own.fields.containsKey(name) : own.methods.containsKey(name + port.oldDesc(desc))) {
                         return true;
                     }
                 }
-                for (var r : mod.renamedDecl.entrySet()) {
-                    if (r.getKey().startsWith(c + ".") && r.getValue()[0].equals(name) && (kind == 'f' || desc.equals(r.getValue()[1]))) {
-                        return true;
+                if (hasRenamed) {
+                    String prefix = c + ".";
+                    for (var r : mod.renamedDecl.entrySet()) {
+                        if (r.getKey().startsWith(prefix) && r.getValue()[0].equals(name) && (field || desc.equals(r.getValue()[1]))) {
+                            return true;
+                        }
                     }
                 }
-                if (kind == 'm' && name.startsWith("<")) {
+                if (!field && !name.isEmpty() && name.charAt(0) == '<') {
                     return false; // a constructor is the class's own
                 }
                 if (own.sup != null) {
@@ -228,12 +262,13 @@ final class Linking {
                 }
                 continue;
             }
-            GameDiff.Cls holder = Exposure.declaring(port.b, c, kind, name, kind == 'f' ? null : desc);
+            GameDiff.Cls holder = Exposure.declaring(port.b, c, kind, name, field ? null : desc);
             if (holder != null) {
-                int flags = kind == 'f' ? holder.fields.get(name).flags : holder.methods.get(name + desc).flags;
-                return memberOpen(mod, callers, holder.name, kind == 'f' ? name : name + desc, flags);
+                String member = field ? name : name + desc;
+                int flags = field ? holder.fields.get(name).flags : holder.methods.get(member).flags;
+                return memberOpen(mod, callers, holder.name, member, flags);
             }
-            if (c.startsWith("java/") && kind == 'm') {
+            if (c.startsWith("java/") && !field) {
                 return true; // Object's methods reached through an interface
             }
         }
@@ -336,6 +371,9 @@ final class Linking {
 
     /** Whether c (new names) is target or extends or implements it, through the mod's own classes and the new release. */
     boolean isA(JarPort.Mod mod, String c, String target) {
+        if (c.equals(target)) {
+            return true;
+        }
         Deque<String> queue = new ArrayDeque<>(List.of(c));
         Set<String> seen = new HashSet<>();
         while (!queue.isEmpty()) {
@@ -487,8 +525,14 @@ final class Linking {
      * method of FMLLoader.getCurrent()), so the call is not linked; a replacement learned for it may still take its place.
      */
     String[] sameKind(JarPort.Decl decl, String name, String desc, String[] t) {
-        GameDiff.Cls was = Exposure.declaring(port.a, decl.owner(), 'm', name, desc), now = Exposure.declaring(port.b, t[0], 'm', t[1], t[2]);
-        GameDiff.Meth x = was == null ? null : was.methods.get(name + desc), y = now == null ? null : now.methods.get(t[1] + t[2]);
+        GameDiff.Cls was = port.a.classes.get(decl.owner());
+        GameDiff.Meth x = was == null ? null : was.methods.get(name + desc);
+        if (x == null) {
+            was = Exposure.declaring(port.a, decl.owner(), 'm', name, desc);
+            x = was == null ? null : was.methods.get(name + desc);
+        }
+        GameDiff.Cls now = Exposure.declaring(port.b, t[0], 'm', t[1], t[2]);
+        GameDiff.Meth y = now == null ? null : now.methods.get(t[1] + t[2]);
         return x != null && y != null && x.isStatic() != y.isStatic() ? null : t;
     }
 
@@ -516,11 +560,11 @@ final class Linking {
             }
             return null;
         }
-        String[] moved = port.route.method(decl.owner(), name, desc);
         String mapped = port.desc(desc);
         if (linksNew(mod, callers, newSite, 'm', name, mapped)) {
             return sameKind(decl, name, desc, new String[] { newSite, name, mapped });
         }
+        String[] moved = port.route.method(decl.owner(), name, desc);
         // The same method, closed to the mod now: opened through the mod's access transformer.
         if (moved[1].equals(name) && moved[2].equals(mapped) && opened(mod, callers, newSite, 'm', name, mapped)) {
             return sameKind(decl, name, desc, new String[] { newSite, name, mapped });

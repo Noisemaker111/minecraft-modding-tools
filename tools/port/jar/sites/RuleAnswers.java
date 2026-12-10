@@ -103,7 +103,7 @@ final class RuleAnswers {
 
     /** made, answered from book (a stand-in's init answers new X(args) even where X's constructor still links). */
     boolean made(Map<String, List<JarPort.Fix>> book, String owner, String declOwner, String desc) {
-        String[] pending = sites.news.isEmpty() ? null : sites.news.peek();
+        String[] pending = sites.peekNews();
         if (pending == null || !pending[0].equals(owner) || pending[1] == null) {
             return false;
         }
@@ -111,7 +111,7 @@ final class RuleAnswers {
         if (added == null) {
             return false;
         }
-        sites.news.pop();
+        sites.popNews();
         Type[] args = Type.getArgumentTypes(desc);
         int[] slots = sites.spill(args, 0);
         sites.emitInsn(Opcodes.POP);

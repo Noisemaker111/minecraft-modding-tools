@@ -256,8 +256,8 @@ final class KeyFirst extends MethodVisitor {
             }
             StandinClasses.Before b = p.hook();
             int n = Type.getArgumentTypes(b.desc()).length;
-            sites.dropped.visitInsn(n == 1 ? Opcodes.DUP : Opcodes.DUP2);
-            sites.dropped.visitMethodInsn(Opcodes.INVOKESTATIC, b.standin(), b.name() + StandinClasses.BEFORE, port.oldDesc(b.desc()), false);
+            sites.emitInsn(n == 1 ? Opcodes.DUP : Opcodes.DUP2);
+            sites.emitMethodInsn(Opcodes.INVOKESTATIC, b.standin(), b.name() + StandinClasses.BEFORE, port.oldDesc(b.desc()), false);
             sites.extraStack += n;
             mod.change("call's first arguments handed to a stand-in before the rest are worked out");
         }

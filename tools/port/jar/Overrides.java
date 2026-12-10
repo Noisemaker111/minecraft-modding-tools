@@ -142,7 +142,14 @@ final class Overrides {
 
     /** Pure bytecode scan of a class's LambdaMetafactory invokedynamics (safe to run in parallel). */
     static List<Object[]> scanLambdas(byte[] bytes) {
-        if (bytes == null || (new ClassReader(bytes).readShort(6) & 0xFFFF) < Opcodes.V1_8 || JarEntries.indexOf(bytes, LAMBDA_METAFACTORY) < 0) {
+        return scanLambdas(bytes, null);
+    }
+
+    static List<Object[]> scanLambdas(byte[] bytes, Set<String> changedInterfaces) {
+        if (bytes == null || bytes.length < 8 || (((bytes[6] & 0xFF) << 8) | (bytes[7] & 0xFF)) < Opcodes.V1_8 || JarEntries.indexOf(bytes, LAMBDA_METAFACTORY) < 0) {
+            return List.of();
+        }
+        if (changedInterfaces != null && (changedInterfaces.isEmpty() || !JarEntries.referencesAny(bytes, changedInterfaces::contains))) {
             return List.of();
         }
         List<Object[]> made = new ArrayList<>(); // {interface, method, sam descriptor, impl handle, captured descriptor, made2 descriptor}
@@ -159,12 +166,12 @@ final class Overrides {
                     }
                 };
             }
-        }, ClassReader.SKIP_DEBUG);
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         return made;
     }
 
     void lambdas(JarPort.Mod mod, GameDiff.RawCls rc) {
-        applyLambdas(mod, rc, scanLambdas(mod.bytes.get(rc.name)));
+        applyLambdas(mod, rc, scanLambdas(mod.bytes.get(rc.name), port.routesDropped == 0 ? port.changedInterfaces() : null));
     }
 
     void applyLambdas(JarPort.Mod mod, GameDiff.RawCls rc, List<Object[]> made) {
@@ -622,7 +629,7 @@ final class Overrides {
     /** An old parameter no new one gives, given what the new release's own accessor for its type returns (supplier). */
     static final int SUPPLIED = -4;
 
-    final Map<String, Optional<String[]>> suppliers = new java.util.concurrent.ConcurrentHashMap<>();
+    Map<String, Optional<String[]>> suppliers = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * {owner, name, desc} (new names) of the one public static method of the new release's game classes that takes
@@ -635,22 +642,12 @@ final class Overrides {
             return null;
         }
         return suppliers.computeIfAbsent(t.getDescriptor(), d -> {
-            String[] found = null;
-            for (GameDiff.Cls c : port.b.classes.own()) {
-                if (c.loader || c.library || (c.flags & Opcodes.ACC_PUBLIC) == 0) {
-                    continue;
-                }
-                for (GameDiff.Meth m : c.methods.values()) {
-                    if ((m.flags & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC)) == (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC) && m.desc.equals("()" + d)) {
-                        if (found != null) {
-                            return Optional.empty();
-                        }
-                        found = new String[] { c.name, m.name, m.desc };
-                    }
-                }
+            String[] found = port.uniqueSupplierB("()" + d);
+            if (found == null) {
+                return Optional.empty();
             }
             String old = "()" + port.oldDesc(d);
-            Collection<GameDiff.Cls> aScan = found == null ? List.of() : port.a.classes.own(d.substring(1, d.length() - 1)) ? port.a.classes.own() : port.a.classes.values();
+            Collection<GameDiff.Cls> aScan = port.a.classes.own(d.substring(1, d.length() - 1)) ? port.a.classes.own() : port.a.classes.values();
             for (GameDiff.Cls c : aScan) {
                 for (GameDiff.Meth m : c.methods.values()) {
                     if ((m.flags & Opcodes.ACC_STATIC) != 0 && m.desc.equals(old)) {
@@ -658,7 +655,7 @@ final class Overrides {
                     }
                 }
             }
-            return Optional.ofNullable(found);
+            return Optional.of(found);
         }).orElse(null);
     }
 

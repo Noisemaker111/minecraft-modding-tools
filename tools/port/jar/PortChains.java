@@ -27,8 +27,52 @@ import org.objectweb.asm.*;
 final class PortChains {
 
     /** One learned chain, in the old release's names. kind: 'm' a call, 'f' a field read. */
-    record Spec(char kind, boolean xStatic, String xOwner, String xName, String xDesc, String yOwner, String yName, String yDesc, boolean yStatic, int at, boolean first,
-        String fake, String fakeDesc, boolean ownerInterface) {}
+    static final class Spec {
+        final char kind;
+        final boolean xStatic;
+        final String xOwner, xName, xDesc, yOwner, yName, yDesc;
+        final boolean yStatic;
+        final int at;
+        final boolean first;
+        final String fake, fakeDesc;
+        final boolean ownerInterface;
+        final byte[] xBytes, yBytes;
+
+        Spec(char kind, boolean xStatic, String xOwner, String xName, String xDesc, String yOwner, String yName, String yDesc, boolean yStatic, int at, boolean first,
+             String fake, String fakeDesc, boolean ownerInterface) {
+            this.kind = kind;
+            this.xStatic = xStatic;
+            this.xOwner = xOwner;
+            this.xName = xName;
+            this.xDesc = xDesc;
+            this.yOwner = yOwner;
+            this.yName = yName;
+            this.yDesc = yDesc;
+            this.yStatic = yStatic;
+            this.at = at;
+            this.first = first;
+            this.fake = fake;
+            this.fakeDesc = fakeDesc;
+            this.ownerInterface = ownerInterface;
+            this.xBytes = xName.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+            this.yBytes = yName.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        }
+
+        char kind() { return kind; }
+        boolean xStatic() { return xStatic; }
+        String xOwner() { return xOwner; }
+        String xName() { return xName; }
+        String xDesc() { return xDesc; }
+        String yOwner() { return yOwner; }
+        String yName() { return yName; }
+        String yDesc() { return yDesc; }
+        boolean yStatic() { return yStatic; }
+        int at() { return at; }
+        boolean first() { return first; }
+        String fake() { return fake; }
+        String fakeDesc() { return fakeDesc; }
+        boolean ownerInterface() { return ownerInterface; }
+    }
 
     /** The old release's class that declares a member reached through owner, or null. */
     interface Declarer {
@@ -46,25 +90,93 @@ final class PortChains {
         return apply(bytes, specs, declarer, owner -> null);
     }
 
+    /** Precomputed constant-pool filter for a step's chain specs: checks all specs in one pass over the constant pool. */
+    static final class Index {
+        final List<Spec> specs;
+        final boolean[] matchLen = new boolean[256];
+        final boolean[] matchFirst = new boolean[256];
+        final Set<String> needed = new HashSet<>();
+
+        Index(List<Spec> specs) {
+            this.specs = specs;
+            for (Spec s : specs) {
+                add(s.xName);
+                add(s.yName);
+            }
+        }
+
+        private void add(String name) {
+            if (name != null && !name.isEmpty()) {
+                needed.add(name);
+                if (name.length() < matchLen.length) {
+                    matchLen[name.length()] = true;
+                }
+                matchFirst[name.charAt(0) & 0xFF] = true;
+            }
+        }
+
+        boolean maybeMatch(byte[] b) {
+            if (specs.isEmpty()) {
+                return false;
+            }
+            JarEntries.ConstantPool cp = JarEntries.parseConstantPool(b, false);
+            if (cp == null) {
+                return true;
+            }
+            int[] utfOff = cp.utfOff(), utfLen = cp.utfLen();
+            Set<String> found = null;
+            for (int i = 1; i < utfOff.length; i++) {
+                int len = utfLen[i];
+                if (len <= 0) {
+                    continue;
+                }
+                int off = utfOff[i];
+                if ((len >= matchLen.length || matchLen[len]) && matchFirst[b[off] & 0xFF]) {
+                    String s = new String(b, off, len, java.nio.charset.StandardCharsets.UTF_8);
+                    if (needed.contains(s)) {
+                        if (found == null) {
+                            found = new HashSet<>(8);
+                        }
+                        found.add(s);
+                    }
+                }
+            }
+            if (found == null) {
+                return false;
+            }
+            for (Spec s : specs) {
+                if (found.contains(s.xName) && found.contains(s.yName)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     /** interfaces: whether a class is an interface (null when unknown), for a late chain's argument written again. */
     static byte[] apply(byte[] bytes, List<Spec> specs, Declarer declarer, java.util.function.Function<String, Boolean> interfaces) {
+        return apply(bytes, specs, null, declarer, interfaces);
+    }
+
+    static byte[] apply(byte[] bytes, List<Spec> specs, Index index, Declarer declarer, java.util.function.Function<String, Boolean> interfaces) {
         if (specs.isEmpty()) {
             return bytes;
         }
-        // Raw byte prefilter before ClassFile.of().parse(): 99.9% of classes mention neither half of any chain.
-        boolean maybeMatch = false;
-        for (Spec s : specs) {
-            byte[] x = s.xName().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
-            if (JarEntries.indexOf(bytes, x) >= 0) {
-                byte[] y = s.yName().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
-                if (JarEntries.indexOf(bytes, y) >= 0) {
+        if (index != null) {
+            if (!index.maybeMatch(bytes)) {
+                return bytes;
+            }
+        } else {
+            boolean maybeMatch = false;
+            for (Spec s : specs) {
+                if (JarEntries.indexOf(bytes, s.xBytes) >= 0 && JarEntries.indexOf(bytes, s.yBytes) >= 0) {
                     maybeMatch = true;
                     break;
                 }
             }
-        }
-        if (!maybeMatch) {
-            return bytes;
+            if (!maybeMatch) {
+                return bytes;
+            }
         }
         ClassModel cm;
         try {

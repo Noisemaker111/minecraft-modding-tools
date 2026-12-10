@@ -17,36 +17,35 @@ import org.objectweb.asm.commons.Remapper;
 /** What a mod's jar holds as a file: its entries, the jars nested in it, its signatures, and which of them use the game. */
 final class JarEntries {
 
-    /**
-     * Scans a class file's constant pool (CONSTANT_Class entries and L...; type names inside CONSTANT_Utf8 descriptors/
-     * signatures) and returns true if any referenced internal class name satisfies match. Returns true conservatively
-     * on truncated or unknown constant-pool structures so callers never skip a class unsafely.
-     */
-    static boolean referencesAny(byte[] b, java.util.function.Predicate<String> match) {
+    /** Parsed constant-pool UTF-8 spans (and optional CONSTANT_Class name-index table). */
+    record ConstantPool(int[] utfOff, int[] utfLen, int[] clsRef, int clsCount) {}
+
+    /** Parses a class file's constant pool into UTF-8 offsets/lengths (and optional CONSTANT_Class entries), or null if malformed. */
+    static ConstantPool parseConstantPool(byte[] b, boolean withClasses) {
         if (b == null || b.length < 10 || b[0] != (byte) 0xCA || b[1] != (byte) 0xFE || b[2] != (byte) 0xBA || b[3] != (byte) 0xBE) {
-            return true;
+            return null;
         }
         int cpCount = ((b[8] & 0xFF) << 8) | (b[9] & 0xFF);
         int[] utfOff = new int[cpCount];
         int[] utfLen = new int[cpCount];
-        int[] clsRef = null;
+        int[] clsRef = withClasses ? new int[cpCount] : null;
         int clsCount = 0;
         int pos = 10;
         int end = b.length;
         for (int i = 1; i < cpCount; i++) {
             if (pos >= end) {
-                return true;
+                return null;
             }
             int tag = b[pos++] & 0xFF;
             switch (tag) {
                 case 1 -> { // CONSTANT_Utf8
                     if (pos + 2 > end) {
-                        return true;
+                        return null;
                     }
                     int len = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
                     pos += 2;
                     if (pos + len > end) {
-                        return true;
+                        return null;
                     }
                     utfOff[i] = pos;
                     utfLen[i] = len;
@@ -54,16 +53,12 @@ final class JarEntries {
                 }
                 case 7 -> { // CONSTANT_Class
                     if (pos + 2 > end) {
-                        return true;
+                        return null;
                     }
-                    int idx = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                    if (clsRef != null) {
+                        clsRef[clsCount++] = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                    }
                     pos += 2;
-                    if (clsRef == null) {
-                        clsRef = new int[Math.min(cpCount, 64)];
-                    } else if (clsCount == clsRef.length) {
-                        clsRef = Arrays.copyOf(clsRef, clsRef.length * 2);
-                    }
-                    clsRef[clsCount++] = idx;
                 }
                 case 3, 4, 9, 10, 11, 12, 17, 18 -> pos += 4;
                 case 5, 6 -> {
@@ -73,17 +68,37 @@ final class JarEntries {
                 case 8, 16, 19, 20 -> pos += 2;
                 case 15 -> pos += 3;
                 default -> {
-                    return true;
+                    return null;
                 }
             }
         }
+        return new ConstantPool(utfOff, utfLen, clsRef, clsCount);
+    }
+
+    /**
+     * Scans a class file's constant pool (CONSTANT_Class entries and L...; type names inside CONSTANT_Utf8 descriptors/
+     * signatures) and returns true if any referenced internal class name satisfies match. Returns true conservatively
+     * on truncated or unknown constant-pool structures so callers never skip a class unsafely.
+     */
+    static boolean referencesAny(byte[] b, java.util.function.Predicate<String> match) {
+        ConstantPool cp = parseConstantPool(b, true);
+        if (cp == null) {
+            return true;
+        }
+        int[] utfOff = cp.utfOff(), utfLen = cp.utfLen(), clsRef = cp.clsRef();
+        int cpCount = utfOff.length, clsCount = cp.clsCount();
         // Check CONSTANT_Class entries first (cheapest and most direct hit).
         for (int k = 0; k < clsCount; k++) {
             int idx = clsRef[k];
             if (idx <= 0 || idx >= cpCount || utfOff[idx] == 0) {
                 continue;
             }
-            String s = new String(b, utfOff[idx], utfLen[idx], StandardCharsets.UTF_8);
+            int off = utfOff[idx];
+            int len = utfLen[idx];
+            if (len >= 7 && b[off] == 'k' && b[off + 1] == 'o' && b[off + 2] == 't' && b[off + 3] == 'l' && b[off + 4] == 'i' && b[off + 5] == 'n' && (b[off + 6] == '/' || b[off + 6] == 'x')) {
+                continue;
+            }
+            String s = new String(b, off, len, StandardCharsets.UTF_8);
             if (s.startsWith("[")) {
                 int l = s.indexOf('L');
                 if (l >= 0 && s.endsWith(";")) {
@@ -122,9 +137,12 @@ final class JarEntries {
                         q++;
                     }
                     if (q < lim && (b[q] == ';' || b[q] == '<') && q > start && (hasSlash || p == off || b[p - 1] == '(' || b[p - 1] == ')' || b[p - 1] == ';' || b[p - 1] == '[')) {
-                        String candidate = new String(b, start, q - start, StandardCharsets.UTF_8);
-                        if (match.test(candidate)) {
-                            return true;
+                        int clen = q - start;
+                        if (!(clen >= 7 && b[start] == 'k' && b[start + 1] == 'o' && b[start + 2] == 't' && b[start + 3] == 'l' && b[start + 4] == 'i' && b[start + 5] == 'n' && (b[start + 6] == '/' || b[start + 6] == 'x'))) {
+                            String candidate = new String(b, start, clen, StandardCharsets.UTF_8);
+                            if (match.test(candidate)) {
+                                return true;
+                            }
                         }
                         p = q;
                     }
@@ -151,7 +169,7 @@ final class JarEntries {
         return out;
     }
 
-    /** Where mark first is in data, or -1 (Boyer-Moore-Horspool: every class of a jar is searched at every step of a long port). */
+    /** Where mark first is in data, or -1 (zero-allocation endpoint scan + AVX2-vectorized Arrays.equals). */
     static int indexOf(byte[] data, byte[] mark) {
         return indexOf(data, mark, 0);
     }
@@ -161,21 +179,39 @@ final class JarEntries {
         if (m == 0) {
             return from;
         }
-        int[] skip = new int[256];
-        Arrays.fill(skip, m);
-        for (int j = 0; j < m - 1; j++) {
-            skip[mark[j] & 0xFF] = m - 1 - j;
+        int limit = data.length - m;
+        if (from > limit) {
+            return -1;
         }
-        for (int i = from; i + m <= data.length; i += skip[data[i + m - 1] & 0xFF]) {
-            int j = m - 1;
-            while (j >= 0 && data[i + j] == mark[j]) {
-                j--;
+        byte first = mark[0];
+        if (m == 1) {
+            for (int i = from; i <= limit; i++) {
+                if (data[i] == first) {
+                    return i;
+                }
             }
-            if (j < 0) {
-                return i;
+            return -1;
+        }
+        int lastIdx = m - 1;
+        byte last = mark[lastIdx];
+        for (int i = from; i <= limit; i++) {
+            if (data[i] == first && data[i + lastIdx] == last) {
+                if (m == 2 || Arrays.equals(data, i + 1, i + lastIdx, mark, 1, lastIdx)) {
+                    return i;
+                }
             }
         }
         return -1;
+    }
+
+    /** Reads one ZipInputStream entry using a reusable scratch buffer to avoid ZipInputStream.readAllBytes()'s per-entry 8 KB buffer allocation. */
+    static byte[] readZipEntry(ZipInputStream zip, ByteArrayOutputStream baos, byte[] buf) throws IOException {
+        baos.reset();
+        int r;
+        while ((r = zip.read(buf)) >= 0) {
+            baos.write(buf, 0, r);
+        }
+        return baos.toByteArray();
     }
 
     /**
@@ -183,16 +219,31 @@ final class JarEntries {
      * outside the jar refuses it.
      */
     static Map<String, byte[]> entries(byte[] jar, String name, Map<String, Long> times) throws IOException {
+        return readEntries(jar, name, times, false);
+    }
+
+    /** Reads only classes, nested jars, and loader metadata from an in-memory jar (skips inflating assets/resources). */
+    static Map<String, byte[]> entriesCodeAndMeta(byte[] jar, String name) throws IOException {
+        return readEntries(jar, name, null, true);
+    }
+
+    private static Map<String, byte[]> readEntries(byte[] jar, String name, Map<String, Long> times, boolean codeAndMetaOnly) throws IOException {
         Map<String, byte[]> entries = new LinkedHashMap<>();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+        byte[] buf = new byte[16384];
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(jar))) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
-                if (unsafe(e.getName())) {
-                    throw new IOException(name + " has an entry that points outside the jar: " + e.getName());
+                String n = e.getName();
+                if (unsafe(n)) {
+                    throw new IOException(name + " has an entry that points outside the jar: " + n);
                 }
-                if (!e.isDirectory()) {
-                    entries.put(e.getName(), zip.readAllBytes());
+                if (!e.isDirectory() && (!codeAndMetaOnly || n.endsWith(".class") || n.endsWith(".jar") || n.equals("fabric.mod.json")
+                    || n.equals("META-INF/jarjar/metadata.json") || n.equals("META-INF/mods.toml") || n.equals("META-INF/neoforge.mods.toml"))) {
+                    entries.put(n, readZipEntry(zip, baos, buf));
                 }
-                times.put(e.getName(), e.getTime());
+                if (times != null) {
+                    times.put(n, e.getTime());
+                }
             }
         }
         return entries;
@@ -1105,7 +1156,22 @@ final class JarEntries {
 
     /** An entry name that an unzip would write outside its folder: absolute, a drive, a backslash or a ".." part. */
     static boolean unsafe(String entry) {
-        return entry.startsWith("/") || entry.contains("\\") || entry.matches("^[A-Za-z]:.*") || Arrays.asList(entry.split("/")).contains("..");
+        if (entry.isEmpty()) {
+            return false;
+        }
+        char c0 = entry.charAt(0);
+        if (c0 == '/' || entry.indexOf('\\') >= 0) {
+            return true;
+        }
+        if (entry.length() >= 2 && entry.charAt(1) == ':' && ((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z'))) {
+            return true;
+        }
+        for (int i = entry.indexOf(".."); i >= 0; i = entry.indexOf("..", i + 2)) {
+            if ((i == 0 || entry.charAt(i - 1) == '/') && (i + 2 == entry.length() || entry.charAt(i + 2) == '/')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static byte[] unsigned(byte[] manifest) throws IOException {

@@ -226,7 +226,8 @@ final class PortVerifier {
                 continue;
             }
             byte[] before = read.get(e.getKey());
-            if (bytes == before && !JarEntries.referencesAny(bytes, n -> baseChanged.contains(n) || jarChanged.contains(n))) {
+            if (before != null && (bytes == before || mod.semanticallyUnchanged.contains(e.getKey()))
+                && !JarEntries.referencesAny(before, n -> baseChanged.contains(n) || jarChanged.contains(n))) {
                 continue;
             }
             toVerify.add(e);

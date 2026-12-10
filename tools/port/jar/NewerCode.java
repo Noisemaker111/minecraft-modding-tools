@@ -47,7 +47,6 @@ final class NewerCode {
         Map<String, GameDiff.Library> nestedLibsUsed;
         // Incremental state (valid when first port had no lowered/split/foreign-error).
         boolean canIncremental;
-        boolean multiPass;
         boolean judged;
         Map<String, byte[]> entriesAfterData;
         Map<String, byte[]> rewrittenBeforeBundle;
