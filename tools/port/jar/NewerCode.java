@@ -42,7 +42,7 @@ final class NewerCode {
         Map<String, byte[]> portedNested;
         List<Map<String, Object>> nestedResults;
         Map<String, Integer> nestedChanges;
-        boolean nestedTypesUsed;
+        Set<String> nestedUsedComponents;
         Map<String, byte[]> nestedTreeStandins;
         Map<String, GameDiff.Library> nestedLibsUsed;
         // Incremental state (valid when first port had no lowered/split/foreign-error).

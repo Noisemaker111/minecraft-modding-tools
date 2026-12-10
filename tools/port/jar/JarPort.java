@@ -1985,8 +1985,8 @@ public final class JarPort {
             portedNested = carryIn.portedNested;
             results.addAll(carryIn.nestedResults);
             carryIn.nestedChanges.forEach((k, v) -> mod.changed.merge(k, v, Integer::sum));
-            if (carryIn.nestedTypesUsed) {
-                standIn.typesUsed = true;
+            if (carryIn.nestedUsedComponents != null) {
+                standIn.usedComponents.addAll(carryIn.nestedUsedComponents);
             }
             olderJava.treeStandins.putAll(carryIn.nestedTreeStandins);
             libraries.used.putAll(carryIn.nestedLibsUsed);
@@ -1994,7 +1994,7 @@ public final class JarPort {
             portedNested = new HashMap<>();
             int resultsBeforeNested = results.size();
             Map<String, Integer> changedBeforeNested = carryOut != null ? new HashMap<>(mod.changed) : null;
-            boolean typesBeforeNested = standIn.typesUsed;
+            Set<String> compsBeforeNested = carryOut != null ? new LinkedHashSet<>(standIn.usedComponents) : null;
             Map<String, byte[]> standinsBeforeNested = carryOut != null ? new HashMap<>(olderJava.treeStandins) : null;
             Map<String, GameDiff.Library> libsBeforeNested = carryOut != null ? new HashMap<>(libraries.used) : null;
             Set<String> loadedByItself = JarEntries.selfLoaded(entries, JarEntries.listed(entries));
@@ -2032,7 +2032,13 @@ public final class JarPort {
                     }
                 }
                 carryOut.nestedChanges = deltaChanges;
-                carryOut.nestedTypesUsed = !typesBeforeNested && standIn.typesUsed;
+                Set<String> deltaComps = new LinkedHashSet<>();
+                for (String c : standIn.usedComponents) {
+                    if (!compsBeforeNested.contains(c)) {
+                        deltaComps.add(c);
+                    }
+                }
+                carryOut.nestedUsedComponents = deltaComps;
                 Map<String, byte[]> deltaStandins = new TreeMap<>();
                 for (var se : olderJava.treeStandins.entrySet()) {
                     if (!standinsBeforeNested.containsKey(se.getKey())) {
@@ -2185,6 +2191,7 @@ public final class JarPort {
         mod.raised.putAll(firstMod.raised);
         mod.accessors.putAll(firstMod.accessors);
         mod.shadowFields.addAll(firstMod.shadowFields);
+        mod.shadowMethods.addAll(firstMod.shadowMethods);
         mod.shadowTargets.putAll(firstMod.shadowTargets);
         mod.accessorTargets.putAll(firstMod.accessorTargets);
         mod.widened.addAll(firstMod.widened);

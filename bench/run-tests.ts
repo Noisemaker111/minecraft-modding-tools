@@ -354,12 +354,15 @@ export const CHECKS: Record<string, Check> = {
       const porter = compiledPorterStep(home);
       const cp = porter.dir + SEP + asm;
       const allTestJava = walk("tools/tests", (p) => p.endsWith(".java"));
-      const testHash = hashInputs(allTestJava, [porter.hash, ...tests]);
+      const testHash = hashInputs(allTestJava, ["v2", porter.hash, ...tests]);
       const testStamp = join(out, ".stamp");
       const steps: Step[] = [];
       if (porter.step) steps.push(porter.step);
       if (!copyFixtures || !existsSync(testStamp) || readFileSync(testStamp, "utf8").trim() !== testHash) {
-        if (copyFixtures) mkdirSync(out, { recursive: true });
+        if (copyFixtures) {
+          rmSync(out, { recursive: true, force: true });
+          mkdirSync(out, { recursive: true });
+        }
         // A test class compiles with every helper class it names (JarPortTest), found on the source path.
         steps.push({
           argv: javac(["--release", "25", "-encoding", "UTF-8", "-nowarn", "-cp", cp, "-sourcepath", "tools/tests", "-d", out,
@@ -404,12 +407,15 @@ export const CHECKS: Record<string, Check> = {
       const home = jdk(25);
       const porter = compiledPorterStep(home);
       const cp = porter.dir + SEP + asm;
-      const testHash = hashInputs(PREFLIGHT_TESTS, [porter.hash]);
+      const testHash = hashInputs(PREFLIGHT_TESTS, ["v2", porter.hash]);
       const testStamp = join(out, ".stamp");
       const steps: Step[] = [];
       if (porter.step) steps.push(porter.step);
       if (!copyFixtures || !existsSync(testStamp) || readFileSync(testStamp, "utf8").trim() !== testHash) {
-        if (copyFixtures) mkdirSync(out, { recursive: true });
+        if (copyFixtures) {
+          rmSync(out, { recursive: true, force: true });
+          mkdirSync(out, { recursive: true });
+        }
         steps.push({
           argv: javac(["--release", "25", "-encoding", "UTF-8", "-cp", cp, "-d", out, ...PREFLIGHT_TESTS], home),
           onSuccess: () => writeFileSync(testStamp, testHash),
