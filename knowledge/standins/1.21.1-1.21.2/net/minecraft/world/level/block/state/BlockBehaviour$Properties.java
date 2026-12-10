@@ -23,8 +23,13 @@ import net.minecraft.world.level.block.state.BlockBehaviour;
  */
 public final class BlockBehaviour$Properties {
 
-    /** The registry key (a ResourceKey) whose value a loader's deferred registration is making on this thread, or nothing. */
-    public static final ThreadLocal MAKING = new ThreadLocal();
+    /**
+     * The registry key (a ResourceKey) whose value a loader's deferred registration is making on this thread, or nothing.
+     * Each ported jar carries its own copy of the stand-ins, and a library often registers what its mod's code makes
+     * (handcrafted's blocks through resourcefullib's DeferredRegister), so every copy finds the one ThreadLocal kept under
+     * a system property.
+     */
+    public static final ThreadLocal MAKING = (ThreadLocal) System.getProperties().computeIfAbsent("mmt.standin.making", key -> new ThreadLocal());
 
     private BlockBehaviour$Properties() {}
 
