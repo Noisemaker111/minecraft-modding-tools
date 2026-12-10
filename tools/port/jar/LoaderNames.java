@@ -24,7 +24,19 @@ final class LoaderNames {
             return Map.of();
         }
         Path came = originalsDir == null ? null : originalsDir.resolve(name);
-        return intermediary(jar) ? ModNames.Back.methodNames(jar) : came != null && Files.isRegularFile(came) ? ModNames.Back.methodNames(Files.readAllBytes(came)) : Map.of();
+        return intermediary(jar) ? ModNames.Back.methodNames(jar) : came != null && Files.isRegularFile(came) ? ModNames.Back.methodNames(came) : Map.of();
+    }
+
+    /** Same as originals(byte[], String) using the already-unpacked active entries (zero redundant unzip). */
+    Map<String, Set<String>> originals(JarEntries.Unpacked unpacked, boolean isIntermediary, String name) throws IOException {
+        if (!port.loader.equals("fabric")) {
+            return Map.of();
+        }
+        if (isIntermediary) {
+            return ModNames.Back.methodNames(unpacked.files());
+        }
+        Path came = originalsDir == null ? null : originalsDir.resolve(name);
+        return came != null && Files.isRegularFile(came) ? ModNames.Back.methodNames(came) : Map.of();
     }
     Path originalsDir; // where each jar is as it came, by its file name, when the jars given were read into Mojang's names first
     ModNames in;

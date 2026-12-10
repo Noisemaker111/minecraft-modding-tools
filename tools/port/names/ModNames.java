@@ -130,6 +130,15 @@ public final class ModNames {
     byte[] jar(byte[] bytes, Counts n) throws IOException {
         Map<String, Long> times = new HashMap<>();
         Map<String, byte[]> entries = JarEntries.entries(bytes, "", times);
+        return jarEntries(entries, times, null, n).zip(Deflater.DEFAULT_COMPRESSION);
+    }
+
+    /** One unpacked jar, nested jars included, in Mojang names, keeping untouched passive entries lazy. */
+    JarEntries.Unpacked jarUnpacked(JarEntries.Unpacked in, Counts n) throws IOException {
+        return jarEntries(in.files(), in.times(), in.passive(), n);
+    }
+
+    private JarEntries.Unpacked jarEntries(Map<String, byte[]> entries, Map<String, Long> times, JarEntries.Passive passive, Counts n) throws IOException {
         Map<String, Object> meta = Map.of();
         byte[] fmj = entries.get("fabric.mod.json");
         if (fmj != null) {
@@ -190,19 +199,7 @@ public final class ModNames {
             }
             out.put("META-INF/jarjar/metadata.json", Json.write(Map.of("jars", list)).getBytes(StandardCharsets.UTF_8));
         }
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(buffer)) {
-            Set<String> folders = new HashSet<>();
-            for (var e : out.entrySet()) {
-                JarEntries.folders(zip, folders, e.getKey(), times);
-                ZipEntry entry = new ZipEntry(e.getKey());
-                entry.setTime(times.getOrDefault(e.getKey(), 0L));
-                zip.putNextEntry(entry);
-                zip.write(e.getValue());
-                zip.closeEntry();
-            }
-        }
-        return buffer.toByteArray();
+        return JarEntries.Unpacked.written(out, times, passive);
     }
 
     /**
@@ -856,8 +853,45 @@ public final class ModNames {
          * goes back to the id the jar called it by.
          */
         static Map<String, Set<String>> methodNames(byte[] jar) throws IOException {
+            return methodNamesFromClasses(classesIn(jar));
+        }
+
+        /** Reads only .class and nested .jar entries via ZipFile central directory, skipping all passive assets. */
+        static Map<String, Set<String>> methodNames(Path jarFile) throws IOException {
+            List<byte[]> classes = new ArrayList<>();
+            Map<String, byte[]> jars = new LinkedHashMap<>();
+            try (ZipFile zf = new ZipFile(jarFile.toFile())) {
+                Enumeration<? extends ZipEntry> en = zf.entries();
+                while (en.hasMoreElements()) {
+                    ZipEntry e = en.nextElement();
+                    if (e.isDirectory()) {
+                        continue;
+                    }
+                    String n = e.getName();
+                    if (n.endsWith(".class") && !n.startsWith("META-INF/versions/")) {
+                        try (InputStream in = zf.getInputStream(e)) {
+                            classes.add(in.readAllBytes());
+                        }
+                    } else if (n.endsWith(".jar") || n.equals("fabric.mod.json") || n.equals("META-INF/jarjar/metadata.json")) {
+                        try (InputStream in = zf.getInputStream(e)) {
+                            jars.put(n, in.readAllBytes());
+                        }
+                    }
+                }
+            }
+            for (String n : new TreeSet<>(JarEntries.nested(jars))) {
+                classes.addAll(classesIn(jars.get(n), null));
+            }
+            return methodNamesFromClasses(classes);
+        }
+
+        static Map<String, Set<String>> methodNames(Map<String, byte[]> entries) throws IOException {
+            return methodNamesFromClasses(classesIn(entries, null));
+        }
+
+        private static Map<String, Set<String>> methodNamesFromClasses(List<byte[]> classes) {
             Map<String, Set<String>> out = new HashMap<>();
-            for (byte[] bytes : classesIn(jar)) {
+            for (byte[] bytes : classes) {
                 ClassReader r = new ClassReader(bytes);
                 Set<String> names = out.computeIfAbsent(r.getClassName(), k -> new HashSet<>());
                 r.accept(new ClassVisitor(Opcodes.ASM9) {
@@ -883,6 +917,10 @@ public final class ModNames {
          * (AbstractMethodError), and nothing here can tell which intermediary name it needs.
          */
         List<String> gaps(byte[] bytes, Map<String, Set<String>> originals) throws IOException {
+            return gaps(new Jar(classesIn(bytes, game.version), originals), originals);
+        }
+
+        List<String> gaps(Jar jar, Map<String, Set<String>> originals) {
             if (gameNames == null) {
                 gameNames = new HashSet<>();
                 methods.forEach((key, inter) -> {
@@ -892,7 +930,6 @@ public final class ModNames {
                     }
                 });
             }
-            Jar jar = new Jar(classesIn(bytes, game.version), originals);
             List<String> out = new ArrayList<>();
             for (var e : jar.own.entrySet()) {
                 Own o = e.getValue();
@@ -912,6 +949,111 @@ public final class ModNames {
             }
             Collections.sort(out);
             return out;
+        }
+
+        /**
+         * Runs both Fabric hand-back checks (gaps and declaredTwice) directly on unpacked entries in a single pass,
+         * with zero zipping, zero unzipping, and zero ASM ClassRemapper bytecode emission. Returns the built Jar so a
+         * --runtime-names caller can reuse it without rebuilding.
+         */
+        Jar checkUnpacked(Map<String, byte[]> entries, Map<String, Set<String>> originals, List<Object> unlinked) throws IOException {
+            List<byte[]> allClasses = new ArrayList<>();
+            List<byte[]> remappedClasses = new ArrayList<>();
+            List<byte[]> skippedClasses = new ArrayList<>();
+            collectForCheck(entries, game.version, false, allClasses, remappedClasses, skippedClasses);
+            Jar jar = new Jar(allClasses, originals);
+            for (String gap : gaps(jar, originals)) {
+                unlinked.add("method name lost in the Fabric hand-back: " + gap);
+            }
+            for (byte[] c : remappedClasses) {
+                checkDeclaredTwice(jar, c, unlinked);
+            }
+            for (byte[] c : skippedClasses) {
+                for (String twice : JarEntries.declaredTwice(c)) {
+                    unlinked.add("does not verify in Fabric's names: method declared twice: " + twice);
+                }
+            }
+            return jar;
+        }
+
+        private void collectForCheck(Map<String, byte[]> entries, String release, boolean skipRemap,
+                List<byte[]> allClasses, List<byte[]> remappedClasses, List<byte[]> skippedClasses) throws IOException {
+            for (var e : entries.entrySet()) {
+                if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
+                    allClasses.add(e.getValue());
+                    if (skipRemap) {
+                        skippedClasses.add(e.getValue());
+                    } else {
+                        remappedClasses.add(e.getValue());
+                    }
+                }
+            }
+            Set<String> listed = JarEntries.listed(entries);
+            Set<String> loadedByItself = JarEntries.selfLoaded(entries, listed);
+            Set<String> nested = new TreeSet<>(listed);
+            nested.addAll(loadedByItself);
+            for (String n : nested) {
+                byte[] inner = entries.get(n);
+                if (inner != null && (release == null || BundledMods.fabricLoads(inner, release))) {
+                    boolean innerSkip = skipRemap || (loadedByItself.contains(n) && JarEntries.notIn(inner, game.classes::containsKey) != null);
+                    collectNestedForCheck(inner, release, innerSkip, allClasses, remappedClasses, skippedClasses);
+                }
+            }
+        }
+
+        private void collectNestedForCheck(byte[] jarBytes, String release, boolean skipRemap,
+                List<byte[]> allClasses, List<byte[]> remappedClasses, List<byte[]> skippedClasses) throws IOException {
+            Map<String, byte[]> jars = new LinkedHashMap<>();
+            try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(jarBytes))) {
+                for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+                    String n = e.getName();
+                    if (n.endsWith(".class") && !n.startsWith("META-INF/versions/")) {
+                        byte[] bytes = zip.readAllBytes();
+                        allClasses.add(bytes);
+                        if (skipRemap) {
+                            skippedClasses.add(bytes);
+                        } else {
+                            remappedClasses.add(bytes);
+                        }
+                    } else if (n.endsWith(".jar") || n.equals("fabric.mod.json") || n.equals("META-INF/jarjar/metadata.json")) {
+                        jars.put(n, zip.readAllBytes());
+                    }
+                }
+            }
+            Set<String> listed = JarEntries.listed(jars);
+            Set<String> loadedByItself = JarEntries.selfLoaded(jars, listed);
+            Set<String> nested = new TreeSet<>(listed);
+            nested.addAll(loadedByItself);
+            for (String n : nested) {
+                byte[] inner = jars.get(n);
+                if (inner != null && (release == null || BundledMods.fabricLoads(inner, release))) {
+                    boolean innerSkip = skipRemap || (loadedByItself.contains(n) && JarEntries.notIn(inner, game.classes::containsKey) != null);
+                    collectNestedForCheck(inner, release, innerSkip, allClasses, remappedClasses, skippedClasses);
+                }
+            }
+        }
+
+        private void checkDeclaredTwice(Jar jar, byte[] bytes, List<Object> unlinked) {
+            ClassReader r;
+            try {
+                r = new ClassReader(bytes);
+            } catch (RuntimeException unreadable) {
+                return;
+            }
+            String owner = r.getClassName();
+            String dotted = Exposure.dotted(cls(owner));
+            Set<String> seen = new HashSet<>();
+            r.accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                    String mappedName = owner.startsWith("[") || name.startsWith("<") ? name : jar.member('m', owner, name, desc);
+                    String mappedDesc = Back.this.desc(desc);
+                    if (!seen.add(mappedName + mappedDesc)) {
+                        unlinked.add("does not verify in Fabric's names: method declared twice: " + dotted + "." + mappedName + mappedDesc);
+                    }
+                    return null;
+                }
+            }, ClassReader.SKIP_CODE);
         }
 
         static final java.util.regex.Pattern GAME_TYPE = java.util.regex.Pattern.compile("L(net/minecraft/|com/mojang/blaze3d/)");
@@ -978,9 +1120,28 @@ public final class ModNames {
             return out;
         }
 
-        byte[] jar(byte[] bytes, Jar shared) throws IOException {
-            Map<String, Long> times = new HashMap<>();
-            Map<String, byte[]> entries = JarEntries.entries(bytes, "", times);
+        static List<byte[]> classesIn(Map<String, byte[]> entries, String release) throws IOException {
+            List<byte[]> out = new ArrayList<>();
+            for (var e : entries.entrySet()) {
+                if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
+                    out.add(e.getValue());
+                }
+            }
+            for (String n : new TreeSet<>(JarEntries.nested(entries))) {
+                byte[] inner = entries.get(n);
+                if (inner != null && (release == null || BundledMods.fabricLoads(inner, release))) {
+                    out.addAll(classesIn(inner, release));
+                }
+            }
+            return out;
+        }
+
+        JarEntries.Unpacked jarUnpacked(JarEntries.Unpacked ported, Map<String, Set<String>> originals) throws IOException {
+            return jarUnpacked(ported, new Jar(classesIn(ported.files(), game.version), originals));
+        }
+
+        JarEntries.Unpacked jarUnpacked(JarEntries.Unpacked ported, Jar shared) throws IOException {
+            Map<String, byte[]> entries = ported.files();
             Map<String, Object> meta = Map.of();
             if (entries.get("fabric.mod.json") != null) {
                 try {
@@ -1020,19 +1181,13 @@ public final class ModNames {
                 out.put(name, data);
             }
             JarEntries.redigest(out, entries, handed);
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            try (ZipOutputStream zip = new ZipOutputStream(buffer)) {
-                Set<String> folders = new HashSet<>();
-                for (var e : out.entrySet()) {
-                    JarEntries.folders(zip, folders, e.getKey(), times);
-                    ZipEntry entry = new ZipEntry(e.getKey());
-                    entry.setTime(times.getOrDefault(e.getKey(), 0L));
-                    zip.putNextEntry(entry);
-                    zip.write(e.getValue());
-                    zip.closeEntry();
-                }
-            }
-            return buffer.toByteArray();
+            return JarEntries.Unpacked.written(out, ported.times(), ported.passive());
+        }
+
+        byte[] jar(byte[] bytes, Jar shared) throws IOException {
+            Map<String, Long> times = new HashMap<>();
+            Map<String, byte[]> entries = JarEntries.entries(bytes, "", times);
+            return jarUnpacked(new JarEntries.Unpacked(entries, times), shared).zip(Deflater.DEFAULT_COMPRESSION);
         }
 
         byte[] cls(Jar jar, byte[] bytes, String[] renamed) {

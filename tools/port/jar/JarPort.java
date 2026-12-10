@@ -1094,12 +1094,14 @@ public final class JarPort {
                         long whole = reading;
                         JarEntries.Unpacked in;
                         if (first) {
-                            byte[] shipped = Files.readAllBytes(jar);
-                            Stages.bytes("jar read", shipped.length, 0, 1);
+                            long fileBytes = Files.size(jar);
+                            Stages.bytes("jar read", fileBytes, 0, 1);
+                            JarEntries.Unpacked raw = JarEntries.Unpacked.of(jar, name);
+                            boolean isInter = "fabric".equals(port.loader) && LoaderNames.intermediary(raw.files());
                             if (!state.originals.containsKey(jar)) {
-                                state.originals.put(jar, port.loaderNames.originals(shipped, name));
+                                state.originals.put(jar, port.loaderNames.originals(raw, isInter, name));
                             }
-                            in = port.read(shipped, name);
+                            in = port.read(raw, isInter, name);
                         } else {
                             in = port.read(state.unpacked.get(jar), name);
                         }
@@ -1112,16 +1114,20 @@ public final class JarPort {
                         if (last) {
                             state.unpacked.remove(jar);
                             long zipping = System.nanoTime();
-                            byte[] ported = port.port(out, results, state.originals.get(jar));
+                            JarEntries.Unpacked ready = port.finalizePort(out, results, state.originals.get(jar));
                             Stages.add("jar zip and hand-back", zipping);
-                            Stages.bytes("jar zip and hand-back", 0, ported.length, 1);
                             long writing = System.nanoTime();
-                            if (!REPORT_ONLY) {
-                                Files.write(dest.apply(jar), ported);
-                                Stages.bytes("jar write and hash", 0, ported.length, 1);
-                            }
+                            long[] outBytes = new long[1];
+                            int level = port.between ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION;
                             // What the port wrote, as a hash: a mod whose ported jar is the same as before needs no new proof in game.
-                            state.ported.put(jar, HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(ported), 0, 8));
+                            String hash = REPORT_ONLY
+                                ? ready.sha256Hex(level, outBytes)
+                                : ready.writeAndSha256Hex(dest.apply(jar), level, outBytes);
+                            Stages.bytes("jar zip and hand-back", 0, outBytes[0], 1);
+                            if (!REPORT_ONLY) {
+                                Stages.bytes("jar write and hash", 0, outBytes[0], 1);
+                            }
+                            state.ported.put(jar, hash);
                             Stages.add("jar write and hash", writing);
                         } else {
                             state.unpacked.put(jar, out);
@@ -1269,16 +1275,22 @@ public final class JarPort {
 
     /** A jar as this step reads it: in Mojang's names where Fabric's intermediary names it (LoaderNames.intermediary). */
     JarEntries.Unpacked read(byte[] jar, String name) throws IOException {
-        if (loader.equals("fabric") && compareVersions(a.version, UNOBFUSCATED) < 0 && LoaderNames.intermediary(jar)) {
-            jar = loaderNames.fabricIn().jar(jar, new ModNames.Counts());
+        JarEntries.Unpacked raw = JarEntries.Unpacked.of(jar, name);
+        return read(raw, loader.equals("fabric") && compareVersions(a.version, UNOBFUSCATED) < 0 && LoaderNames.intermediary(raw.files()), name);
+    }
+
+    /** Already-unpacked jar: remaps active entries only when Fabric intermediary is detected. */
+    JarEntries.Unpacked read(JarEntries.Unpacked raw, boolean isIntermediary, String name) throws IOException {
+        if (isIntermediary && loader.equals("fabric") && compareVersions(a.version, UNOBFUSCATED) < 0) {
+            return loaderNames.fabricIn().jarUnpacked(raw, new ModNames.Counts());
         }
-        return JarEntries.Unpacked.of(jar, name);
+        return raw;
     }
 
     /** The step before's port of a jar as this step reads it. */
     JarEntries.Unpacked read(JarEntries.Unpacked jar, String name) throws IOException {
         if (loader.equals("fabric") && compareVersions(a.version, UNOBFUSCATED) < 0 && LoaderNames.intermediary(jar.files())) {
-            return read(jar.zip(Deflater.NO_COMPRESSION), name);
+            return loaderNames.fabricIn().jarUnpacked(jar, new ModNames.Counts());
         }
         return jar;
     }
@@ -1288,33 +1300,30 @@ public final class JarPort {
         return verifier.fitting(jar, name, results);
     }
 
-    /** The jar the last step of a port gives (step), the only one a Fabric jar is handed back from. */
-    byte[] port(JarEntries.Unpacked ported, List<Map<String, Object>> results, Map<String, Set<String>> originals) throws IOException {
-        byte[] out = ported.zip(between ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION);
+    /** Runs Fabric hand-back checks in-memory on ported, and remaps back only when runtimeNames is requested. */
+    JarEntries.Unpacked finalizePort(JarEntries.Unpacked ported, List<Map<String, Object>> results, Map<String, Set<String>> originals) throws IOException {
         boolean fabric = loader.equals("fabric");
         if (fabric && compareVersions(b.version, UNOBFUSCATED) < 0 && !results.isEmpty()) {
-            // Fabric runs the jar in intermediary: a method whose name the hand-back cannot give is never called.
+            // Fabric runs the jar in intermediary: a method whose name the hand-back cannot give is never called, and
+            // two methods given one intermediary name fail class loading (ClassFormatError). Checked directly in memory.
             @SuppressWarnings("unchecked") List<Object> unlinked = (List<Object>) results.get(results.size() - 1).get("unlinked");
             ModNames.Back back = loaderNames.handBack();
-            for (String gap : back != null ? back.gaps(out, originals) : List.<String>of()) {
-                unlinked.add("method name lost in the Fabric hand-back: " + gap);
+            ModNames.Back.Jar shared = back == null ? null : back.checkUnpacked(ported.files(), originals, unlinked);
+            if (runtimeNames && back != null && shared != null) {
+                return back.jarUnpacked(ported, shared);
             }
-            // Two of a class's methods the hand-back gives one intermediary name is a class the JVM refuses to load
-            // (GeckoLib's GeoProjectilesRenderer on 1.19); only the names Fabric runs show it.
-            byte[] handed = back == null ? null : back.jar(out, originals);
-            for (byte[] c : handed == null ? List.<byte[]>of() : ModNames.Back.classesIn(handed, b.version)) {
-                for (String twice : JarEntries.declaredTwice(c)) {
-                    unlinked.add("does not verify in Fabric's names: method declared twice: " + twice);
-                }
-            }
-            if (runtimeNames && handed != null) {
-                return handed;
-            }
+            return ported;
         }
         if (fabric && runtimeNames && compareVersions(b.version, UNOBFUSCATED) < 0) {
-            out = loaderNames.fabricOut().jar(out, originals);
+            return loaderNames.fabricOut().jarUnpacked(ported, originals);
         }
-        return out;
+        return ported;
+    }
+
+    /** The jar the last step of a port gives (step), the only one a Fabric jar is handed back from. */
+    byte[] port(JarEntries.Unpacked ported, List<Map<String, Object>> results, Map<String, Set<String>> originals) throws IOException {
+        JarEntries.Unpacked ready = finalizePort(ported, results, originals);
+        return ready.zip(between ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION);
     }
 
     /** The first release Fabric runs in Mojang's names; before it, in that release's intermediary. */
@@ -1657,7 +1666,7 @@ public final class JarPort {
             // Read only while its jar is ported: held after, it is a jar's classes more than the worker's next jar needs.
             tree = new Carried(Map.of());
         }
-        return JarEntries.Unpacked.written(written, times);
+        return JarEntries.Unpacked.written(written, times, jar.passive());
     }
 
     /** The data pass (DataIds) on a jar's own entries; whether it judged the ids against the release ported to. */
