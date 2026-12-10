@@ -375,6 +375,75 @@ public final class VersionMap {
 
     record Member(String owner, String name, String desc, String interDesc) {}
 
+    /** Shared binary snapshot helpers (string pool + atomic temp-file publish) for Exposure.SnapCache and Table.mojmap. */
+    static final class SnapIO {
+        @FunctionalInterface
+        interface Writer {
+            void write(DataOutputStream out) throws IOException;
+        }
+
+        static final class Pool {
+            private final Map<String, Integer> map;
+            private final List<String> list;
+
+            Pool(int cap) {
+                this.map = new HashMap<>(cap);
+                this.list = new ArrayList<>(cap);
+            }
+
+            int id(String str) {
+                if (str == null) {
+                    return -1;
+                }
+                Integer idx = map.get(str);
+                if (idx == null) {
+                    idx = list.size();
+                    map.put(str, idx);
+                    list.add(str);
+                }
+                return idx;
+            }
+
+            void write(DataOutputStream out) throws IOException {
+                out.writeInt(list.size());
+                for (String s : list) {
+                    out.writeUTF(s);
+                }
+            }
+        }
+
+        static String[] readPool(DataInputStream in) throws IOException {
+            int n = in.readInt();
+            String[] pool = new String[n];
+            for (int i = 0; i < n; i++) {
+                pool[i] = in.readUTF();
+            }
+            return pool;
+        }
+
+        static void updateFileMeta(java.security.MessageDigest sha, Path p) throws IOException {
+            String meta = "\0" + p.toAbsolutePath() + ":" + Files.size(p) + ":" + Files.getLastModifiedTime(p).toMillis();
+            sha.update(meta.getBytes(StandardCharsets.UTF_8));
+        }
+
+        static void writeAtomic(Path file, Writer body) {
+            try {
+                Files.createDirectories(file.getParent());
+                Path part = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".part");
+                try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(part), 65536))) {
+                    body.write(out);
+                }
+                try {
+                    Files.move(part, file, StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException another) {
+                    Files.deleteIfExists(part);
+                }
+            } catch (Throwable ignored) {
+                // Persistence failure never breaks loading.
+            }
+        }
+    }
+
     static final class Table {
 
         final String version;
@@ -411,12 +480,20 @@ public final class VersionMap {
         /**
          * A release's intermediary names in Mojang's (load), read once per process and only read after: a Fabric port
          * reads them for the names its mods came in and again for the names it hands them back in, every worker for itself.
+         * Persisted in a compact binary format under ~/.mmt/exposure/snaps/ so handBack skips reparsing ProGuard + Tiny.
          */
         static Table mojmap(String version) throws Exception {
             try {
                 return MOJMAP.computeIfAbsent(version, v -> {
                     try {
-                        return load(v, "mojmap");
+                        Path snap = mojmapSnapFile(v);
+                        Table cached = readMojmapSnap(snap, v);
+                        if (cached != null) {
+                            return cached;
+                        }
+                        Table built = load(v, "mojmap");
+                        writeMojmapSnap(snap, built);
+                        return built;
                     } catch (Exception failed) {
                         throw new java.util.concurrent.CompletionException(failed);
                     }
@@ -424,6 +501,112 @@ public final class VersionMap {
             } catch (java.util.concurrent.CompletionException failed) {
                 throw failed.getCause() instanceof Exception e ? e : failed;
             }
+        }
+
+        private static final int MOJMAP_MAGIC = 0x4D4D544D; // "MMTM"
+        private static final int MOJMAP_SCHEMA = 1;
+
+        private static Path mojmapSnapFile(String version) {
+            try {
+                String manifest = fetchText("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", "version_manifest_v2.json");
+                int at = manifest.indexOf("\"id\": \"" + version + "\"");
+                if (at < 0) {
+                    at = manifest.indexOf("\"id\":\"" + version + "\"");
+                }
+                if (at < 0) {
+                    return null;
+                }
+                String vj = fetchText(jsonString(manifest, "url", at), "version-" + version + ".json");
+                Path inter = intermediary(version);
+                java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+                sha.update(("mojmap-v" + MOJMAP_SCHEMA + "\0" + version + "\0" + VersionMap.cache.toAbsolutePath() + "\0").getBytes(StandardCharsets.UTF_8));
+                sha.update(vj.getBytes(StandardCharsets.UTF_8));
+                SnapIO.updateFileMeta(sha, inter);
+                String hex = java.util.HexFormat.of().formatHex(sha.digest()).substring(0, 24);
+                String env = System.getenv("MMT_EXPOSURE_HOME");
+                Path home = env != null ? Path.of(env) : Path.of(System.getProperty("user.home"), ".mmt", "exposure");
+                return home.resolve("snaps").resolve("mojmap-" + version + "-" + hex + ".bin");
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        private static Table readMojmapSnap(Path file, String version) {
+            if (file == null || !Files.isRegularFile(file)) {
+                return null;
+            }
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file), 65536))) {
+                if (in.readInt() != MOJMAP_MAGIC || in.readInt() != MOJMAP_SCHEMA) {
+                    return null;
+                }
+                String[] pool = SnapIO.readPool(in);
+                Table t = new Table(version);
+                int cCount = in.readInt();
+                for (int i = 0; i < cCount; i++) {
+                    t.classes.put(pool[in.readInt()], pool[in.readInt()]);
+                }
+                readMembers(in, pool, t.methods);
+                readMembers(in, pool, t.fields);
+                t.indexMoved();
+                return t;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        private static void readMembers(DataInputStream in, String[] pool, Map<String, Member> out) throws IOException {
+            int count = in.readInt();
+            for (int i = 0; i < count; i++) {
+                String k = in.readUTF();
+                String o = pool[in.readInt()];
+                String n = pool[in.readInt()];
+                String d = pool[in.readInt()];
+                int idIdx = in.readInt();
+                out.put(k, new Member(o, n, d, idIdx < 0 ? null : pool[idIdx]));
+            }
+        }
+
+        private static void writeMembers(DataOutputStream out, SnapIO.Pool pool, Map<String, Member> map) throws IOException {
+            out.writeInt(map.size());
+            for (var e : map.entrySet()) {
+                Member m = e.getValue();
+                out.writeUTF(e.getKey());
+                out.writeInt(pool.id(m.owner()));
+                out.writeInt(pool.id(m.name()));
+                out.writeInt(pool.id(m.desc()));
+                out.writeInt(pool.id(m.interDesc()));
+            }
+        }
+
+        private static void writeMojmapSnap(Path file, Table t) {
+            if (file == null) {
+                return;
+            }
+            SnapIO.Pool pool = new SnapIO.Pool(t.classes.size() * 4);
+            for (var e : t.classes.entrySet()) {
+                pool.id(e.getKey());
+                pool.id(e.getValue());
+            }
+            for (Map<String, Member> map : List.of(t.methods, t.fields)) {
+                for (Member m : map.values()) {
+                    pool.id(m.owner());
+                    pool.id(m.name());
+                    pool.id(m.desc());
+                    pool.id(m.interDesc());
+                }
+            }
+            SnapIO.writeAtomic(file, out -> {
+                out.writeInt(MOJMAP_MAGIC);
+                out.writeInt(MOJMAP_SCHEMA);
+                pool.write(out);
+                out.writeInt(t.classes.size());
+                for (var e : t.classes.entrySet()) {
+                    out.writeInt(pool.id(e.getKey()));
+                    out.writeInt(pool.id(e.getValue()));
+                }
+                writeMembers(out, pool, t.methods);
+                writeMembers(out, pool, t.fields);
+            });
         }
 
         static final Map<String, Table> MOJMAP = new java.util.concurrent.ConcurrentHashMap<>();
