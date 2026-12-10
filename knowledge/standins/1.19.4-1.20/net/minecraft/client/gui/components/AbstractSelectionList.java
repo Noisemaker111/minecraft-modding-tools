@@ -1,0 +1,29 @@
+package mmt.standin.net.minecraft.client.gui.components;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.Minecraft;
+
+/**
+ * The 1.19.4 render(PoseStack, int, int, float) path for selection lists. The corresponding method in 1.20
+ * takes GuiGraphics. Direct subclasses retain the old overload for super calls, and ordinary calls
+ * dispatch to the receiver's 1.20 implementation.
+ * Fabric's 1.20 migration post documents the change (https://fabricmc.net/2023/05/25/120.html).
+ */
+public abstract class AbstractSelectionList extends net.minecraft.client.gui.components.AbstractSelectionList {
+    public AbstractSelectionList(Minecraft client, int width, int height, int top, int bottom, int itemHeight) {
+        super(client, width, height, top, bottom, itemHeight);
+    }
+
+    public void render(PoseStack pose, int mouseX, int mouseY, float partialTick) {
+        GuiGraphics graphics = mmt.standin.net.minecraft.client.gui.GuiGraphics.at(pose);
+        super.render(graphics, mouseX, mouseY, partialTick);
+        graphics.flush();
+    }
+
+    public static void render(net.minecraft.client.gui.components.AbstractSelectionList self, PoseStack pose, int mouseX, int mouseY, float partialTick) {
+        GuiGraphics graphics = mmt.standin.net.minecraft.client.gui.GuiGraphics.at(pose);
+        self.render(graphics, mouseX, mouseY, partialTick);
+        graphics.flush();
+    }
+}

@@ -1,7 +1,6 @@
 package mmt.standin.net.minecraft.client.gui.components;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 
 /**
@@ -20,17 +19,8 @@ public final class Renderable {
 
     private Renderable() {}
 
-    /** A GuiGraphics drawing where the old pose stack stood: 1.20's public constructor, its pose set to the old one's top. */
-    static GuiGraphics graphics(PoseStack pose) {
-        Minecraft mc = Minecraft.getInstance();
-        GuiGraphics graphics = new GuiGraphics(mc, mc.renderBuffers().bufferSource());
-        graphics.pose().last().pose().set(pose.last().pose());
-        graphics.pose().last().normal().set(pose.last().normal());
-        return graphics;
-    }
-
     public static void render(net.minecraft.client.gui.components.Renderable self, PoseStack pose, int mouseX, int mouseY, float partialTick) {
-        GuiGraphics graphics = graphics(pose);
+        GuiGraphics graphics = mmt.standin.net.minecraft.client.gui.GuiGraphics.at(pose);
         self.render(graphics, mouseX, mouseY, partialTick);
         graphics.flush();
     }
