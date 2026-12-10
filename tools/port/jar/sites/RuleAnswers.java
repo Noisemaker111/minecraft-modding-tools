@@ -98,11 +98,16 @@ final class RuleAnswers {
      * Only where new was followed directly by dup, as javac and kotlinc write it.
      */
     boolean made(String owner, String declOwner, String desc) {
+        return made(sites.port.fixes, owner, declOwner, desc);
+    }
+
+    /** made, answered from book (a stand-in's init answers new X(args) even where X's constructor still links). */
+    boolean made(Map<String, List<JarPort.Fix>> book, String owner, String declOwner, String desc) {
         String[] pending = sites.news.isEmpty() ? null : sites.news.peek();
         if (pending == null || !pending[0].equals(owner) || pending[1] == null) {
             return false;
         }
-        String[] added = fix(List.of(owner, declOwner), "<init>", desc, desc.substring(0, desc.indexOf(')') + 1) + "L" + owner + ";", false);
+        String[] added = fix(book, List.of(owner, declOwner), "<init>", desc, desc.substring(0, desc.indexOf(')') + 1) + "L" + owner + ";", false);
         if (added == null) {
             return false;
         }
