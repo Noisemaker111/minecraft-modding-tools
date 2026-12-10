@@ -363,6 +363,32 @@ public final class JarPort {
      */
     static final long PORT_WORKER = 400L << 20;
 
+    /**
+     * Where a port's time goes, by stage, summed over the threads that ran it (a step's workers run side by side, so a
+     * stage's seconds can be more than the wall time): read into the report's "stages" and printed on stderr as each step
+     * ends, so a slow port says which part is slow while it runs instead of one number for the whole process.
+     */
+    static final class Stages {
+        static final Map<String, java.util.concurrent.atomic.LongAdder> NANOS = new java.util.concurrent.ConcurrentHashMap<>();
+        static final long STARTED = System.nanoTime();
+
+        /** Adds the time since started (a System.nanoTime) to stage. */
+        static void add(String stage, long started) {
+            NANOS.computeIfAbsent(stage, k -> new java.util.concurrent.atomic.LongAdder()).add(System.nanoTime() - started);
+        }
+
+        /** Each stage's seconds, one decimal, in the order they were first timed. */
+        static Map<String, Object> seconds() {
+            Map<String, Object> out = new TreeMap<>();
+            NANOS.forEach((k, v) -> out.put(k, Math.round(v.sum() / 1e8) / 10.0));
+            return out;
+        }
+
+        static void say(String text) {
+            System.err.printf("[JarPort %6.1f s] %s%n", (System.nanoTime() - STARTED) / 1e9, text);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         String from = null, to = null, out = null, loader = null, report = null, book = null, chain = null, plan = null, dataFrom = null;
         boolean runtime = false, hopsOnly = false;
@@ -557,17 +583,23 @@ public final class JarPort {
         }
         Reads reader = new Reads(reads, loader);
         Trunk state = new Trunk();
+        long reading = System.nanoTime();
         GameDiff.Snap was = Exposure.snap(trunk.get(0), loader, false);
+        Stages.add("releases read (waited)", reading);
         for (int p = 0; p < trunk.size(); p++) {
             for (Target t : branches.getOrDefault(p, List.of())) {
                 Trunk mine = state.copy();
+                reading = System.nanoTime();
                 GameDiff.Snap now = reader.next();
+                Stages.add("releases read (waited)", reading);
                 step(was, now, t.maps().get(p), trunk.get(0), dataFrom, trunk.get(p), t.to(), t.to(), jar -> dest.apply(t, jar), p == 0, mine, order, workers, loader, runtime, book, originalsDir);
                 branched.accept(t, mine);
                 done(t.to(), reader);
             }
             if (p + 1 < trunk.size()) {
+                reading = System.nanoTime();
                 GameDiff.Snap now = reader.next();
+                Stages.add("releases read (waited)", reading);
                 step(was, now, trunkMaps.get(p), trunk.get(0), dataFrom, trunk.get(p), trunk.get(p + 1), longest.to(), null, p == 0, state, order, workers, loader, runtime, book, originalsDir);
                 done(trunk.get(p), reader);
                 was = now;
@@ -697,11 +729,14 @@ public final class JarPort {
                      java.util.function.Function<Path, Path> dest, boolean first, Trunk state, List<Path> order, int workers, String loader, boolean runtime, String book,
                      Path originalsDir) throws Exception {
         boolean last = dest != null;
+        long stepStarted = System.nanoTime();
+        Stages.say("step " + from + " -> " + to + ": " + order.size() + " jars on " + workers + " workers ...");
         // What making the porters adds to the new release (the step's stand-ins, libraries carried from the old one) is
         // taken out again after the step, so the next step reads the release as it was read.
         Set<String> read = new HashSet<>(now.classes.keySet());
         // Made one after another: making a porter adds the step's stand-ins and carried library classes to the releases.
         List<JarPort> porters = new ArrayList<>();
+        long making = System.nanoTime();
         for (int w = 0; w < workers; w++) {
             JarPort port = new JarPort(was, now, Path.of(map));
             if (loader != null) {
@@ -722,6 +757,7 @@ public final class JarPort {
             }
             porters.add(port);
         }
+        Stages.add("porters made (rules, stand-ins)", making);
         java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
         List<Thread> running = new ArrayList<>();
         for (JarPort port : porters) {
@@ -733,6 +769,7 @@ public final class JarPort {
                     }
                     String name = jar.getFileName().toString();
                     try {
+                        long reading = System.nanoTime();
                         JarEntries.Unpacked in;
                         if (first) {
                             byte[] shipped = Files.readAllBytes(jar);
@@ -743,14 +780,22 @@ public final class JarPort {
                         } else {
                             in = port.read(state.unpacked.get(jar), name);
                         }
+                        Stages.add("jar read", reading);
                         List<Map<String, Object>> results = state.nested.computeIfAbsent(jar, k -> new ArrayList<>());
+                        long porting = System.nanoTime();
+                        TRIES.set(0);
                         JarEntries.Unpacked out = port.step(in, name, results);
+                        Stages.add("jar port (all of it)", porting);
                         if (last) {
                             state.unpacked.remove(jar);
+                            long zipping = System.nanoTime();
                             byte[] ported = port.port(out, results, state.originals.get(jar));
+                            Stages.add("jar zip and hand-back", zipping);
+                            long writing = System.nanoTime();
                             Files.write(dest.apply(jar), ported);
                             // What the port wrote, as a hash: a mod whose ported jar is the same as before needs no new proof in game.
                             state.ported.put(jar, HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(ported), 0, 8));
+                            Stages.add("jar write and hash", writing);
                         } else {
                             state.unpacked.put(jar, out);
                         }
@@ -769,9 +814,12 @@ public final class JarPort {
         now.classes.keySet().retainAll(read);
         // What the game's own code did about each reference this step could not link, from the releases as the step read them.
         Map<String, Map<String, Object>> said = new HashMap<>();
+        long answering = System.nanoTime();
         for (Path jar : order) {
             answer(was, now, porters.get(0).unlinkedGame, state.nested.getOrDefault(jar, List.of()), said);
         }
+        Stages.add("game's answers (Exposure.says)", answering);
+        Stages.say("step " + from + " -> " + to + " done in " + String.format("%.1f", (System.nanoTime() - stepStarted) / 1e9) + " s; thread-seconds so far " + Stages.seconds());
     }
 
     /**
@@ -879,6 +927,8 @@ public final class JarPort {
                 .sorted(Comparator.comparing((Map.Entry<String, Set<String>> e) -> -e.getValue().size()).thenComparing(Map.Entry::getKey))
                 .forEach(e -> ranked.add(Map.of("member", e.getKey(), "mods", e.getValue().size())));
             r.put("unlinkedByMods", ranked);
+            // Where the whole process's time went so far (Stages): not part of any mod's answer.
+            r.put("stages", Stages.seconds());
             Files.writeString(Path.of(t.report()), Json.write(r), StandardCharsets.UTF_8);
         }
     }
@@ -961,6 +1011,24 @@ public final class JarPort {
 
     /** The port of a jar as its files (JarEntries.Unpacked), which it leaves as they are. */
     JarEntries.Unpacked port(JarEntries.Unpacked jar, String name, List<Map<String, Object>> results, Set<String> grants) throws IOException {
+        if (grants != null) {
+            return portOf(jar, name, results, grants);
+        }
+        // A jar's whole port, timed by which try it is: the verifier (PortVerifier.fitting) ports a jar again without the
+        // routes it refused, and a stand-in may be tried in a route's place.
+        long started = System.nanoTime();
+        try {
+            return portOf(jar, name, results, null);
+        } finally {
+            Stages.add(TRIES.get() == 0 ? "  first port" : "  verifier: ported again", started);
+            TRIES.set(TRIES.get() + 1);
+        }
+    }
+
+    /** How many whole ports of the jar this thread is on have run (port), for Stages. */
+    static final ThreadLocal<Integer> TRIES = ThreadLocal.withInitial(() -> 0);
+
+    JarEntries.Unpacked portOf(JarEntries.Unpacked jar, String name, List<Map<String, Object>> results, Set<String> grants) throws IOException {
         if (compareVersions(a.version, b.version) < 0) {
             return newerCode.portForward(jar, name, results, grants);
         }
@@ -1044,10 +1112,12 @@ public final class JarPort {
         MixinPoints.requires(mod, entries);
         everyStart.check(mod, entries);
         PLANNING.set(mod);
+        long planning = System.nanoTime();
         try {
             plan(mod);
         } finally {
             PLANNING.remove();
+            Stages.add("  plan (links, mixins)", planning);
         }
         eventBuses.buses(mod);
         for (var e : mod.split.entrySet()) {
@@ -1062,6 +1132,7 @@ public final class JarPort {
         Set<String> wasUnlinked = new TreeSet<>(mod.unlinked), wasSilent = new TreeSet<>(mod.silent), wasGranted = new TreeSet<>(mod.grants);
         Map<String, Integer> wasChanged = new TreeMap<>(mod.changed);
         Set<String> twinned = new HashSet<>();
+        long rewriting = System.nanoTime();
         for (int pass = 0; pass < 8; pass++) {
             int kept = mod.kept.size(), unmoved = mod.unmoved.size();
             rewritten.clear();
@@ -1096,10 +1167,15 @@ public final class JarPort {
             mod.changed.clear();
             mod.changed.putAll(wasChanged);
         }
+        Stages.add("  rewrite classes", rewriting);
         if (!between) {
+            long lowering = System.nanoTime();
             olderJava.lowerJava(mod, rewritten, entries, name);
+            Stages.add("  lower to older Java", lowering);
         }
+        long verifying = System.nanoTime();
         verifier.verify(mod, rewritten, entries);
+        Stages.add("  verifier", verifying);
         standIn.bundle(mod, rewritten, entries, name);
         List<String> atFiles = AccessFiles.atFiles(entries);
         String widener = fmj == null ? null : ModMetadata.widenerFile(fmj);

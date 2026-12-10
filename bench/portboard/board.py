@@ -290,6 +290,9 @@ def summarize(loader, frm, to, mods, unread, report, written, work, partial, sav
         "top": [{**r, **said.get(r["member"], {})} for r in report["unlinkedByMods"][:40]],
         # Where this run's time went: download, names, map and reports ran side by side; port and game after them.
         "seconds": seconds,
+        # Inside the port: JarPort's stages in thread-seconds (its workers run side by side), and how many mods it
+        # ported rather than read from the kept ports.
+        "portStages": {**report.get("stages", {}), "mods ported": report.get("ported", 0)},
     }
     order = nearest(rows, data)
     summary["types"] = by_type(rows, data)
@@ -342,6 +345,8 @@ def summarize(loader, frm, to, mods, unread, report, written, work, partial, sav
               + ("" if data is None else f"; {summary['modsThatLinkAndData']} of them also name nothing in their data that {to} dropped")
               + f"; {summary['loaderUses']} broken uses are of the loader's API, and {summary['modsHeldOnlyByLoader']} mods break on nothing else")
         print("seconds: " + ", ".join(f"{stage} {took:g}" for stage, took in seconds.items()))
+        if summary["portStages"].get("mods ported"):
+            print("inside the port (thread-seconds): " + ", ".join(f"{stage.strip()} {took:g}" for stage, took in summary["portStages"].items()))
         print("\nTypes of break, by the mods each one alone holds back (a way to handle the type finishes them, here and in every update):")
         for t in summary["types"][:10]:
             print(f"  finishes {t['finishes']:>3}, in {t['mods']:>3} mods, {t['references']:>4} references  {t['type']}   e.g. {t['examples'][0]}")

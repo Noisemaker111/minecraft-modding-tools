@@ -215,6 +215,7 @@ def jar_ports(loader, frm, targets, jars, runtime=False, cache=False, data_from=
             else:
                 todo.add(jar.name)
     todo = [j for j in jars if j.name in todo]
+    stages = {}
     if todo:
         written = Path(targets[0][2]).with_name(f"plan-{os.getpid()}-{uuid.uuid4().hex[:12]}.json")
         written.write_text(json.dumps({"ports": plan}), encoding="utf-8")
@@ -230,7 +231,10 @@ def jar_ports(loader, frm, targets, jars, runtime=False, cache=False, data_from=
             raise SystemExit(f"JarPort failed on {loader} {frm} -> {', '.join(t[0] for t in targets)} (exit {code}); its output is above")
         for to, _, report in targets:
             runs = functools.cache(lambda to=to: javalevels.release_java(to))
-            for m in json.loads(Path(report).read_text(encoding="utf-8"))["mods"]:
+            made = json.loads(Path(report).read_text(encoding="utf-8"))
+            # JarPort's own stages (thread-seconds), so a slow port says which part was slow; the last target's are the process's.
+            stages = made.get("stages", stages)
+            for m in made["mods"]:
                 m = javalevels.with_java_checked(m, loader, to, runs)
                 if not cache:
                     rows[to][m["mod"]] = m
@@ -254,7 +258,7 @@ def jar_ports(loader, frm, targets, jars, runtime=False, cache=False, data_from=
                 counts[member] = counts.get(member, 0) + 1
         merged[to] = {"from": frm, "to": to, "loader": loader, "linked": sum(1 for m in found if "error" not in m and not m["unlinked"]), "mods": found,
                       "unlinkedByMods": [{"member": k, "mods": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))],
-                      "ported": len(todo), "verified": checked}
+                      "ported": len(todo), "verified": checked, "stages": stages}
         Path(report).write_text(json.dumps(merged[to], indent=1), encoding="utf-8")
     return merged
 
