@@ -22,6 +22,39 @@ final class JarEntries {
         void run(int lo, int hi);
     }
 
+    @FunctionalInterface
+    interface IOIntTask {
+        void run(int index) throws IOException;
+    }
+
+    /** Executes [0, count) tasks in parallel on pool, rethrowing the first IOException if any task fails. */
+    static void runTasks(java.util.concurrent.ForkJoinPool pool, int count, IOIntTask body) throws IOException {
+        IOException[] ioErr = new IOException[1];
+        List<java.util.concurrent.ForkJoinTask<?>> tasks = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            final int idx = i;
+            tasks.add(java.util.concurrent.ForkJoinTask.adapt(() -> {
+                try {
+                    body.run(idx);
+                } catch (IOException ex) {
+                    synchronized (ioErr) {
+                        if (ioErr[0] == null) {
+                            ioErr[0] = ex;
+                        }
+                    }
+                }
+            }));
+        }
+        if (java.util.concurrent.ForkJoinTask.inForkJoinPool()) {
+            java.util.concurrent.ForkJoinTask.invokeAll(tasks);
+        } else {
+            pool.submit(() -> java.util.concurrent.ForkJoinTask.invokeAll(tasks)).join();
+        }
+        if (ioErr[0] != null) {
+            throw ioErr[0];
+        }
+    }
+
     /** Executes [0, n) in ForkJoin work-stealing chunks when pool is active; falls back to a direct range call otherwise. */
     static void runChunks(java.util.concurrent.ForkJoinPool pool, int n, int chunkSize, IntRange body) {
         int chunks = (n + chunkSize - 1) / chunkSize;
@@ -197,16 +230,36 @@ final class JarEntries {
     }
 
     private static boolean utfDescriptorsMatch(byte[] b, int[] utfOff, int[] utfLen, int cpCount, boolean skipJava, int minLen, int maxLen, SliceMatcher match) {
+        int minUtfLen = Math.max(4, minLen + 2);
         for (int i = 1; i < cpCount; i++) {
             int len = utfLen[i];
-            if (len < Math.max(4, minLen + 2)) {
+            if (len < minUtfLen) {
                 continue;
             }
             int off = utfOff[i];
+            // Every JVM field/method descriptor and generic signature starts with '(', 'L', '[', '<', or 'T'.
+            // Skipping all other UTF-8 constants bypasses class names (already checked in clsRef), method/field names,
+            // attribute names, and Kotlin @Metadata / string constants.
+            byte first = b[off];
+            if (first != '(' && first != 'L' && first != '[' && first != '<' && first != 'T') {
+                continue;
+            }
             int lim = off + len;
             for (int p = off; p < lim; p++) {
                 if (b[p] == 'L') {
                     int start = p + 1;
+                    // Fast-skip common Ljava/...; / Ljavax/...; descriptors when java/ is not in the match set.
+                    if (skipJava && start + 5 < lim && b[start] == 'j' && b[start + 1] == 'a' && b[start + 2] == 'v' && b[start + 3] == 'a'
+                        && (b[start + 4] == '/' || (b[start + 4] == 'x' && b[start + 5] == '/'))) {
+                        int q = start + 5;
+                        while (q < lim && b[q] != ';' && b[q] != '<') {
+                            q++;
+                        }
+                        if (q < lim) {
+                            p = q;
+                        }
+                        continue;
+                    }
                     int q = start;
                     boolean hasSlash = false;
                     while (q < lim) {

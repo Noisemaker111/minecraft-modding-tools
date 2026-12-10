@@ -23,8 +23,10 @@ final class LoaderNames {
         if (!port.loader.equals("fabric")) {
             return Map.of();
         }
+        ModNames.Back back = handBack();
+        JarEntries.ByteNameSet filter = back == null ? null : back.interestingOrigNames();
         Path came = originalsDir == null ? null : originalsDir.resolve(name);
-        return intermediary(jar) ? ModNames.Back.methodNames(jar) : came != null && Files.isRegularFile(came) ? ModNames.Back.methodNames(came) : Map.of();
+        return intermediary(jar) ? ModNames.Back.methodNames(jar, filter) : came != null && Files.isRegularFile(came) ? ModNames.Back.methodNames(came, filter) : Map.of();
     }
 
     /** Same as originals(byte[], String) using the already-unpacked active entries (zero redundant unzip). */
@@ -32,11 +34,13 @@ final class LoaderNames {
         if (!port.loader.equals("fabric")) {
             return Map.of();
         }
+        ModNames.Back back = handBack();
+        JarEntries.ByteNameSet filter = back == null ? null : back.interestingOrigNames();
         if (isIntermediary) {
-            return ModNames.Back.methodNames(unpacked.files());
+            return ModNames.Back.methodNames(unpacked.files(), filter);
         }
         Path came = originalsDir == null ? null : originalsDir.resolve(name);
-        return came != null && Files.isRegularFile(came) ? ModNames.Back.methodNames(came) : Map.of();
+        return came != null && Files.isRegularFile(came) ? ModNames.Back.methodNames(came, filter) : Map.of();
     }
     Path originalsDir; // where each jar is as it came, by its file name, when the jars given were read into Mojang's names first
     ModNames in;
@@ -97,14 +101,18 @@ final class LoaderNames {
 
     /** Whether the bytes hold m_N_ or f_N_ anywhere: SRG without its word bounds, which raw bytes beside a name can break. */
     static boolean srgAnywhere(byte[] b) {
-        for (int i = 0; i + 3 < b.length; i++) {
-            if ((b[i] == 'm' || b[i] == 'f') && b[i + 1] == '_' && b[i + 2] >= '0' && b[i + 2] <= '9') {
-                int j = i + 3;
-                while (j < b.length && b[j] >= '0' && b[j] <= '9') {
-                    j++;
-                }
-                if (j < b.length && b[j] == '_') {
-                    return true;
+        int lim = b.length - 2;
+        for (int i = 1; i < lim; i++) {
+            if (b[i] == '_') {
+                byte prev = b[i - 1];
+                if ((prev == 'm' || prev == 'f') && b[i + 1] >= '0' && b[i + 1] <= '9') {
+                    int j = i + 2;
+                    while (j < b.length && b[j] >= '0' && b[j] <= '9') {
+                        j++;
+                    }
+                    if (j < b.length && b[j] == '_') {
+                        return true;
+                    }
                 }
             }
         }

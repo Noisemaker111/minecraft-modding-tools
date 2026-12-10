@@ -173,17 +173,46 @@ public final class ModNames {
 
     /** One jar, nested jars included, in Mojang names. */
     byte[] jar(byte[] bytes, Counts n) throws IOException {
+        return jar(bytes, n, null);
+    }
+
+    byte[] jar(byte[] bytes, Counts n, java.util.concurrent.ForkJoinPool pool) throws IOException {
         Map<String, Long> times = new HashMap<>();
         Map<String, byte[]> entries = JarEntries.entries(bytes, "", times);
-        return jarEntries(entries, times, null, n).zip(Deflater.DEFAULT_COMPRESSION);
+        return jarEntries(entries, times, null, n, pool).zip(Deflater.DEFAULT_COMPRESSION);
     }
 
     /** One unpacked jar, nested jars included, in Mojang names, keeping untouched passive entries lazy. */
     JarEntries.Unpacked jarUnpacked(JarEntries.Unpacked in, Counts n) throws IOException {
-        return jarEntries(in.files(), in.times(), in.passive(), n);
+        return jarEntries(in.files(), in.times(), in.passive(), n, null);
     }
 
-    private JarEntries.Unpacked jarEntries(Map<String, byte[]> entries, Map<String, Long> times, JarEntries.Passive passive, Counts n) throws IOException {
+    JarEntries.Unpacked jarUnpacked(JarEntries.Unpacked in, Counts n, java.util.concurrent.ForkJoinPool pool) throws IOException {
+        return jarEntries(in.files(), in.times(), in.passive(), n, pool);
+    }
+
+    private static String remapEntryClassName(String name, String newInternal) {
+        if (name.startsWith("META-INF/versions/")) {
+            int slash = name.indexOf('/', 18);
+            if (slash > 18) {
+                boolean digits = true;
+                for (int i = 18; i < slash; i++) {
+                    char ch = name.charAt(i);
+                    if (ch < '0' || ch > '9') {
+                        digits = false;
+                        break;
+                    }
+                }
+                if (digits) {
+                    return name.substring(0, slash + 1) + newInternal + ".class";
+                }
+            }
+        }
+        return newInternal + ".class";
+    }
+
+    private JarEntries.Unpacked jarEntries(Map<String, byte[]> entries, Map<String, Long> times, JarEntries.Passive passive, Counts n,
+                                           java.util.concurrent.ForkJoinPool pool) throws IOException {
         Map<String, Object> meta = Map.of();
         byte[] fmj = entries.get("fabric.mod.json");
         if (fmj != null) {
@@ -204,24 +233,94 @@ public final class ModNames {
             transformers.addAll(AccessFiles.atFiles(entries));
         }
         String widener = meta.get("accessWidener") instanceof String w && entries.containsKey(w) ? w : null;
+        List<Map.Entry<String, byte[]>> items = new ArrayList<>(entries.entrySet());
+        int total = items.size();
+        int classCount = 0;
+        int nestedCount = 0;
+        for (int i = 0; i < total; i++) {
+            String nm = items.get(i).getKey();
+            if (nm.endsWith(".class")) {
+                classCount++;
+            } else if (nested.contains(nm)) {
+                nestedCount++;
+            }
+        }
+        boolean par = pool != null && (classCount >= 64 || nestedCount >= 2);
+        String[] outNames = par ? new String[total] : null;
+        byte[][] outBytes = par ? new byte[total][] : null;
+        int[] outStrings = par ? new int[total] : null;
+        int[] outClasses = par ? new int[total] : null;
+        int[] outNested = par ? new int[total] : null;
+        if (par) {
+            List<Integer> clsIdx = new ArrayList<>(classCount);
+            List<Integer> jarIdx = new ArrayList<>(nestedCount);
+            for (int i = 0; i < total; i++) {
+                String nm = items.get(i).getKey();
+                if (nm.matches("META-INF/[^/]+\\.(SF|RSA|DSA|EC)") || fmj != null && nm.equals("META-INF/accesstransformer.cfg")) {
+                    continue;
+                }
+                if (nm.endsWith(".class")) {
+                    clsIdx.add(i);
+                } else if (nested.contains(nm)) {
+                    jarIdx.add(i);
+                }
+            }
+            if (!clsIdx.isEmpty()) {
+                JarEntries.runChunks(pool, clsIdx.size(), 32, (lo, hi) -> {
+                    String[] renamed = new String[1];
+                    Counts local = new Counts();
+                    for (int k = lo; k < hi; k++) {
+                        int idx = clsIdx.get(k);
+                        String nm = items.get(idx).getKey();
+                        byte[] data = items.get(idx).getValue();
+                        local.strings = 0;
+                        try {
+                            byte[] mapped = cls(data, refmap, local, renamed);
+                            outNames[idx] = remapEntryClassName(nm, renamed[0]);
+                            outBytes[idx] = mapped;
+                            outClasses[idx] = 1;
+                            outStrings[idx] = local.strings;
+                        } catch (RuntimeException unreadable) {
+                            outNames[idx] = nm;
+                            outBytes[idx] = data;
+                        }
+                    }
+                });
+            }
+            if (!jarIdx.isEmpty()) {
+                JarEntries.runTasks(pool, jarIdx.size(), k -> {
+                    int idx = jarIdx.get(k);
+                    outNames[idx] = items.get(idx).getKey();
+                    outBytes[idx] = jar(items.get(idx).getValue(), new Counts(), pool);
+                    outNested[idx] = 1;
+                });
+            }
+        }
         Map<String, byte[]> out = new LinkedHashMap<>();
-        for (var e : entries.entrySet()) {
-            String name = e.getKey();
-            byte[] data = e.getValue();
+        for (int i = 0; i < total; i++) {
+            String name = items.get(i).getKey();
+            byte[] data = items.get(i).getValue();
             if (name.matches("META-INF/[^/]+\\.(SF|RSA|DSA|EC)") || fmj != null && name.equals("META-INF/accesstransformer.cfg")) {
                 continue; // a jar for several loaders: Fabric never reads NeoForge's access transformer
+            }
+            if (par && outBytes[i] != null) {
+                n.classes += outClasses[i];
+                n.strings += outStrings[i];
+                n.nested += outNested[i];
+                out.put(outNames[i], outBytes[i]);
+                continue;
             }
             if (name.endsWith(".class")) {
                 String[] renamed = new String[1];
                 try {
                     data = cls(data, refmap, n, renamed);
-                    name = name.replaceFirst("^(META-INF/versions/\\d+/)?.*", "$1") + renamed[0] + ".class";
+                    name = remapEntryClassName(name, renamed[0]);
                     n.classes++;
                 } catch (RuntimeException unreadable) {
                     // the port skips a class it cannot parse as well
                 }
             } else if (nested.contains(name)) {
-                data = jar(data, new Counts());
+                data = jar(data, new Counts(), pool);
                 n.nested++;
             } else if (refmapFiles.contains(name)) {
                 data = EMPTY_REFMAP;
@@ -1147,6 +1246,24 @@ public final class ModNames {
 
         volatile Set<String> gameNames; // name + desc (Mojang) of every game method whose intermediary name is another
         volatile Map<String, Set<String>> byMojang; // name + desc (Mojang) -> the intermediary names game methods so named have
+        volatile JarEntries.ByteNameSet interestingOrigNames; // every method name originals() lookups (gaps + originalLookup) can ever query
+
+        JarEntries.ByteNameSet interestingOrigNames() {
+            JarEntries.ByteNameSet ready = interestingOrigNames;
+            if (ready == null) {
+                Set<String> names = new HashSet<>(methods.size());
+                names.addAll(methods.values());
+                for (String nd : gameNames()) {
+                    int paren = nd.indexOf('(');
+                    if (paren > 0) {
+                        names.add(nd.substring(0, paren));
+                    }
+                }
+                ready = new JarEntries.ByteNameSet(names);
+                interestingOrigNames = ready;
+            }
+            return ready;
+        }
 
         Map<String, Set<String>> byMojang() {
             Map<String, Set<String>> map = byMojang;
@@ -1182,11 +1299,19 @@ public final class ModNames {
          * goes back to the id the jar called it by.
          */
         static Map<String, Set<String>> methodNames(byte[] jar) throws IOException {
-            return methodNamesFromClasses(classesIn(jar));
+            return methodNames(jar, null);
+        }
+
+        static Map<String, Set<String>> methodNames(byte[] jar, JarEntries.ByteNameSet filter) throws IOException {
+            return methodNamesFromClasses(classesIn(jar), filter);
         }
 
         /** Reads only .class and nested .jar entries via ZipFile central directory, skipping all passive assets. */
         static Map<String, Set<String>> methodNames(Path jarFile) throws IOException {
+            return methodNames(jarFile, null);
+        }
+
+        static Map<String, Set<String>> methodNames(Path jarFile, JarEntries.ByteNameSet filter) throws IOException {
             List<byte[]> classes = new ArrayList<>();
             Map<String, byte[]> jars = new LinkedHashMap<>();
             try (ZipFile zf = new ZipFile(jarFile.toFile())) {
@@ -1207,21 +1332,45 @@ public final class ModNames {
             for (String n : new TreeSet<>(JarEntries.nested(jars))) {
                 classes.addAll(classesIn(jars.get(n), null));
             }
-            return methodNamesFromClasses(classes);
+            return methodNamesFromClasses(classes, filter);
         }
 
         static Map<String, Set<String>> methodNames(Map<String, byte[]> entries) throws IOException {
-            return methodNamesFromClasses(classesIn(entries, null));
+            return methodNames(entries, null);
         }
 
-        private static void scanMethodNames(byte[] b, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet) {
-            if (!scanMethodNamesFast(b, out, makeSet)) {
+        static Map<String, Set<String>> methodNames(Map<String, byte[]> entries, JarEntries.ByteNameSet filter) throws IOException {
+            return methodNamesFromClasses(classesIn(entries, null), filter);
+        }
+
+        private static void scanMethodNames(byte[] b, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet, JarEntries.ByteNameSet filter) {
+            if (!scanMethodNamesFast(b, out, makeSet, filter)) {
                 scanMethodNamesAsm(b, out, makeSet);
             }
         }
 
+        private static boolean isNonModOwner(byte[] b, int off, int len) {
+            if (len < 5) {
+                return false;
+            }
+            byte c0 = b[off];
+            if (c0 == 'j') {
+                return (b[off + 1] == 'a' && b[off + 2] == 'v' && b[off + 3] == 'a' && (b[off + 4] == '/' || (len >= 6 && b[off + 4] == 'x' && b[off + 5] == '/')))
+                    || (b[off + 1] == 'd' && b[off + 2] == 'k' && b[off + 3] == '/');
+            }
+            if (c0 == 'k') {
+                return len >= 7 && b[off + 1] == 'o' && b[off + 2] == 't' && b[off + 3] == 'l' && b[off + 4] == 'i' && b[off + 5] == 'n'
+                    && (b[off + 6] == '/' || (len >= 8 && b[off + 6] == 'x' && b[off + 7] == '/'));
+            }
+            if (c0 == 'n') {
+                return len >= 14 && b[off + 1] == 'e' && b[off + 2] == 't' && b[off + 3] == '/' && b[off + 4] == 'm' && b[off + 5] == 'i' && b[off + 6] == 'n'
+                    && b[off + 7] == 'e' && b[off + 8] == 'c' && b[off + 9] == 'r' && b[off + 10] == 'a' && b[off + 11] == 'f' && b[off + 12] == 't' && b[off + 13] == '/';
+            }
+            return c0 == '[';
+        }
+
         /** Direct constant-pool + method-table scan: avoids ASM bytecode decoding while recording all declared & referenced method names. */
-        private static boolean scanMethodNamesFast(byte[] b, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet) {
+        private static boolean scanMethodNamesFast(byte[] b, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet, JarEntries.ByteNameSet filter) {
             if (b == null || b.length < 16 || b[0] != (byte) 0xCA || b[1] != (byte) 0xFE || b[2] != (byte) 0xBA || b[3] != (byte) 0xBE) {
                 return false;
             }
@@ -1313,8 +1462,10 @@ public final class ModNames {
                 return false;
             }
             String[] utfCache = new String[cpCount];
-            String selfName = JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, thisUtf);
-            Set<String> selfNames = out.computeIfAbsent(selfName, k -> makeSet.get());
+            Set<String> selfNames = null;
+            if (filter == null) {
+                selfNames = out.computeIfAbsent(JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, thisUtf), k -> makeSet.get());
+            }
             // Skip fields table.
             int fieldsCount = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
             pos += 2;
@@ -1340,7 +1491,12 @@ public final class ModNames {
                 }
                 int nameIdx = ((b[pos + 2] & 0xFF) << 8) | (b[pos + 3] & 0xFF);
                 if (nameIdx > 0 && nameIdx < cpCount && utfOff[nameIdx] != 0) {
-                    selfNames.add(JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, nameIdx));
+                    if (filter == null || filter.contains(b, utfOff[nameIdx], utfLen[nameIdx])) {
+                        if (selfNames == null) {
+                            selfNames = out.computeIfAbsent(JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, thisUtf), k -> makeSet.get());
+                        }
+                        selfNames.add(JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, nameIdx));
+                    }
                 }
                 int attrs = ((b[pos + 6] & 0xFF) << 8) | (b[pos + 7] & 0xFF);
                 pos = skipAttributes(b, pos + 8, end, attrs);
@@ -1357,6 +1513,9 @@ public final class ModNames {
                 int oUtf = clsUtf[cIdx];
                 int mUtf = natUtf[nIdx];
                 if (oUtf > 0 && oUtf < cpCount && utfOff[oUtf] != 0 && mUtf > 0 && mUtf < cpCount && utfOff[mUtf] != 0) {
+                    if (filter != null && (isNonModOwner(b, utfOff[oUtf], utfLen[oUtf]) || !filter.contains(b, utfOff[mUtf], utfLen[mUtf]))) {
+                        continue;
+                    }
                     String owner = JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, oUtf);
                     String called = JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, mUtf);
                     out.computeIfAbsent(owner, x -> makeSet.get()).add(called);
@@ -1396,16 +1555,16 @@ public final class ModNames {
             }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         }
 
-        private static Map<String, Set<String>> methodNamesFromClasses(List<byte[]> classes) {
+        private static Map<String, Set<String>> methodNamesFromClasses(List<byte[]> classes, JarEntries.ByteNameSet filter) {
             if (classes.size() >= 128) {
                 return classes.parallelStream().collect(
                     HashMap::new,
-                    (acc, bytes) -> scanMethodNames(bytes, acc, HashSet::new),
+                    (acc, bytes) -> scanMethodNames(bytes, acc, HashSet::new, filter),
                     (a, b) -> b.forEach((owner, names) -> a.computeIfAbsent(owner, k -> new HashSet<>()).addAll(names)));
             }
             Map<String, Set<String>> out = new HashMap<>();
             for (byte[] bytes : classes) {
-                scanMethodNames(bytes, out, HashSet::new);
+                scanMethodNames(bytes, out, HashSet::new, filter);
             }
             return out;
         }
