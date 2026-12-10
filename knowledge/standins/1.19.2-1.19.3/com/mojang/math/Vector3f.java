@@ -1,5 +1,7 @@
 package mmt.standin.com.mojang.math;
 
+import com.mojang.serialization.Codec;
+import net.minecraft.util.ExtraCodecs;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
@@ -11,7 +13,8 @@ import org.joml.Quaternionf;
  * ZN and ZERO (shared mutable vectors then; a fresh one each read here, the same value); rotation(radians) and
  * rotationDegrees(degrees), the Quaternion(axis, angle, degrees) of sin(angle / 2) times the axis as given (not
  * normalised) and cos(angle / 2); transform(matrix3f), the matrix times the vector, which JOML's mul(Matrix3fc) is;
- * copy(); normalize(), false and unchanged below a squared length of 1.0E-5; and the constructor from a Vec3.
+ * copy(); normalize(), false and unchanged below a squared length of 1.0E-5; the constructor from a Vec3; and
+ * CODEC, the three-float list codec 1.19.3 keeps for JOML vectors in ExtraCodecs.
  *
  * Agrees with Fabric's 1.19.3 post (https://fabricmc.net/2022/11/24/1193.html): "Mojang has started using the JOML
  * library for rendering-related math. `Vec3f` is now replaced with JOML `Vector3f`."
@@ -19,6 +22,10 @@ import org.joml.Quaternionf;
 public final class Vector3f {
 
     private Vector3f() {}
+
+    public static Codec CODEC() {
+        return ExtraCodecs.VECTOR3F;
+    }
 
     public static org.joml.Vector3f XN() {
         return new org.joml.Vector3f(-1.0F, 0.0F, 0.0F);

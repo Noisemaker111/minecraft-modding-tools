@@ -1,7 +1,7 @@
 package mmt.standin.net.minecraft.client;
 
 /**
- * 1.19.2's KeyboardHandler.setSendRepeatsToGui(send) on 1.19.3.
+ * 1.19.2's KeyboardHandler GUI repeat flag and setter on 1.19.3.
  *
  * Read from both releases: 1.19.2 passed a held key's repeats to the open screen only after setSendRepeatsToGui(true)
  * (no game code called it; mods with text fields did); 1.19.3 dropped the flag and always passes them (keyPress sends
@@ -13,6 +13,10 @@ package mmt.standin.net.minecraft.client;
 public final class KeyboardHandler {
 
     private KeyboardHandler() {}
+
+    public static boolean sendRepeatsToGui(net.minecraft.client.KeyboardHandler self) {
+        return true;
+    }
 
     public static void setSendRepeatsToGui(net.minecraft.client.KeyboardHandler self, boolean send) {
     }
