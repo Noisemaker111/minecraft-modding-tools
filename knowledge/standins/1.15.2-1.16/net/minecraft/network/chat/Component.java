@@ -45,6 +45,10 @@ public final class Component {
         return mutable(self).withStyle(formats);
     }
 
+    public static net.minecraft.network.chat.Component withStyle(net.minecraft.network.chat.Component self, ChatFormatting format) {
+        return mutable(self).withStyle(format);
+    }
+
     public static String getColoredString(net.minecraft.network.chat.Component self) {
         final StringBuilder out = new StringBuilder();
         final String[] last = {""};
