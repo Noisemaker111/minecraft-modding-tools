@@ -6,13 +6,9 @@ Keep current work and decisions here. Link evidence and remove items when they l
 
 - **100x Speed Redesign (Neon)** ([Speed Redesign: 100x faster MMT tests, JarPort, A/B, CLI & start-check (Neon)](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Aa59ac7d8-eabc-4291-980d-b7e617e82e49%3Adelegate-task%3Ammt-speed-100x-neon), local worktree, Gemini 4 Neon high): profiles every stage (`JarPort`/A-B, `Bootstrap.java` CLI, `start-check`, `dev test`), creates a speed ledger with physical floors and permanent JSONL timing, and redesigns the biggest CPU-second and wall-time bottlenecks away (VPS hit load avg `42.9` during Wave 3A: 4× `JarPort -Xmx10g` @ 128–249% CPU + 6× `start-check` JVMs + 4× `Bootstrap.java` compiles).
 
-## Wave 3A (running)
-
-- **Hop `1.20.4→1.20.5`** ([Wave 3: Hop 1.20.4 -> 1.20.5](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:fed04933a073e30eabf25195d6a624146a64aa130f91d02414fea8bf5e3df963), `dev-box`, Opus 5.5 high): Fabric `59/150`, NeoForge `53/150` (#1 blocked hop).
-
 ## Wave 3B (held until Speed Redesign lands)
 
-- `1.21.1→1.21.2` (Fabric `63/149`, NeoForge `68/149` — unblocked now that `Registry.register` is shared), `1.19.2→1.19.3` (Fabric `66/150`), `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
+- `1.20.4→1.20.5` (Fabric `59/150`, NeoForge `53/150` — #1 blocked hop; cancelled stalled Opus slot so `dev-box` stays quiet for Speed Redesign benchmarks), `1.21.1→1.21.2` (Fabric `63/149`, NeoForge `68/149` — unblocked now that `Registry.register` is shared), `1.19.2→1.19.3` (Fabric `66/150`), `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
 - Engine Rail follow-ups surfaced by Wave 3A:
   - Universal-jar NeoForge access-grant bug (confirmed independently on `1.21.8→1.21.9` and `1.21.5→1.21.6`): `JarPort.portOnce` checks `fmj == null` instead of `--loader neoforge`, writing grants to `*.accesswidener` instead of `META-INF/accesstransformer.cfg` when a dual-loader jar also carries `fabric.mod.json` (crashes NeoForge `collective` on first world tick; test copy with grants in AT passed server + client, and forced `1.21.6` `Screen.renderBlurredBackground` into `.fabric/`).
   - MixinExtras `@Definition.field` refmap erasure: porting Fabric jars leaves Mojang names in `@Definition(field=...)` while emptying `*.refmap.json`, breaking Fabric `sound` (`CreativeModeInventoryScreen.slotClicked` `CLONE` expression) at runtime.
