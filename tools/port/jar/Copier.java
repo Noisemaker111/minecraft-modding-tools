@@ -242,10 +242,11 @@ final class Copier {
     }
 
     /**
-     * Whether a's method decl.name+desc (a's names) can be copied: it has code, no other class of a's overrides it, on a
-     * port forward the newer release has not replaced it (replaced), its receiver's class is in b, and every class, field and method it uses is in b, is answered by the port (a route,
-     * rule or stand-in, which ports the copy as the jar's code), or is another method of a that can be copied. Each
-     * copyable method gets its copy's place in copies.
+     * Whether a's method decl.name+desc (a's names) can be copied: it has code; on a port forward, no other class of a's
+     * overrides it (overriddenInGame) and the newer release has not replaced it (replaced); its receiver's class is in
+     * b; and every class, field and method it uses is in b, is answered by the port (a route, rule or stand-in, which
+     * ports the copy as the jar's code), or is another method of a that can be copied. Each copyable method gets its
+     * copy's place in copies.
      */
     boolean copyable(String decl, String name, String desc, Set<String> closure) {
         String key = decl + "." + name + desc;
@@ -256,7 +257,7 @@ final class Copier {
             return false;
         }
         GameCode code = code();
-        if (code == null || overriddenInGame(decl, name, desc) || only != null && replaced(decl, name, desc)) {
+        if (code == null || only != null && (overriddenInGame(decl, name, desc) || replaced(decl, name, desc))) {
             refused.add(key);
             return false;
         }
