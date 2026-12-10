@@ -165,8 +165,11 @@ final class JarPortNightConfigTest {
             "net/neoforged/fml/config/IConfigSpec.java", NEW_SPEC,
             "net/neoforged/neoforge/common/ModConfigSpec.java", NEW_MOD_SPEC
         ), ncDir);
-        Map<String, byte[]> modClasses = JarPortBackTest.compile(scratch.resolve("mod"), Map.of("n9/ConfigUser.java", MOD),
-            Path.of(ncDir + java.io.File.pathSeparator + scratch.resolve("old-loader/classes")));
+        Map<String, byte[]> modCpEntries = new LinkedHashMap<>(ncJarEntries);
+        oldLoader.forEach((n, b) -> modCpEntries.put(n + ".class", b));
+        Path modCpJar = scratch.resolve("mod-cp.jar");
+        Files.write(modCpJar, JarPortTest.jar(modCpEntries));
+        Map<String, byte[]> modClasses = JarPortBackTest.compile(scratch.resolve("mod"), Map.of("n9/ConfigUser.java", MOD), modCpJar);
 
         Path map = scratch.resolve("route.json");
         Files.writeString(map, "{\"methods\":[{\"owner\":\"net.neoforged.neoforge.common.ModConfigSpec\",\"from\":\"isCorrect\","
