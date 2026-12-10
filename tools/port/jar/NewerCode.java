@@ -88,7 +88,14 @@ final class NewerCode {
                 gone.add(m.group(1).replace('.', '/') + "." + m.group(2) + m.group(3));
             }
         }
-        if (gone.isEmpty() || copy(new LinkedHashMap<>(jar.files()), name, gone).isEmpty()) {
+        if (gone.isEmpty()) {
+            results.addAll(first);
+            return once;
+        }
+        long trying = System.nanoTime();
+        boolean copies = !copy(new LinkedHashMap<>(jar.files()), name, gone).isEmpty();
+        JarPort.Stages.add("  forward copy: what to copy", trying);
+        if (!copies) {
             results.addAll(first);
             return once;
         }
@@ -98,7 +105,9 @@ final class NewerCode {
         port.olderJava.treeStandins.clear();
         port.olderJava.treeStandins.putAll(carriedBefore);
         List<Map<String, Object>> second = new ArrayList<>();
+        long again = System.nanoTime();
         JarEntries.Unpacked twice = port.portOnce(jar, name, second, grants, gone);
+        JarPort.Stages.add("  forward copy: second port", again);
         List<String> after = unlinked(second);
         if (after.size() < before.size() && new HashSet<>(before).containsAll(after)) {
             results.addAll(second);
