@@ -37,14 +37,22 @@ final class GameCode {
         }
         Object[] read = READ.get(version);
         if (read == null) {
-            READ.putIfAbsent(version, read(version));
-            read = READ.get(version);
+            Object lock = READ_LOCKS.computeIfAbsent(version, k -> new Object());
+            synchronized (lock) {
+                read = READ.get(version);
+                if (read == null) {
+                    read = read(version);
+                    READ.put(version, read);
+                }
+            }
         }
         @SuppressWarnings("unchecked") Map<String, byte[]> all = (Map<String, byte[]>) read[0];
         GameCode made = new GameCode(all::get, (VersionMap.Proguard) read[1], all);
         GameCode prev = SHARED.putIfAbsent(version, made);
         return prev != null ? prev : made;
     }
+
+    static final Map<String, Object> READ_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * A release's classes by name and its mappings, read once per process and only read after: each worker's porter
@@ -75,96 +83,123 @@ final class GameCode {
      * (holder.value(), option.get()), then unboxed where a primitive is wanted. By the type it gives (a descriptor),
      * then the type the call is made on, then "name()desc cast [unbox]", how often. Mojang names.
      */
-    synchronized Map<String, Map<String, Map<String, Integer>>> unwraps() {
-        if (unwraps != null) {
-            return unwraps;
+    Map<String, Map<String, Map<String, Integer>>> unwraps() {
+        Map<String, Map<String, Map<String, Integer>>> ready = unwraps;
+        if (ready != null) {
+            return ready;
         }
+        synchronized (this) {
+            if (unwraps != null) {
+                return unwraps;
+            }
+            Collection<byte[]> classBytes = all == null ? List.of() : all.values();
+            Map<String, Map<String, Map<String, Integer>>> built = classBytes.size() >= 256
+                ? classBytes.parallelStream().collect(
+                    HashMap::new,
+                    (acc, bytes) -> scanUnwraps(bytes, acc),
+                    (a, b) -> b.forEach((type, owners) -> {
+                        var dstOwners = a.computeIfAbsent(type, k -> new HashMap<>());
+                        owners.forEach((owner, counts) -> {
+                            var dstCounts = dstOwners.computeIfAbsent(owner, k -> new HashMap<>());
+                            counts.forEach((step, n) -> dstCounts.merge(step, n, Integer::sum));
+                        });
+                    }))
+                : scanUnwrapsSerial(classBytes);
+            unwraps = built;
+            return built;
+        }
+    }
+
+    private Map<String, Map<String, Map<String, Integer>>> scanUnwrapsSerial(Collection<byte[]> classBytes) {
         Map<String, Map<String, Map<String, Integer>>> built = new HashMap<>();
-        for (var e : all == null ? Map.<String, byte[]>of().entrySet() : all.entrySet()) {
-            new ClassReader(e.getValue()).accept(new ClassVisitor(Opcodes.ASM9) {
-                @Override
-                public MethodVisitor visitMethod(int access, String n, String d, String signature, String[] exceptions) {
-                    return new MethodVisitor(Opcodes.ASM9) {
-                        String owner, call, cast; // the last erased call (its owner and step), and it with its cast
-
-                        void add(String type, String steps) {
-                            built.computeIfAbsent(type, k -> new HashMap<>()).computeIfAbsent(owner, k -> new HashMap<>()).merge(steps, 1, Integer::sum);
-                        }
-
-                        void reset() {
-                            owner = call = cast = null;
-                        }
-
-                        @Override
-                        public void visitMethodInsn(int op, String o, String m, String md, boolean itf) {
-                            String[] box = UNBOX.get(o);
-                            if (cast != null && box != null && (m + md).equals(box[1])) {
-                                add(box[0], cast + " " + box[1]);
-                            }
-                            reset();
-                            if ((op == Opcodes.INVOKEVIRTUAL || op == Opcodes.INVOKEINTERFACE) && md.equals("()Ljava/lang/Object;")) {
-                                owner = names.cls(o);
-                                call = names.method(o, m, md) + md;
-                            }
-                        }
-
-                        @Override
-                        public void visitTypeInsn(int op, String t) {
-                            if (op == Opcodes.CHECKCAST && call != null && !t.startsWith("[")) {
-                                String to = names.cls(t);
-                                cast = call + " " + to;
-                                add("L" + to + ";", cast);
-                                call = null;
-                                return;
-                            }
-                            reset();
-                        }
-
-                        @Override
-                        public void visitInsn(int op) {
-                            reset();
-                        }
-
-                        @Override
-                        public void visitIntInsn(int op, int v) {
-                            reset();
-                        }
-
-                        @Override
-                        public void visitVarInsn(int op, int v) {
-                            reset();
-                        }
-
-                        @Override
-                        public void visitFieldInsn(int op, String o, String f, String fd) {
-                            reset();
-                        }
-
-                        @Override
-                        public void visitInvokeDynamicInsn(String n2, String d2, Handle bsm, Object... args) {
-                            reset();
-                        }
-
-                        @Override
-                        public void visitJumpInsn(int op, Label l) {
-                            reset();
-                        }
-
-                        @Override
-                        public void visitLdcInsn(Object v) {
-                            reset();
-                        }
-
-                        @Override
-                        public void visitLabel(Label l) {
-                            reset();
-                        }
-                    };
-                }
-            }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        for (byte[] bytes : classBytes) {
+            scanUnwraps(bytes, built);
         }
-        unwraps = built;
         return built;
+    }
+
+    private void scanUnwraps(byte[] bytes, Map<String, Map<String, Map<String, Integer>>> built) {
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String n, String d, String signature, String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9) {
+                    String owner, call, cast; // the last erased call (its owner and step), and it with its cast
+
+                    void add(String type, String steps) {
+                        built.computeIfAbsent(type, k -> new HashMap<>()).computeIfAbsent(owner, k -> new HashMap<>()).merge(steps, 1, Integer::sum);
+                    }
+
+                    void reset() {
+                        owner = call = cast = null;
+                    }
+
+                    @Override
+                    public void visitMethodInsn(int op, String o, String m, String md, boolean itf) {
+                        String[] box = UNBOX.get(o);
+                        if (cast != null && box != null && (m + md).equals(box[1])) {
+                            add(box[0], cast + " " + box[1]);
+                        }
+                        reset();
+                        if ((op == Opcodes.INVOKEVIRTUAL || op == Opcodes.INVOKEINTERFACE) && md.equals("()Ljava/lang/Object;")) {
+                            owner = names.cls(o);
+                            call = names.method(o, m, md) + md;
+                        }
+                    }
+
+                    @Override
+                    public void visitTypeInsn(int op, String t) {
+                        if (op == Opcodes.CHECKCAST && call != null && !t.startsWith("[")) {
+                            String to = names.cls(t);
+                            cast = call + " " + to;
+                            add("L" + to + ";", cast);
+                            call = null;
+                            return;
+                        }
+                        reset();
+                    }
+
+                    @Override
+                    public void visitInsn(int op) {
+                        reset();
+                    }
+
+                    @Override
+                    public void visitIntInsn(int op, int v) {
+                        reset();
+                    }
+
+                    @Override
+                    public void visitVarInsn(int op, int v) {
+                        reset();
+                    }
+
+                    @Override
+                    public void visitFieldInsn(int op, String o, String f, String fd) {
+                        reset();
+                    }
+
+                    @Override
+                    public void visitInvokeDynamicInsn(String n2, String d2, Handle bsm, Object... args) {
+                        reset();
+                    }
+
+                    @Override
+                    public void visitJumpInsn(int op, Label l) {
+                        reset();
+                    }
+
+                    @Override
+                    public void visitLdcInsn(Object v) {
+                        reset();
+                    }
+
+                    @Override
+                    public void visitLabel(Label l) {
+                        reset();
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
     }
 
     GameDiff.RawCls raw(String jarName) {

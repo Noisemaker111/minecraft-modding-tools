@@ -42,7 +42,7 @@ final class RuleCode {
         }
     }
 
-    final Map<String, FixExpr.Node> parsed = new HashMap<>(); // a rule's expression, filled, once parsed
+    Map<String, FixExpr.Node> parsed = new java.util.concurrent.ConcurrentHashMap<>(); // a rule's expression, filled, once parsed
 
     /**
      * Whether a port answer (a learned replacement or a rule's inClass, FixExpr) compiles against the new release for a use
