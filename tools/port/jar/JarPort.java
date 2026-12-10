@@ -377,10 +377,26 @@ public final class JarPort {
             NANOS.computeIfAbsent(stage, k -> new java.util.concurrent.atomic.LongAdder()).add(System.nanoTime() - started);
         }
 
-        /** Each stage's seconds, one decimal, in the order they were first timed. */
+        static final Map<String, java.util.concurrent.atomic.LongAdder> COUNTS = new java.util.concurrent.ConcurrentHashMap<>();
+        static final Map<String, Double> JARS = new java.util.concurrent.ConcurrentHashMap<>();
+
+        /** Counts one more of what (a second port kept, a verifier round ...). */
+        static void count(String what) {
+            COUNTS.computeIfAbsent(what, k -> new java.util.concurrent.atomic.LongAdder()).increment();
+        }
+
+        /** Adds the seconds since started to one jar's port, for the slowest jars. */
+        static void jar(String name, long started) {
+            JARS.merge(name, (System.nanoTime() - started) / 1e9, Double::sum);
+        }
+
+        /** Each stage's seconds (one decimal), each count, and the ten slowest jars' seconds. */
         static Map<String, Object> seconds() {
             Map<String, Object> out = new TreeMap<>();
             NANOS.forEach((k, v) -> out.put(k, Math.round(v.sum() / 1e8) / 10.0));
+            COUNTS.forEach((k, v) -> out.put("count: " + k, v.sum()));
+            JARS.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed()).limit(10)
+                .forEach(e -> out.put("jar: " + e.getKey(), Math.round(e.getValue() * 10) / 10.0));
             return out;
         }
 
@@ -770,6 +786,7 @@ public final class JarPort {
                     String name = jar.getFileName().toString();
                     try {
                         long reading = System.nanoTime();
+                        long whole = reading;
                         JarEntries.Unpacked in;
                         if (first) {
                             byte[] shipped = Files.readAllBytes(jar);
@@ -799,6 +816,7 @@ public final class JarPort {
                         } else {
                             state.unpacked.put(jar, out);
                         }
+                        Stages.jar(name, whole);
                     } catch (Exception | Error failed) {
                         // An error too (a jar too big for the heap): the jar is reported failed, and this worker goes on to the next.
                         state.errors.put(jar, String.valueOf(failed));
@@ -1021,6 +1039,7 @@ public final class JarPort {
             return portOf(jar, name, results, null);
         } finally {
             Stages.add(TRIES.get() == 0 ? "  first port" : "  verifier: ported again", started);
+            Stages.count(TRIES.get() == 0 ? "first ports" : "verifier: ported again");
             TRIES.set(TRIES.get() + 1);
         }
     }

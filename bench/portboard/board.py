@@ -154,6 +154,8 @@ def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, on
         pinned = [p for p in pinned if p.name.split("--", 1)[0] in only]
     partial = (f"only the {len(pinned)} mods the last run held back with '{kind}'" if kind
                else f"only {', '.join(sorted(only))}" if only else None)
+    # What the summary covers, as data: a saved summary is reused as an A/B base (bench/exposure-ab.ts) only for the same mods.
+    scope = {"commit": head_commit(), **({"only": sorted(only)} if only else {}), **({"kind": kind} if kind else {})}
     mods, unread = timed("names", porter.mojang_names, loader, frm, pinned)
     mapped.result()
     reported.result()
@@ -181,7 +183,8 @@ def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, on
         # What the targets shared, and each one's own questions to the game after it.
         own = dict(seconds)
         target = out if out is None or (len(tos) == 1 and not Path(out).is_dir()) else Path(out) / f"{loader}-{frm}-{to}.json"
-        summaries[to] = summarize(loader, frm, to, mods, unread, reports[to], written[to], works[to], partial, save, target, quiet, timer(own, live, began), own)
+        summaries[to] = summarize(loader, frm, to, mods, unread, reports[to], written[to], works[to], partial, save, target, quiet, timer(own, live, began), own,
+                                  scope=scope)
     if only and mods and not quiet:
         read, standins = port_reads(loader, gamereleases.chain(frm, tos[0]), porter.stops(loader, frm, tos[0]))
         shipped = {p.name: p for p in pinned}
@@ -259,7 +262,12 @@ def timer(seconds, live=None, began=None):
     return timed
 
 
-def summarize(loader, frm, to, mods, unread, report, written, work, partial, save, out, quiet, timed, seconds):
+def head_commit():
+    """The commit this checkout's HEAD is at (its working tree may differ from it), or None outside git."""
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=settings.ROOT, capture_output=True, text=True).stdout.strip() or None
+
+
+def summarize(loader, frm, to, mods, unread, report, written, work, partial, save, out, quiet, timed, seconds, scope=None):
     """One target's summary from its port's report: what still breaks, by type and by the mods nearest to done, printed
     unless quiet and written to out."""
     last = work / "last.json"
@@ -308,11 +316,15 @@ def summarize(loader, frm, to, mods, unread, report, written, work, partial, sav
     # What holds back each mod that does not link, by type: kept in main's table, so a check of one type of break ports
     # only the mods main says it holds (check_plan).
     summary["heldBy"] = {m["mod"]: sorted({kind_of(r, answers(m)) for r in porter.left(m, data)}) for m in rows if porter.left(m, data)}
-    summary["verdicts"] = {m["mod"]: {"left": sorted(porter.left(m, data)), "types": sorted({kind_of(r, answers(m)) for r in porter.left(m, data)}), "ported": m.get("ported")}
+    # codeLeft: the references of the mod's code alone (modsThatLink and brokenUses count these), so a summary cut to some
+    # of its mods (bench/exposure-ab.ts, a saved base against a run of fewer mods) recounts its totals exactly.
+    summary["verdicts"] = {m["mod"]: {"left": sorted(porter.left(m, data)), "types": sorted({kind_of(r, answers(m)) for r in porter.left(m, data)}), "ported": m.get("ported"),
+                                      "codeLeft": len(porter.left(m))}
                            for m in rows}
     summary["porter"] = porter.port_key(loader, frm, to) + " " + cachekeys.content_key(*(p.read_bytes() for p in mods))
     if partial:
         summary["partial"] = partial
+    summary.update(scope or {})
     before = work / "before.json"
     if not partial and last.is_file() and json.loads(last.read_text(encoding="utf-8")).get("porter") != summary["porter"]:
         os.replace(last, before)
