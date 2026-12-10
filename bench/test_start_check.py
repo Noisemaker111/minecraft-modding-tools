@@ -126,6 +126,32 @@ with tempfile.TemporaryDirectory() as tmp:
     said = gameload.client_starts("fabric", "2.0", server, ["bad.jar"], ["api.jar"], {"api.jar"}, run=never, made=True, decided=startcheck.decided({"failed": {"bad.jar": "the loader refuses it"}}))
     check(said["loaded"] == 0 and said["verdicts"]["bad.jar"].startswith("failed: the loader refuses it"), f"a mod start-check failed costs no client start: {said}")
 
+# A side start-check could start nothing on (the machine or the loader's install, no jar) fails the run loudly with the
+# cause, and the summary still keeps it: before, every jar read "undecided" and the run exited 0.
+broken_side = dict(side(), undecided="start-check could not start the fabric server with no mods in it: Cause: the jar file x.jar.tmp can't be written",
+                   environment={"stage": "first start", "cause": "the jar file x.jar.tmp can't be written", "log": "first.log",
+                                "says": "start-check could not start the fabric server with no mods in it: Cause: the jar file x.jar.tmp can't be written"})
+for checked, where in (({"sides": {"server": broken_side, "client": side(passed=["a.jar"])}, "environment": {"server": broken_side["environment"]},
+                         "isolation": "userns", "seconds": 3.0}, "server"),
+                       ({"error": "mmt printed no answer", "seconds": 1.0}, "start-check")):
+    check(list(startcheck.unstarted(checked)) == [where], f"the side that started nothing is named: {startcheck.unstarted(checked)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "summary.json"
+        try:
+            gameload.checked_only("fabric", "1.21", "1.20.6", "all", ["a.jar"], checked, {"a.jar": True}, {}, {}, 4.0, 1.0, out)
+            stopped = None
+        except SystemExit as e:
+            stopped = str(e)
+        check(stopped is not None and "not a mod's fault" in stopped and ("can't be written" in stopped or "no answer" in stopped),
+              f"start-check that started nothing fails the run with the cause: {stopped}")
+        kept = json.loads(out.read_text(encoding="utf-8"))
+        check(where in kept["environment"] and kept["verdicts"]["a.jar"].startswith("undecided: "), f"and the summary keeps the cause and no verdict: {kept.get('environment')}")
+        if where == "server":
+            check(kept["isolation"] == "userns" and kept["client"]["verdicts"]["a.jar"].startswith("passed: "),
+                  f"the other side's answer and the isolation mode are kept: {kept['isolation']} {kept['client']['verdicts']}")
+fine = {"sides": {"server": side(passed=["a.jar"])}, "isolation": "proxy-only", "seconds": 1.0}
+check(startcheck.unstarted(fine) == {}, "a check that started every side has nothing unstarted")
+
 # The receipt's time line says what start-check took, beside the port and the starts.
 line = gameload.time_line({"port": 11.2, "startCheck": 6.4, "server": {"starts": 1, "seconds": 30.0, "stages": {}}})
 check("port 11 s; start-check 6 s; server 1 start 30 s" in line, f"the time line names start-check: {line}")

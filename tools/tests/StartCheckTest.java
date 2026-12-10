@@ -500,6 +500,40 @@ public final class StartCheckTest {
         open.unresolved.put("ours.jar", "named next to another");
         expect(Boolean.FALSE.equals(StartCheck.answer(PackCheckFixtures.check(harness, scratch), pack, List.of(open), new LinkedHashMap<>()).get("ok")), "a jar with no verdict is not ok either");
 
+        // A side on which nothing could start (its first start with no mods failed) judges no jar, and the answer says
+        // it is the machine's fault, with the cause, apart from any jar's; the other side keeps its own answer.
+        String windowsLog = "[00:27:07] [INFO] [FabricLoader/GameRemap]: Fabric is preparing JARs on first launch, this may take a few seconds...\n"
+            + "java.lang.RuntimeException: An exception occurred when launching the server!\n\tat net.fabricmc.loader.impl.launch.server.FabricServerLauncher.main(FabricServerLauncher.java:71)\n"
+            + "Caused by: java.lang.RuntimeException: error remapping game jars [server-1.20.6.jar]\n"
+            + "Caused by: java.io.IOException: the jar file .\\.fabric\\remappedJars\\minecraft-1.20.6-0.20.1\\server-intermediary.jar.tmp can't be written\n\t... 5 more\n";
+        expect(StartCheck.cause(windowsLog).startsWith("Caused by: java.io.IOException: the jar file") && StartCheck.cause(windowsLog).endsWith("can't be written"),
+            "a first start that failed is told by the line that says why: " + StartCheck.cause(windowsLog));
+        // A 26.2 client on a new GCP Ubuntu image with no OpenGL library (measured): it ends before it asks for a window.
+        String clientLog = "[LWJGL] Failed to load a library. Possible solutions:\n[04:31:22] [Yggdrasil Key Fetcher/ERROR]: Failed to request yggdrasil public key\n"
+            + "com.mojang.authlib.exceptions.MinecraftClientException: Failed to read from http://127.0.0.1:9/publickeys due to Connection refused (connect failed)\n"
+            + "Caused by: java.net.ConnectException: Connection refused (connect failed)\nDescription: Loading library OpenGL\njava.lang.ExceptionInInitializerError\n"
+            + "\tat knot//com.mojang.blaze3d.platform.NativeLibrariesBootstrap.loadOpenGL(NativeLibrariesBootstrap.java:288)\n"
+            + "Caused by: java.lang.IllegalStateException: There is no OpenGL context management API available.\n\tat knot//org.lwjgl.opengl.GL.create(GL.java:116)\n";
+        String noGl = StartCheck.cause(clientLog);
+        expect(noGl.equals("Caused by: java.lang.IllegalStateException: There is no OpenGL context management API available."), "start-check's own refused connections are never the cause: " + noGl);
+        expect(String.valueOf(StartCheck.fix(noGl)).contains("libgl1 libegl1"), "and a missing OpenGL library says which to install: " + StartCheck.fix(noGl));
+        expect(StartCheck.fix("Caused by: java.lang.NoClassDefFoundError: x") == null, "a cause with no known fix gets none made up");
+        expect(StartCheck.cause("").equals("it printed nothing") && StartCheck.cause("one\nlast line\n").equals("last line"), "with nothing telling, the last thing the start said");
+        StartCheck.Setup setup = new StartCheck.Setup("first start", StartCheck.cause(windowsLog), Path.of("first.log"), "start-check could not start the fabric server with no mods in it: x");
+        StartCheck.Side unstarted = StartCheck.unstarted("server", setup);
+        StartCheck.Side client = new StartCheck.Side("client");
+        client.passed.add("ours.jar");
+        PackCheck machine = PackCheckFixtures.check(harness, scratch);
+        machine.loader = PackLoaders.find(harness, "fabric");
+        Map<String, Object> broken = StartCheck.answer(machine, pack, List.of(unstarted, client), new LinkedHashMap<>());
+        Map<String, Object> environment = Json.object(Json.object(broken.get("environment")).get("server"));
+        expect(Boolean.FALSE.equals(broken.get("ok")) && "first start".equals(environment.get("stage")) && String.valueOf(environment.get("cause")).endsWith("can't be written")
+            && "first.log".equals(environment.get("log")), "a side that started nothing is not ok, and the receipt names the stage, the cause and the log: " + broken.get("environment"));
+        expect(!Json.object(broken.get("environment")).containsKey("client") && Json.object(Json.object(broken.get("sides")).get("client")).get("environment") == null,
+            "and only that side: " + broken.get("environment"));
+        expect(machine.findings.stream().anyMatch(f -> "start-check-environment".equals(Json.object(f).get("kind"))), "its finding is the environment's, not a jar's: " + machine.findings);
+        expect(StartCheck.verdict(unstarted, "ours.jar").startsWith("undecided: start-check could not start"), "every jar on it is undecided, saying why: " + StartCheck.verdict(unstarted, "ours.jar"));
+
         // A start alone shows a clash only when the jar took part in it and nothing refused it.
         PackCheck neo = PackCheckFixtures.check(harness, scratch);
         neo.loader = PackLoaders.find(harness, "neoforge");
@@ -573,6 +607,11 @@ public final class StartCheckTest {
         "        attempt(\"real path\", () -> java.nio.file.Paths.get(System.getProperty(\"java.home\"), \"bin\").toRealPath());",
         "        attempt(\"temporary file\", () -> java.io.File.createTempFile(\"level\", \".dat\", new java.io.File(\".\").getAbsoluteFile()).delete());",
         "        attempt(\"DatagramChannel\", () -> { try (DatagramChannel d = DatagramChannel.open()) { d.send(ByteBuffer.wrap(new byte[] { 'D' }), udp); } });",
+        // Fabric's first start writes the game jar it remaps through a zip file system, which is read-only where Java says the file may not be written.
+        "        attempt(\"new jar\", () -> { java.nio.file.Path made = java.nio.file.Paths.get(\"made.jar\").toAbsolutePath(); java.util.Map<String, String> create = new java.util.HashMap<>(); create.put(\"create\", \"true\");",
+        "            try (java.nio.file.FileSystem jar = java.nio.file.FileSystems.newFileSystem(java.net.URI.create(\"jar:\" + made.toUri()), create)) { if (jar.isReadOnly()) throw new IllegalStateException(\"read-only\"); } });",
+        "        attempt(\"read-only file\", () -> { java.io.File file = new java.io.File(\"locked.txt\"); file.createNewFile(); file.setReadOnly();",
+        "            boolean writable = java.nio.file.Files.isWritable(file.toPath()); file.setWritable(true); if (writable) throw new IllegalStateException(\"said writable\"); });",
         "        try (java.io.FileWriter out = new java.io.FileWriter(\"mmt-start-check.jsonl\")) { out.write(\"{\\\"event\\\":\\\"stop\\\",\\\"reason\\\":\\\"done\\\",\\\"seconds\\\":1.0}\\n\"); }",
         "    }",
         "}");
@@ -628,6 +667,18 @@ public final class StartCheckTest {
         StartWall.Wall wall = StartWall.of(owner.harness, owner.cache);
         expect(!Runtimes.WINDOWS || wall.up(), "on Windows the wall is always up: " + wall.says());
         expect(wall.up() || wall.says().startsWith("NOT walled off"), "a machine that cannot put the wall up says so in the answer: " + wall.says());
+        expect(wall.mode().equals(Runtimes.WINDOWS ? StartWall.APPCONTAINER : wall.up() ? StartWall.USERNS : StartWall.PROXY_ONLY) && wall.up() == (wall.why() == null),
+            "the receipt names the wall each start ran behind, and why there is none: " + wall.receipt());
+        expect(StartWall.of(owner.harness, owner.cache) == wall || Runtimes.WINDOWS, "a Linux run asks the kernel once, not before each start");
+        // Why a machine makes no namespace is said once, plainly: the kernel setting that forbids it, not unshare's raw error.
+        String apparmor = StartWall.whyNoNamespace(true, 1, "unshare: write failed /proc/self/uid_map: Operation not permitted",
+            Map.of("kernel/apparmor_restrict_unprivileged_userns", "1", "user/max_user_namespaces", "63000"));
+        expect(apparmor.contains("kernel.apparmor_restrict_unprivileged_userns = 1") && !apparmor.contains("write failed"), "a restricting setting is named: " + apparmor);
+        String debian = StartWall.whyNoNamespace(true, 1, "unshare: unshare failed: Operation not permitted", Map.of("kernel/unprivileged_userns_clone", "0", "kernel/apparmor_restrict_unprivileged_userns", "0"));
+        expect(debian.contains("kernel.unprivileged_userns_clone = 0"), "each setting is read for what forbids it: " + debian);
+        String other = StartWall.whyNoNamespace(true, 1, "unshare: unshare failed: Operation not permitted\nmore", Map.of("kernel/apparmor_restrict_unprivileged_userns", "0"));
+        expect(other.equals("the kernel refused unshare a network namespace (unshare: unshare failed: Operation not permitted)"), "with no setting to blame, unshare's first line: " + other);
+        expect(StartWall.whyNoNamespace(false, -1, "No such file", Map.of()).contains("no unshare"), "and a machine with no unshare says that");
         StringBuffer arrived = new StringBuffer();
         try (java.net.ServerSocket tcp = new java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress());
             java.net.DatagramSocket udp = new java.net.DatagramSocket(0, java.net.InetAddress.getLoopbackAddress())) {
@@ -679,6 +730,9 @@ public final class StartCheckTest {
                 expect(walled.log().lines().anyMatch("real path: worked"::equals), "behind the wall Java still tells a file's real path: " + walled.log());
                 // Nor may it read the drive's root, which Java asks how long a name may be: the game saves its level through such a file.
                 expect(walled.log().lines().anyMatch("temporary file: worked"::equals), "and still makes a temporary file: " + walled.log());
+                // Its access check reads no integrity label, so behind the wall it said no file could be written, and Fabric's first start failed.
+                expect(walled.log().lines().anyMatch("new jar: worked"::equals), "a jar the start makes opens for writing, as Fabric's first start makes its game jar: " + walled.log());
+                expect(walled.log().lines().anyMatch("read-only file: worked"::equals), "and a read-only file is still not writable: " + walled.log());
             }
         }
         // The two sides of a check start at the same instant. Windows refused both of two commands set up in one
