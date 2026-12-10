@@ -2438,12 +2438,13 @@ public final class JarPort {
                                              List<Map<String, Object>> results, Set<String> grants, NewerCode.FirstCarry carryIn, NewerCode.FirstCarry carryOut) throws IOException {
         standIn.bundle(mod, rewritten, entries, name);
         List<String> atFiles = AccessFiles.atFiles(entries);
+        boolean useAt = fmj == null || (loader.equals("neoforge") && entries.containsKey(modMetadata.metadataFile()));
         String widener = fmj == null ? null : ModMetadata.widenerFile(fmj);
-        if (fmj != null && widener == null && !mod.grants.isEmpty()) {
+        if (!useAt && widener == null && !mod.grants.isEmpty()) {
             widener = "mmt-port.accesswidener";
             entries.put(widener, "accessWidener v2 named\n".getBytes(StandardCharsets.UTF_8));
         }
-        if (fmj == null && !mod.grants.isEmpty()) {
+        if (useAt && !mod.grants.isEmpty()) {
             entries.putIfAbsent(atFiles.get(0), new byte[0]);
         }
         // The platform's own modules the jar nests, by file: left out, and asked of the platform the game runs (see below).
@@ -2567,7 +2568,7 @@ public final class JarPort {
                 data = modMetadata.packMetadata(mod, data);
             } else if (n.equals(widener)) {
                 String text = accessFiles.accessWidener(mod, new String(data, StandardCharsets.UTF_8));
-                if (!mod.grants.isEmpty()) {
+                if (!useAt && !mod.grants.isEmpty()) {
                     text += (text.endsWith("\n") ? "" : "\n") + "# Opened by mmt port: closed in " + to + ", used by this mod\n" + accessFiles.widenerLines(mod.grants);
                     mod.change("members opened through the mod's access widener");
                 }
@@ -2590,7 +2591,7 @@ public final class JarPort {
                 data = rewritten.get(n);
             } else if (atFiles.contains(n)) {
                 String text = accessFiles.accessTransformer(mod, new String(data, StandardCharsets.UTF_8));
-                if (fmj == null && n.equals(atFiles.get(0)) && !mod.grants.isEmpty()) {
+                if (useAt && n.equals(atFiles.get(0)) && !mod.grants.isEmpty()) {
                     text += (text.isEmpty() || text.endsWith("\n") ? "" : "\n") + "# Opened by mmt port: closed in " + to + ", used by this mod\n" + String.join("\n", mod.grants) + "\n";
                     mod.change("members opened through the mod's access transformer");
                 }
