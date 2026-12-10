@@ -416,6 +416,9 @@ public final class JarPortTest {
                 GameDiff.Meth say = new GameDiff.Meth(player, "say", "(I)V", Opcodes.ACC_PUBLIC);
                 say.hasCode = true;
                 say.refs = new GameDiff.Ref[] { new GameDiff.Ref('m', "g/Player", "message", "(I)V") };
+                // this.message(i); return: the object and the argument loaded, the call, nothing else.
+                say.ops = "" + GameDiff.op(300 + java.lang.classfile.TypeKind.REFERENCE.ordinal()) + GameDiff.op(300 + java.lang.classfile.TypeKind.INT.ordinal())
+                    + GameDiff.op(java.lang.classfile.Opcode.INVOKEVIRTUAL.ordinal()) + GameDiff.op(java.lang.classfile.Opcode.RETURN.ordinal());
                 player.methods.put("say(I)V", say);
             } else {
                 GameDiff.Cls client = new GameDiff.Cls("g/mod/client/ClientDist", Opcodes.ACC_PUBLIC, "java/lang/Object", List.of(), false);

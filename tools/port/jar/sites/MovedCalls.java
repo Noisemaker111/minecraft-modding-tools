@@ -58,10 +58,13 @@ final class MovedCalls {
         return true;
     }
 
-    /** {owner, name} (new names) of the one method old's body called and nothing else, when it takes and gives the same and the new release has it. */
+    /**
+     * {owner, name} (new names) of the one method old's body called and nothing else, when it takes and gives the same and
+     * the new release has it, and the body passes its own parameters on unchanged and in order and returns what it gets.
+     */
     String[] forwardedTo(GameDiff.Meth old, String newDesc) {
         GameDiff.Ref[] made = old.references();
-        if (made.length != 1 || made[0].kind() != 'm') {
+        if (made.length != 1 || made[0].kind() != 'm' || !passesOn(old)) {
             return null;
         }
         GameDiff.Ref r = made[0];
@@ -78,6 +81,90 @@ final class MovedCalls {
             return null;
         }
         return new String[] { target.name, r.name() };
+    }
+
+    /**
+     * Whether old's body is a call on its own arguments alone: its object (an instance method) and each parameter loaded
+     * once, in order, from its own slot (a long or a double takes two), then the one call, then its result returned. A
+     * body with one call and nothing else to name can still work its arguments out (-i, a + b, b before a) or change
+     * the result (-call(i)); calling the method it called with the mod's arguments would then do something else. Read
+     * from the opcodes the release read keeps, and the slots from the class file when the release has it.
+     */
+    static boolean passesOn(GameDiff.Meth old) {
+        Type[] params = Type.getArgumentTypes(old.desc);
+        StringBuilder loads = new StringBuilder();
+        List<Integer> slots = new ArrayList<>();
+        int slot = 0;
+        if (!old.isStatic()) {
+            loads.append(GameDiff.op(300 + java.lang.classfile.TypeKind.REFERENCE.ordinal()));
+            slots.add(slot++);
+        }
+        for (Type p : params) {
+            loads.append(GameDiff.op(300 + kind(p).ordinal()));
+            slots.add(slot);
+            slot += p.getSize();
+        }
+        String ops = old.ops;
+        String returned = String.valueOf(GameDiff.op(returnOp(Type.getReturnType(old.desc)).ordinal()));
+        if (ops == null || ops.length() != loads.length() + 2 || !ops.startsWith(loads.toString()) || !ops.endsWith(returned)) {
+            return false;
+        }
+        char call = ops.charAt(loads.length());
+        boolean invoke = false;
+        for (java.lang.classfile.Opcode o : List.of(java.lang.classfile.Opcode.INVOKEVIRTUAL, java.lang.classfile.Opcode.INVOKESTATIC,
+                java.lang.classfile.Opcode.INVOKEINTERFACE, java.lang.classfile.Opcode.INVOKESPECIAL)) {
+            invoke |= call == GameDiff.op(o.ordinal());
+        }
+        return invoke && loadsFrom(old, slots);
+    }
+
+    /** The kind of value a load of p reads: an int for the types narrower than one. */
+    static java.lang.classfile.TypeKind kind(Type p) {
+        return switch (p.getSort()) {
+            case Type.BOOLEAN, Type.BYTE, Type.CHAR, Type.SHORT, Type.INT -> java.lang.classfile.TypeKind.INT;
+            case Type.LONG -> java.lang.classfile.TypeKind.LONG;
+            case Type.FLOAT -> java.lang.classfile.TypeKind.FLOAT;
+            case Type.DOUBLE -> java.lang.classfile.TypeKind.DOUBLE;
+            default -> java.lang.classfile.TypeKind.REFERENCE;
+        };
+    }
+
+    static java.lang.classfile.Opcode returnOp(Type r) {
+        return switch (r.getSort()) {
+            case Type.VOID -> java.lang.classfile.Opcode.RETURN;
+            case Type.BOOLEAN, Type.BYTE, Type.CHAR, Type.SHORT, Type.INT -> java.lang.classfile.Opcode.IRETURN;
+            case Type.LONG -> java.lang.classfile.Opcode.LRETURN;
+            case Type.FLOAT -> java.lang.classfile.Opcode.FRETURN;
+            case Type.DOUBLE -> java.lang.classfile.Opcode.DRETURN;
+            default -> java.lang.classfile.Opcode.ARETURN;
+        };
+    }
+
+    /**
+     * Whether old's loads read the slots given, in order, as its class file says; true where the release keeps no file
+     * for its class (a class made in a test), where the opcodes alone decided.
+     */
+    static boolean loadsFrom(GameDiff.Meth old, List<Integer> slots) {
+        GameDiff.Origin o = old.owner.origin;
+        if (o == null || o.bytes() == null) {
+            return true;
+        }
+        java.lang.classfile.ClassModel cm = java.lang.classfile.ClassFile.of().parse(o.bytes());
+        String raw = cm.thisClass().asInternalName();
+        for (java.lang.classfile.MethodModel mm : cm.methods()) {
+            String n = mm.methodName().stringValue(), d = mm.methodType().stringValue();
+            if (!(o.names().method(raw, n, d) + o.names().desc(d)).equals(old.name + old.desc) || mm.code().isEmpty()) {
+                continue;
+            }
+            List<Integer> read = new ArrayList<>();
+            for (java.lang.classfile.CodeElement e : mm.code().get()) {
+                if (e instanceof java.lang.classfile.instruction.LoadInstruction li) {
+                    read.add(li.slot());
+                }
+            }
+            return read.equals(slots);
+        }
+        return false;
     }
 
     /** {owner, name} of the one class in the same project (its first two package names) that gained a public static name+newDesc. */
