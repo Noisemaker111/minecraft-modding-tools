@@ -1341,6 +1341,11 @@ public final class GameDiff {
 
     /** One release from Mojang, plus the loader's classes (in Mojang names) when given. */
     static Snap load(String version, List<byte[]> loader, String loaderVersion) throws Exception {
+        return load(version, loader, loaderVersion, List.of());
+    }
+
+    /** One release from Mojang, plus the loader's classes and loader-shipped API libraries (e.g. NeoForge's NightConfig). */
+    static Snap load(String version, List<byte[]> loader, String loaderVersion, List<Library> extraLibraries) throws Exception {
         long t0 = System.nanoTime();
         String vj = versionJson(version);
         Path jar = verified(download(vj, "client"), "client-" + version + ".jar");
@@ -1349,8 +1354,10 @@ public final class GameDiff {
         if (m != null) {
             pg = VersionMap.Proguard.parse(Files.readString(verified(m, "client-" + version + ".txt"), StandardCharsets.UTF_8));
         }
-       Snap s = read(version, classes(jar, null), pg, loader);
-        addLibraries(s.libraries, libraries(vj));
+        Snap s = read(version, classes(jar, null), pg, loader);
+        List<Library> libs = new ArrayList<>(libraries(vj));
+        libs.addAll(extraLibraries);
+        addLibraries(s.libraries, libs);
         s.loaderVersion = loaderVersion;
         s.java = javaOf(vj);
         System.out.printf(

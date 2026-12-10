@@ -230,9 +230,12 @@ public final class Exposure {
         loaderAccess(s, p.access());
         long ofLoader = s.classes.values().stream().filter(c -> c.loader).count();
         int own = s.classes.size();
-        // The game's own libraries (JOML, DataFixerUpper, Brigadier, fastutil...) are linked against too: a mod's use of one
-        // that changed or moved breaks at run time like a game member does (1.19.3 moved the game's math to JOML).
-        s.classes.libraries(GameDiff.libraries(vj));
+        // The game's own libraries (JOML, DataFixerUpper, Brigadier, fastutil...) and loader-shipped API libraries
+        // (NeoForge's NightConfig) are linked against too: a mod's use of one that changed or moved breaks at run time
+        // like a game member does (1.19.3 moved the game's math to JOML; NeoForge configs expose NightConfig types).
+        List<GameDiff.Library> libs = new ArrayList<>(GameDiff.libraries(vj));
+        libs.addAll(p.libraries());
+        s.classes.libraries(libs);
         System.out.printf("  read %s with %s: %,d classes (%,d of the loader)%n", version, loader == null ? "no loader" : loader + " " + p.version(),
             s.classes.size(), ofLoader + s.classes.size() - own);
         return s;
@@ -243,7 +246,7 @@ public final class Exposure {
      * its classes in Mojang names, its access transformer, interfaces it adds to game classes (Mojang names), and which of
      * its builds were read (the NeoForge build, or Fabric API's file), which the route map records.
      */
-    record Platform(String version, List<byte[]> classes, String access, Map<String, List<String>> injected, String read) {}
+    record Platform(String version, List<byte[]> classes, String access, Map<String, List<String>> injected, String read, List<GameDiff.Library> libraries) {}
 
     /**
      * A release's platform, read once per process: a long port reads each release at two of its steps (as the new release
@@ -253,7 +256,7 @@ public final class Exposure {
         String key = loader + " " + version;
         Platform p = PLATFORMS.get(key);
         if (p == null) {
-            p = "neoforge".equals(loader) ? neoforge(version) : "fabric".equals(loader) ? fabric(version) : new Platform(null, List.of(), "", Map.of(), null);
+            p = "neoforge".equals(loader) ? neoforge(version) : "fabric".equals(loader) ? fabric(version) : new Platform(null, List.of(), "", Map.of(), null, List.of());
             Platform first = PLATFORMS.putIfAbsent(key, p);
             p = first == null ? p : first;
         }
@@ -272,16 +275,18 @@ public final class Exposure {
     }
 
     static final String NEOFORGED = "https://maven.neoforged.net/releases/";
+    static final String MAVEN_CENTRAL = "https://repo1.maven.org/maven2/";
 
     /**
-     * NeoForge's build for a release (the newest, as GameDiff picks it) and the libraries it publishes as dependencies in
-     * net.neoforged's groups (FML, the event bus, ...), read from its own pom. Before 1.20.5 NeoForge ran on SRG member
+     * NeoForge's build for a release (the newest, as GameDiff picks it), the libraries it publishes as dependencies in
+     * net.neoforged's groups (FML, the event bus, ...), and the NightConfig jars its config API exposes in signatures
+     * (com.electronwill.night-config core and toml), read from its own pom. Before 1.20.5 NeoForge ran on SRG member
      * names, so its classes are read in Mojang names through its NeoForm mappings, as its mods are.
      */
     static Platform neoforge(String version) throws Exception {
         String lv = neoforgeVersion(version);
         if (lv == null) {
-            return new Platform(null, List.of(), "", Map.of(), null);
+            return new Platform(null, List.of(), "", Map.of(), null, List.of());
         }
         Path universal = VersionMap.fetch(GameDiff.NEOFORGE + lv + "/neoforge-" + lv + "-universal.jar", "neoforge-" + lv + "-universal.jar");
         byte[] bytes = Files.readAllBytes(universal);
@@ -289,7 +294,9 @@ public final class Exposure {
             bytes = new ModNames(Intermediary.neoform(version)).jar(bytes, new ModNames.Counts());
         }
         List<byte[]> classes = new ArrayList<>(classes(bytes, "net/neoforged/"));
-        for (String[] d : dependencies(neoforgePom(lv))) {
+        List<GameDiff.Library> libraries = new ArrayList<>();
+        String pom = neoforgePom(lv);
+        for (String[] d : dependencies(pom)) {
             if (!d[0].startsWith("net.neoforged") || d[1].equals("neoform") || d[1].equals("neoforge")) {
                 continue;
             }
@@ -301,6 +308,15 @@ public final class Exposure {
                 System.out.println("  " + path + ": " + notPublished.getMessage()); // a build-time library with no plain jar
             }
         }
+        for (String[] lib : neoforgeLibraries(pom)) {
+            Path jar;
+            try {
+                jar = VersionMap.fetch(MAVEN_CENTRAL + lib[1], lib[2]);
+            } catch (VersionMap.NotPublished notCentral) {
+                jar = VersionMap.fetch(NEOFORGED + lib[1], lib[2]);
+            }
+            libraries.add(new GameDiff.Library(lib[0], jar));
+        }
         String at = "";
         try (ZipFile zip = new ZipFile(universal.toFile())) {
             ZipEntry e = zip.getEntry("META-INF/accesstransformer.cfg");
@@ -308,7 +324,25 @@ public final class Exposure {
                 at = new String(zip.getInputStream(e).readAllBytes(), StandardCharsets.UTF_8);
             }
         }
-        return new Platform(lv, classes, srgNames(version) ? Intermediary.neoform(version).rename(at) : at, Map.of(), lv);
+        return new Platform(lv, classes, srgNames(version) ? Intermediary.neoform(version).rename(at) : at, Map.of(), lv, libraries);
+    }
+
+    /**
+     * {artifact, mavenPath, cacheName} for loader-shipped third-party API libraries listed in a NeoForge pom that appear
+     * in NeoForge's own public signatures (NightConfig core and toml, exposed by ModConfig, IConfigSpec and ModConfigSpec).
+     */
+    static List<String[]> neoforgeLibraries(String pom) {
+        List<String[]> out = new ArrayList<>();
+        for (String[] d : dependencies(pom)) {
+            if (!d[0].equals("com.electronwill.night-config")) {
+                continue;
+            }
+            String file = d[1] + "-" + d[2] + (d[3] == null ? "" : "-" + d[3]) + ".jar";
+            String artifact = d[0].replace('.', '/') + "/" + d[1];
+            String path = artifact + "/" + d[2] + "/" + file;
+            out.add(new String[] { artifact, path, d[0] + "-" + file });
+        }
+        return out;
     }
 
     static String neoforgeVersion(String version) throws Exception {
@@ -423,7 +457,7 @@ public final class Exposure {
             classes.addAll(classes(bytes, "net/fabricmc/"));
         }
         classes.removeIf(Exposure::isMixin);
-        return new Platform(null, classes, access.toString(), injected, api == null ? null : api.getFileName().toString());
+        return new Platform(null, classes, access.toString(), injected, api == null ? null : api.getFileName().toString(), List.of());
     }
 
     /** Releases in order: 1.20.4 before 1.20.5 before 26.1. */
