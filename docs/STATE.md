@@ -2,17 +2,16 @@
 
 Keep current work and decisions here. Link evidence and remove items when they land or are acknowledged.
 
-## Active (2 local Neon tracks)
+## Active (1 local Neon track)
 
 - **Speed Redesign Round 2B (Neon)** ([Speed Redesign Round 2B](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Ac26dff3a-474e-461b-8ab3-8ec3cce17c5f%3Adelegate-task%3Ammt-speed-r2b-neon), local worktree, Gemini 4 Neon high): finishes Exp 11 from `.runs/exp11-wip.patch` (`DataIds`, `redigest`, `ModNames.Back` parallelization, GC), fixes the NeoForge `cobblemon` CME and `JarPort.portOnce` universal-jar NeoForge AT selection, and drives 150-jar `JarPort` under 15 s / 180 CPU-s. Ledger: [PERF.md](PERF.md).
-- **Engine Rail 3B (Neon)** ([Engine Rail 3B](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Ac26dff3a-474e-461b-8ab3-8ec3cce17c5f%3Adelegate-task%3Ammt-engine-3b-neon), local worktree, Gemini 4 Neon high): `StandinClasses.openFor` protected superclass constructor rule (32–39 NeoForge `1.20.5` jars), cross-owner Mixin retargeting (`Minecraft.setScreen`/`setOverlay` → `Gui` holding 22 Fabric + 14 NeoForge + `cubes-without-borders`), Fabric Mixin hand-back/refmap fixes (MixinExtras `@Definition.field`, exact overload hand-back `lambdynamiclights`, `ServerStatusPinger$1.<init>`, `GameRenderer.render` local mismatch), and `Fingerprint.template` atomic seed-world publish.
 
 ## Queued next
 
-- **P0 concurrency fix (right after Speed Round 2B lands):** `Retype.java` lock-inversion deadlock caught on `fabric:1.14.4:1.15` parallel sweep (`Retype.pooled` ↔ `computeConversions:121/123` ↔ `learn:313`); collect per-family conversion votes outside the pooled guard and publish without nested lock acquisition. Also verify `JarPortJavaTest` parallel margin (flaked twice in parallel `TestMains` on `dev-box` after Round 1's 3× sleep scaling).
-
-- After Wave 3C + Engine Rail 3B + Speed Round 2B land: run refreshed cloud scoreboard sweep (`./mmt dev cloud exposure`) and reconcile full Wave 3 compounded multi-hop & `→ 26.3` gains.
-- Remaining engine follow-ups: `StructureProcessorType`/`StructureProcessor.codec()` MapCodec registry dispatch (YUNG's 19/21 any-version mods), `Screen.renderBackground` `INVOKESPECIAL` super-call bridge (5 jars), `RecipeSerializer.codec()`/`fromNetwork()` (11 jars), `ScreenMouseEvents` SAM parameter unpacking (3 Fabric mods), `StandinClasses` old-type return descriptor mapping for moved FML `SecureJar`, and `1.21.1→1.21.2` NeoForge multi-arg/interface callback adapters (`IUnbakedGeometry.bake`, `ICustomIngredient.items()`, `GuiGraphics.renderTooltipInternal`).
+- **Right after Speed Round 2B lands (then trigger full cloud scoreboard sweep `./mmt dev cloud exposure`):**
+  - P0 concurrency fix: `Retype.java` lock-inversion deadlock (`Retype.pooled` ↔ `computeConversions:121/123` ↔ `learn:313`) + verify `JarPortJavaTest` parallel margin on `dev-box`.
+  - 2-line `ModNames.Back` counterpart for pre-26.1 Fabric `@Definition(field=...)` intermediary hand-back (`ModNames.java` `MEMBER_KEYS` + `key.equals("field")`, unblocking `sound` on `1.21.6`).
+  - Mixed-mixin splitting & `@WrapOperation` frame-safe receiver retyping (unblocks `cubes-without-borders` 19/21 any-version on `26.2`), `StructureProcessorType`/`StructureProcessor.codec()` MapCodec registry dispatch (YUNG's 19/21 any-version mods), NeoForge `1.20.4→1.20.5` native tick-event stand-ins (now unblocked by `StandinClasses.openFor` protected super-ctors!), `Screen.renderBackground` `INVOKESPECIAL` super-call bridge, `RecipeSerializer.codec()`/`fromNetwork()`, `ScreenMouseEvents` SAM parameter unpacking, and `1.21.1→1.21.2` NeoForge callback adapters.
 - Bridge mirrors and canonical version layers remain open. Use [roadmap steps](../coverage/roadmap/) for the other goals.
 
 ## Evidence
@@ -29,7 +28,12 @@ Keep current work and decisions here. Link evidence and remove items when they l
   - `start-check` non-game overhead: `5.1 s` → **`0.85 s`** (**6.0×**; `static-checks` **23.4×**, `modrinth-sides` **216×**).
   - `mmt dev test`: `bun-tests` `27.2 s` → **`6.86–9 s`** (**3–4×**); `jar-port` `19.4 s` → **`5.17–10 s`** (**2–3.75×**). Permanent JSONL stage timing via `./mmt dev perf`.
 
-- Wave 3 landed on `main` (**+88** direct-hop links + **4/4 `→ 26.3` regression recovered**, 0 regressions):
+- Wave 3 landed on `main` (**+96** direct-hop links + **4/4 `→ 26.3` regression recovered**, 0 regressions):
+  - **Engine Rail 3B** (`e32325ae`/`9b25787e`, **71/71 `jar-port` in 4.7 s**, **77/77 `pack-server`**, `copies` green):
+    - Cross-owner Mixin retargeting (`StandinClasses`, `StoodInMixins`, `MixinRetargets`, `MixinPoints`): **`26.1.2→26.2` +8 newly linked** (`fabric 58→63/149` +5, `neoforge 61→64/149` +3, 0 regressions; real 26.2 client verified `534/534` mixins on `controlling` & `sound`).
+    - `StandinClasses.openFor` JVMS §5.4.4 subclass protected-constructor/member checks (unblocks NeoForge `1.20.4→1.20.5` native tick adapters).
+    - Fabric Mixin fidelity: exact overload preservation (real 1.21.2 client `lambdynamiclights` **349/349 mixins PASSED**), kept-signature `LocalCapture` unread-local adaptation (real 1.20.5 client `inventory-profiles-next` **318/318 mixins PASSED**), anonymous constructor fallback + `@Invoker("<init>")` verification, MixinExtras `@Definition(field=...)` in `MixinMembers`.
+    - `Fingerprint.template` atomic seed-world publish (`fingerprintTemplatesSideBySide` passing).
   - `1.20.2→1.20.3` Fabric + NeoForge (`107→113/150` Fabric, `119→124/150` NeoForge, **+11**, 0 regressions): `betterf3`, `distanthorizons`, `modernfix`, `no-chat-reports`, `presence-footsteps`, `resourceful-lib` (Fabric; 3 verified real client), `betterf3`, `formations`, `highlight`, `open-parties-and-claims`, `resourceful-lib` (NeoForge; `highlight` & `resourceful-lib` verified real client + server) via `LazyOptional`, `FluidUtil`, `AbstractWidget`, `Checkbox`, `FinishedRecipe`, `NbtIo`, `HttpUtil` stand-ins (`68/68` `jar-port` in 5.6 s + `copies` passed).
   - `1.20.6→1.21` (2nd pass) Fabric + NeoForge (`dbec4209`, `80→84/150` Fabric, `85→87/150` NeoForge, **+6**, 0 regressions): `carry-on`, `lithostitched`, `malilib`, `xaeros-world-map` (Fabric; `malilib` & `lithostitched` real client world+inventory, `carry-on` server), `better-advancements` & `xaeros-world-map` (NeoForge; both real client world+inventory + server save reopen) via `ModConfig`, rendering, parser & structure stand-ins (`68/68` `jar-port` in 5.0 s + `copies` passed).
   - `1.17.1→1.18` Fabric (`116→118/150`, **+2**, 0 regressions): `ambient-environment` and `fallingleaves` loaded together in real Xvfb 1.18 client through world, inventory, and 12 creative tabs via collision/noise/RewindableStream stand-ins (`68/68` `jar-port` + `copies` passed).
