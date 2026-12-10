@@ -50,6 +50,43 @@ public final class Codec {
         return self.flatXmap(checker, checker);
     }
 
+    // 7.0's dispatch, dispatchStable, dispatchMap and partialDispatch take a function giving each type's MapCodec; 6.0's,
+    // of the same erased signature, take one giving a Codec and fail casting a MapCodec to Codec on first use. 6.0's
+    // KeyDispatchCodec writes a MapCodec.codec() (MapCodecCodec) inline beside the type key, as 7.0 writes its MapCodec,
+    // so each answer hands 6.0 the function with each MapCodec made a codec that way.
+
+    public static com.mojang.serialization.Codec dispatch(com.mojang.serialization.Codec self, Function type, Function codec) {
+        return self.dispatch(type, inlined(codec));
+    }
+
+    public static com.mojang.serialization.Codec dispatch(com.mojang.serialization.Codec self, String typeKey, Function type, Function codec) {
+        return self.dispatch(typeKey, type, inlined(codec));
+    }
+
+    public static com.mojang.serialization.Codec dispatchStable(com.mojang.serialization.Codec self, Function type, Function codec) {
+        return self.dispatchStable(type, inlined(codec));
+    }
+
+    public static com.mojang.serialization.MapCodec dispatchMap(com.mojang.serialization.Codec self, Function type, Function codec) {
+        return self.dispatchMap(type, inlined(codec));
+    }
+
+    public static com.mojang.serialization.MapCodec dispatchMap(com.mojang.serialization.Codec self, String typeKey, Function type, Function codec) {
+        return self.dispatchMap(typeKey, type, inlined(codec));
+    }
+
+    public static com.mojang.serialization.Codec partialDispatch(com.mojang.serialization.Codec self, String typeKey, Function type, Function codec) {
+        return self.partialDispatch(typeKey, type, (Function) value -> ((com.mojang.serialization.DataResult) codec.apply(value)).map(Codec::asCodec));
+    }
+
+    private static Function inlined(Function codec) {
+        return (Function) value -> asCodec(codec.apply(value));
+    }
+
+    private static Object asCodec(Object codec) {
+        return codec instanceof com.mojang.serialization.MapCodec map ? map.codec() : codec;
+    }
+
     /** 7.0's RecursiveCodec as lazyInitialized uses it: a nested class, so its methods answer no member of the old class. */
     public static final class Lazy implements com.mojang.serialization.Codec {
 
