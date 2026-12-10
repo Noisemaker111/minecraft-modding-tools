@@ -50,7 +50,7 @@ kind of thing (`final class MixinPoints { final JarPort port; … }`), and the h
 
 `bun bench/run-tests.ts` (what CI runs) fails with what to do instead when:
 
-- code is copied: `bench/copies.py` runs jscpd and fails on a file with more copied lines than `bench/copies.json` records. Merging a copy lowers the record.
+- code is copied: `bench/copies.ts` scans Java and Python with Bun (zero npm/Node dependency) and fails on a file with more copied lines than `bench/copies.json` records. Merging a copy lowers the record.
 - a second list of the porter's sources appears: `bench/test_architecture.py`.
 - a porter source would compile here and not in the shipped package: `CheckoutDataTest`.
 - a moved name is used the old way: the compiler.
