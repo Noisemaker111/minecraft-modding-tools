@@ -6,7 +6,7 @@ import net.minecraft.util.FormattedCharSequence;
 import org.joml.Matrix4f;
 
 /**
- * 1.19.3's Font.drawInBatch(..., seeThrough, ...) on 1.19.4.
+ * 1.19.3's Font.drawInBatch and renderText with a seeThrough flag on 1.19.4.
  *
  * Read from both releases: 1.19.3's drawInBatch took a boolean seeThrough (draw the text through blocks, as a name tag of
  * a creature that is not sneaking is) between the buffer source and the background colour. 1.19.4 replaced it with a
@@ -39,5 +39,9 @@ public final class Font {
 
     public static int drawInBatch(net.minecraft.client.gui.Font self, FormattedCharSequence text, float x, float y, int color, boolean shadow, Matrix4f matrix, MultiBufferSource buffers, boolean seeThrough, int background, int light) {
         return self.drawInBatch(text, x, y, color, shadow, matrix, buffers, mode(seeThrough), background, light);
+    }
+
+    public static float renderText(net.minecraft.client.gui.Font self, String text, float x, float y, int color, boolean shadow, Matrix4f matrix, MultiBufferSource buffers, boolean seeThrough, int background, int light) {
+        return self.renderText(text, x, y, color, shadow, matrix, buffers, mode(seeThrough), background, light);
     }
 }
