@@ -8,13 +8,12 @@ Keep current work and decisions here. Link evidence and remove items when they l
 
 ## Wave 3A (running)
 
-- **Engine Rail** ([Wave 3 Engine Rail](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Aa59ac7d8-eabc-4291-980d-b7e617e82e49%3Adelegate-task%3Ammt-w3-engine-rail), local worktree, Gemini 4 Neon high): root-cause and fix the Wave 2 `-4` `→ 26.3` regression (`fabric:1.20.1:26.3` `crash-assistant`; `neoforge:1.21.1:26.3` `better-stats`, `e4mc`, `veinminer` — all `call, game: linked`), add NightConfig types to NeoForge porter snapshots, share `Registry$Fabric` pre-construction hook across loaders (`1.21.1-1.21.2*`), and surface unflagged client Mixin target signature redesigns (`FogRenderer.setupColor`).
 - **Hop `1.20.4→1.20.5`** ([Wave 3: Hop 1.20.4 -> 1.20.5](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:fed04933a073e30eabf25195d6a624146a64aa130f91d02414fea8bf5e3df963), `dev-box`, Opus 5.5 high): Fabric `59/150`, NeoForge `53/150` (#1 blocked hop).
 - **Hop `1.21.5→1.21.6`** ([Wave 3: Hop 1.21.5 -> 1.21.6](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:85a3709a31bbbbc57373c759c8e19cdeae0fa13437f9370be0e567ab82a2d813), `dev-box`, GPT-6.2 Sol high): Fabric `66/150`, NeoForge `68/150` (#5 blocked hop).
 
 ## Wave 3B (held until Speed Redesign lands)
 
-- `1.21.1→1.21.2` (Fabric `63/149`, NeoForge `68/149` — runs once Engine Rail finishes sharing `Registry$Fabric`), `1.19.2→1.19.3` (Fabric `66/150`), `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
+- `1.21.1→1.21.2` (Fabric `63/149`, NeoForge `68/149` — unblocked now that `Registry.register` is shared), `1.19.2→1.19.3` (Fabric `66/150`), `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
 - Engine Rail follow-ups surfaced by Wave 3A:
   - Universal-jar NeoForge access-grant bug: `JarPort.portOnce` writes grants to `*.accesswidener` instead of `META-INF/accesstransformer.cfg` when a universal jar also carries `fabric.mod.json` (crashes NeoForge `collective` on first world tick; test copy with grants in AT passed server + client).
   - Cross-owner Mixin retargeting on `26.1.2→26.2`: `Minecraft.setScreen`/`setOverlay` → `Gui.setScreen`/`setOverlay` (holds 22 Fabric + 14 NeoForge mods incl. `cubes-without-borders` 19/21 any-version) and `StructureProcessorType`/`StructureProcessor.codec()` MapCodec registry dispatch (holds 10 NeoForge mods incl. YUNG's 19/21 any-version mods).
@@ -23,10 +22,15 @@ Keep current work and decisions here. Link evidence and remove items when they l
 
 ## Evidence
 
-- Wave 3A landed on `main` so far (`+11` direct-hop links, 0 regressions):
+- Wave 3A landed on `main` so far (`+11` direct-hop links + **4/4 `→ 26.3` regression recovered**, 0 regressions):
+  - **Engine Rail** (`2dac92c1`..`06a78bec`, 68/68 `jar-port` on Linux + Windows, `copies` green):
+    - Fixed `-4` `→ 26.3` regression by splitting `mmt-standin-types-*.jar` into undirected connected components (`StandinClasses.java`, eliminating `SavedData$Factory` cross-type poisoning across `1.21.11→26.1`): recovered `fabric:1.20.1:26.3` `crash-assistant` (`0→1`) and `neoforge:1.21.1:26.3` `better-stats`, `e4mc`, `veinminer` (`0→3`), restoring `newest` to `27/299` and `any-version` to `11/300` (`e4mc`).
+    - Added NightConfig (`core` + `toml`) to NeoForge porter snapshots (`Exposure.java`, `GameDiff.java`, `GameDriver.java`; `IConfigSpec.isEmpty()` resolved on `1.20.6→1.21`).
+    - Shared `1.21.1→1.21.2` `Registry.register` pre-construction hook across loaders (`Registry.java`, deleted `.fabric/Registry$Fabric.java`; Fabric `handcrafted` server start green).
+    - Flagged redesigned client Mixin target signatures & private `@Shadow`/`@Overwrite` methods (`MixinMembers.java`, `MixinRetargets.java`, `JarPort.java`; `+9/+11/+6/+20/+27` silent breaks surfaced, 0 false positives).
   - `1.20.1→1.20.2` Fabric (`b3835f71`, `77→81/150`, **+4**, 0 regressions): `konkrete`, `no-chat-reports`, `optigui`, `physicsmod` via dynamic `LegacyGuiTexture` sheet reconstruction from 1.20.2 sprites (`konkrete` & `physicsmod` both sides, `optigui` client, `no-chat-reports` dedicated server world; 11/11 checks passed).
   - `1.21.8→1.21.9` Fabric + NeoForge (`611cce56`, `63→65/149` Fabric, `62→63/149` NeoForge, **+3**, 0 regressions): `collective` (both loaders; Fabric full server world + client inventory/tabs, NeoForge passed `dev start` + AT test copy passed full server/client) and `rei` (Fabric) via profile/atlas/skull stand-ins (`65/65` `jar-port` + `copies` passed).
-  - `26.1.2→26.2` Fabric + NeoForge (`56→58/149` Fabric, `59→61/149` NeoForge, **+4**, 0 regressions): `mru` & `waystones` (Fabric), `open-parties-and-claims` & `sophisticated-backpacks` (NeoForge) via tags/interaction/variant-field stand-ins (`mru` & `open-parties-and-claims` verified in real 26.2 clients & servers, `sophisticated-backpacks` passed server; YUNG's Dungeons/Strongholds -9 broken refs; `65/65` `jar-port` + `copies` passed).
+  - `26.1.2→26.2` Fabric + NeoForge (`4fd5efb9`/`7d1142ac`, `56→58/149` Fabric, `59→61/149` NeoForge, **+4**, 0 regressions): `mru` & `waystones` (Fabric), `open-parties-and-claims` & `sophisticated-backpacks` (NeoForge) via tags/interaction/variant-field stand-ins (`mru` & `open-parties-and-claims` verified in real 26.2 clients & servers, `sophisticated-backpacks` passed server; YUNG's Dungeons/Strongholds -9 broken refs; `65/65` `jar-port` + `copies` passed).
 
 - Wave 2 refreshed scoreboard (`2026-12-10`, `origin/generated` [`e587d4a9`](https://github.com/Noisemaker111/minecraft-modding-tools/commit/e587d4a9), run [`48508795553`](https://github.com/Noisemaker111/minecraft-modding-tools/actions/runs/48508795553), `main` at `820e04dd`):
   - **Total updates:** `7,045/9,581` (`73.5%`, `+114` vs Wave 1 `6,931/9,581`); **Big updates:** `2,853/5,238` (`54.5%`, `+114`); **Small updates:** `4,192/4,343` (`96.5%`, 0 regressions); **Loader-only:** `122` (`+4`).
