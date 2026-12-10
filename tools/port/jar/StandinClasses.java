@@ -46,6 +46,232 @@ final class StandinClasses {
     /** The hooks run before the rest of a call's arguments, by old class (old names). */
     final Map<String, List<Before>> befores = new HashMap<>();
 
+    /** A stand-in method that purely delegates an old instance method to another owner (e.g. self.gui.setScreen(screen)). */
+    record Delegation(String owner, String name, String desc) {}
+
+    final Map<String, Optional<Delegation>> delegations = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * When a stand-in answers old instance method owner.name+desc (old names) purely by dereferencing one or more
+     * fields/getters on self and forwarding all arguments unchanged to a method on another game class (e.g.
+     * Minecraft.setScreen -> self.gui.setScreen), returns that target method in new names; null otherwise.
+     */
+    Delegation delegation(String owner, String name, String desc) {
+        if (standins.isEmpty() || owner == null || name == null || desc == null || name.startsWith("<")) {
+            return null;
+        }
+        return delegations.computeIfAbsent(owner + "." + name + desc, k -> Optional.ofNullable(findDelegation(owner, name, desc))).orElse(null);
+    }
+
+    private Delegation findDelegation(String owner, String name, String desc) {
+        String nowOwner = port.cls(owner);
+        String nowDesc = port.desc(desc);
+        Type[] oldArgs = Type.getArgumentTypes(nowDesc);
+        Type oldRet = Type.getReturnType(nowDesc);
+        String expectedStandinDesc = "(L" + nowOwner + ";" + nowDesc.substring(1);
+        List<byte[]> candidates = new ArrayList<>();
+        byte[] primary = standins.get(STANDIN + owner);
+        if (primary != null) {
+            candidates.add(primary);
+        }
+        String partPrefix = STANDIN + owner + "$";
+        for (var e : standins.entrySet()) {
+            if (e.getKey().startsWith(partPrefix)) {
+                candidates.add(e.getValue());
+            }
+        }
+        for (byte[] bytes : candidates) {
+            Delegation found = parseDelegation(bytes, nowOwner, name, expectedStandinDesc, oldArgs, oldRet, nowDesc);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    static boolean isPublicStatic(int access, String name, String wantName) {
+        return (access & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC)) == (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC) && name.equals(wantName);
+    }
+
+    private Delegation parseDelegation(byte[] bytes, String nowOwner, String name, String expectedDesc, Type[] args, Type ret, String nowDesc) {
+        Delegation[] out = { null };
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String mn, String md, String sig, String[] ex) {
+                if (!isPublicStatic(access, mn, name) || !md.equals(expectedDesc)) {
+                    return null;
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    // state: 0=start, 1=loaded self, 2=dereferenced receiver (and loading args), 3=invoked target, 4=returned, -1=rejected
+                    int state = 0;
+                    int nextArg = 0;
+                    int nextSlot = 1;
+                    String delegateOwner;
+                    String targetName;
+                    String targetDesc;
+
+                    void reject() {
+                        state = -1;
+                    }
+
+                    @Override
+                    public void visitVarInsn(int opcode, int var) {
+                        if (state == 0 && opcode == Opcodes.ALOAD && var == 0) {
+                            state = 1;
+                            return;
+                        }
+                        if (state == 2 && nextArg < args.length && opcode == args[nextArg].getOpcode(Opcodes.ILOAD) && var == nextSlot) {
+                            nextSlot += args[nextArg].getSize();
+                            nextArg++;
+                            return;
+                        }
+                        reject();
+                    }
+
+                    @Override
+                    public void visitFieldInsn(int opcode, String fOwner, String fName, String fDesc) {
+                        if ((state == 1 || state == 2) && nextArg == 0 && opcode == Opcodes.GETFIELD && fDesc.startsWith("L")) {
+                            delegateOwner = Type.getType(fDesc).getInternalName();
+                            state = 2;
+                            return;
+                        }
+                        reject();
+                    }
+
+                    @Override
+                    public void visitMethodInsn(int opcode, String mOwner, String mName, String mDesc, boolean itf) {
+                        if (state == 2 && nextArg == args.length && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)
+                            && mOwner.equals(delegateOwner) && mDesc.equals(nowDesc)) {
+                            targetName = mName;
+                            targetDesc = mDesc;
+                            state = 3;
+                            return;
+                        }
+                        if ((state == 1 || state == 2) && nextArg == 0 && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)
+                            && mDesc.startsWith("()L")) {
+                            delegateOwner = Type.getReturnType(mDesc).getInternalName();
+                            state = 2;
+                            return;
+                        }
+                        reject();
+                    }
+
+                    @Override
+                    public void visitInsn(int opcode) {
+                        if (state == 3 && opcode == ret.getOpcode(Opcodes.IRETURN)) {
+                            state = 4;
+                            return;
+                        }
+                        reject();
+                    }
+
+                    @Override
+                    public void visitIntInsn(int opcode, int operand) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitTypeInsn(int opcode, String type) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitInvokeDynamicInsn(String n, String d, Handle h, Object... a) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitJumpInsn(int opcode, Label label) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitLdcInsn(Object value) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitIincInsn(int var, int inc) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitMultiANewArrayInsn(String d, int dims) {
+                        reject();
+                    }
+
+                    @Override
+                    public void visitEnd() {
+                        if (state == 4 && delegateOwner != null && !delegateOwner.equals(nowOwner) && !delegateOwner.startsWith(STANDIN)) {
+                            GameDiff.Meth target = port.b.method(delegateOwner, targetName, targetDesc);
+                            if (target != null && !target.isStatic()) {
+                                out[0] = new Delegation(delegateOwner, targetName, targetDesc);
+                            }
+                        }
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return out[0];
+    }
+
+    /**
+     * Whether an old instance field of oldOwner moved to newOwner in port.b: oldOwner no longer declares it, newOwner
+     * declares it with the same mapped descriptor, and the stand-in for oldOwner answers that field via newOwner.
+     */
+    boolean fieldMovedTo(String oldOwner, String fieldName, String fieldDesc, String newOwner) {
+        String nowOld = port.cls(oldOwner);
+        String nowDesc = port.desc(fieldDesc);
+        if (Exposure.declaring(port.b, nowOld, 'f', fieldName, null) != null) {
+            return false;
+        }
+        GameDiff.Cls decl = Exposure.declaring(port.b, newOwner, 'f', fieldName, null);
+        if (decl == null || !decl.fields.get(fieldName).desc.equals(nowDesc)) {
+            return false;
+        }
+        byte[] bytes = standins.get(STANDIN + oldOwner);
+        if (bytes == null) {
+            return false;
+        }
+        boolean[] reaches = { false };
+        String getterDesc = "(L" + nowOld + ";)" + nowDesc;
+        String setterDesc = "(L" + nowOld + ";" + nowDesc + ")V";
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String mn, String md, String sig, String[] ex) {
+                if (!isPublicStatic(access, mn, fieldName) || (!md.equals(getterDesc) && !md.equals(setterDesc))) {
+                    return null;
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitFieldInsn(int opcode, String o, String fn, String fd) {
+                        if (o.equals(newOwner) && fn.equals(fieldName) && fd.equals(nowDesc)) {
+                            reaches[0] = true;
+                        }
+                    }
+
+                    @Override
+                    public void visitMethodInsn(int opcode, String o, String mn2, String md2, boolean itf) {
+                        if (o.equals(newOwner) && md2.equals("()" + nowDesc)) {
+                            reaches[0] = true;
+                        }
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return reaches[0];
+    }
+
     /** The suffix naming a hook run before the rest of a call's arguments are worked out (Before). */
     static final String BEFORE = "$before";
 
@@ -700,32 +926,81 @@ final class StandinClasses {
         return flags & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED) | Opcodes.ACC_PUBLIC;
     }
 
+    /** Whether class sub (a stand-in or game class, new names) is sup or extends it through its superclass chain. */
+    boolean isSubclassOf(String sub, String sup) {
+        if (sub == null || sup == null) {
+            return false;
+        }
+        String cur = sub;
+        for (int up = 0; cur != null && up < 32; up++) {
+            if (cur.equals(sup)) {
+                return true;
+            }
+            if (cur.startsWith(STANDIN)) {
+                byte[] own = standins.get(cur);
+                cur = own == null ? null : new ClassReader(own).getSuperName();
+            } else {
+                if (sup.startsWith(STANDIN)) {
+                    return false;
+                }
+                GameDiff.Cls c = port.b.classes.get(cur);
+                cur = c == null ? null : c.sup;
+            }
+        }
+        return false;
+    }
+
     /**
      * The game members the stand-ins use that the game keeps closed: opened through the mod's access transformer when the
      * loader reads it, else each is reported, since the stand-in would fail where it reaches the member.
      */
     void openFor(JarPort.Mod mod, Collection<String> used) {
         for (String name : used) {
-            new ClassReader(standins.get(name)).accept(new ClassVisitor(Opcodes.ASM9) {
+            ClassReader cr = new ClassReader(standins.get(name));
+            String selfSuper = cr.getSuperName();
+            cr.accept(new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public MethodVisitor visitMethod(int access, String n, String d, String sig, String[] ex) {
                     return new MethodVisitor(Opcodes.ASM9) {
+                        int newSuperPending;
+
+                        @Override
+                        public void visitTypeInsn(int op, String type) {
+                            if (op == Opcodes.NEW && type.equals(selfSuper)) {
+                                newSuperPending++;
+                            }
+                        }
+
                         @Override
                         public void visitMethodInsn(int op, String owner, String mn, String md, boolean itf) {
-                            need(owner, 'm', mn, md);
+                            boolean superCtor = false;
+                            if (op == Opcodes.INVOKESPECIAL && mn.equals("<init>") && owner.equals(selfSuper)) {
+                                if (newSuperPending > 0) {
+                                    newSuperPending--;
+                                } else if (n.equals("<init>")) {
+                                    superCtor = true;
+                                }
+                            }
+                            need(op, owner, 'm', mn, md, superCtor);
                         }
 
                         @Override
                         public void visitFieldInsn(int op, String owner, String fn, String fd) {
-                            need(owner, 'f', fn, fd);
+                            need(op, owner, 'f', fn, fd, false);
                         }
                     };
                 }
 
-                void need(String owner, char kind, String member, String desc) {
-                    // A stand-in class extending a game class (GuiGraphics' Tooltips, a Screen) reaches what it inherits,
-                    // where what is protected is open to it.
-                    boolean sub = owner.startsWith(STANDIN);
+                void need(int op, String rawOwner, char kind, String member, String desc, boolean superCtor) {
+                    if (rawOwner.startsWith(STANDIN) && member.equals("<init>")) {
+                        return;
+                    }
+                    // A stand-in class extending a game/loader class (GuiGraphics' Tooltips, TickEvent$ClientTickEvent)
+                    // reaches protected superclass constructors (INVOKESPECIAL selfSuper.<init>), super.m(...) calls,
+                    // protected static superclass members, and protected instance members accessed on itself or a
+                    // subclass receiver (JVMS 5.4.4); cross-package private and unrelated-receiver protected accesses
+                    // stay closed.
+                    String owner = rawOwner;
                     for (int up = 0; owner != null && owner.startsWith(STANDIN) && up < 8; up++) {
                         byte[] own = standins.get(owner);
                         owner = own == null ? null : new ClassReader(own).getSuperName();
@@ -736,7 +1011,20 @@ final class StandinClasses {
                         return;
                     }
                     int flags = kind == 'f' ? holder.fields.get(member).flags : holder.methods.get(member + desc).flags;
-                    boolean classOpen = (site.flags & Opcodes.ACC_PUBLIC) != 0, memberOpen = (flags & (sub ? Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED : Opcodes.ACC_PUBLIC)) != 0;
+                    boolean protectedAllowed = false;
+                    if ((flags & Opcodes.ACC_PROTECTED) != 0 && isSubclassOf(name, holder.name)) {
+                        if (member.equals("<init>")) {
+                            protectedAllowed = superCtor;
+                        } else if ((flags & Opcodes.ACC_STATIC) != 0) {
+                            protectedAllowed = true;
+                        } else if (op == Opcodes.INVOKESPECIAL) {
+                            protectedAllowed = isSubclassOf(name, rawOwner);
+                        } else {
+                            protectedAllowed = isSubclassOf(rawOwner, name);
+                        }
+                    }
+                    boolean classOpen = (site.flags & Opcodes.ACC_PUBLIC) != 0;
+                    boolean memberOpen = (flags & Opcodes.ACC_PUBLIC) != 0 || protectedAllowed;
                     if (classOpen && memberOpen) {
                         return;
                     }

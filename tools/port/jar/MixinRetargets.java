@@ -203,13 +203,40 @@ final class MixinRetargets {
      * default only where the body never reads one. A @WrapOperation passes the arguments on to the call as an array and
      * stays reported. The call must be as static as before, and still made where the old method made it (pointsKept).
      */
+    /** Unique public instance field or public 0-arg instance method on fromOwner returning LtoOwner;, as a conversion step; null if none or ambiguous. */
+    String publicBackStep(String fromOwner, String toOwner) {
+        String wantField = "L" + toOwner + ";";
+        String wantMethod = "()" + wantField;
+        String step = null;
+        for (String c = fromOwner; c != null && port.b.classes.containsKey(c); c = port.b.classes.get(c).sup) {
+            GameDiff.Cls cls = port.b.classes.get(c);
+            for (GameDiff.Fld f : cls.fields.values()) {
+                if ((f.flags & Opcodes.ACC_STATIC) == 0 && (f.flags & Opcodes.ACC_PUBLIC) != 0 && f.desc.equals(wantField)) {
+                    if (step != null) {
+                        return null;
+                    }
+                    step = "f:" + c + "." + f.name + ":" + f.desc;
+                }
+            }
+            for (GameDiff.Meth m : cls.methods.values()) {
+                if ((m.flags & Opcodes.ACC_STATIC) == 0 && (m.flags & Opcodes.ACC_PUBLIC) != 0 && m.desc.equals(wantMethod)) {
+                    if (step != null) {
+                        return null;
+                    }
+                    step = "m:" + c + "." + m.name + m.desc;
+                }
+            }
+        }
+        return step;
+    }
+
     void followCall(JarPort.Mod mod, String key, List<String> targets, GameDiff.RawMeth handler, Injector inj, List<MixinMembers.Found> into, List<MixinMembers.Found> points) {
         String kind = inj.kind();
         String label = "A-" + kind.substring(kind.lastIndexOf('/') + 1, kind.length() - 1);
         int which = -1;
         for (int i = 0; i < points.size(); i++) {
             MixinMembers.Found at = points.get(i);
-            if (at != null && at.kind() == 's') {
+            if (at != null && (at.kind() == 's' || at.kind() == 'r')) {
                 if (which >= 0 || at.desc() == null) {
                     JarPort.why(key, label + "1 several changed calls, or no one new signature");
                     return;
@@ -242,6 +269,11 @@ final class MixinRetargets {
         if (kind.endsWith(MODIFY_VALUE)) {
             if (!wasResult.equals(nowResult)) {
                 JarPort.why(key, label + "5 its result changed type");
+                return;
+            }
+        } else if (kind.endsWith("/ModifyArgs;")) {
+            if (!Arrays.equals(was, now)) {
+                JarPort.why(key, label + "6 its arguments changed");
                 return;
             }
         } else if (kind.endsWith(MODIFY_ARG)) {
@@ -277,10 +309,16 @@ final class MixinRetargets {
         } else if (kind.endsWith(REDIRECT) || kind.endsWith(WRAP_CONDITION) || kind.endsWith(MODIFY_RECEIVER)) {
             int r = before.isStatic() ? 0 : 1;
             int captured = r + was.length;
+            boolean ownerChanged = r == 1 && !at.owner().equals(port.cls(m.group(1)));
+            if (ownerChanged && kind.endsWith(MODIFY_RECEIVER)) {
+                JarPort.why(key, label + "8 receiver owner changed for @ModifyReceiver");
+                return;
+            }
             Type wantResult = kind.endsWith(REDIRECT) ? wasResult : kind.endsWith(WRAP_CONDITION) ? Type.BOOLEAN_TYPE : null;
             Type result = Type.getReturnType(port.desc(handler.desc));
             if (hp.length < captured || !Arrays.equals(Arrays.copyOfRange(hp, r, captured), was) || kind.endsWith(REDIRECT) && !wasResult.equals(nowResult)
-                || wantResult != null && !result.equals(wantResult)) {
+                || wantResult != null && !result.equals(wantResult)
+                || ownerChanged && (hp[0].getSort() != Type.OBJECT || !port.links.isA(mod, port.cls(m.group(1)), hp[0].getInternalName()))) {
                 JarPort.why(key, label + "8 it does not take the call's arguments as they were, or the result changed");
                 return;
             }
@@ -311,9 +349,24 @@ final class MixinRetargets {
             int rest = hp.length - captured;
             Type[] desc = new Type[r + now.length + rest];
             int[] from = new int[captured];
-            for (int k = 0; k < r; k++) {
-                desc[k] = hp[k];
-                from[k] = k;
+            if (ownerChanged) {
+                desc[0] = Type.getObjectType(at.owner());
+                if (unread != null && unread[0]) {
+                    from[0] = -1;
+                } else {
+                    String backStep = publicBackStep(at.owner(), port.cls(m.group(1)));
+                    if (backStep == null) {
+                        JarPort.why(key, label + "9 receiver owner changed and handler reads it");
+                        return;
+                    }
+                    from[0] = 0;
+                    via[0] = new String[] { backStep };
+                }
+            } else {
+                for (int k = 0; k < r; k++) {
+                    desc[k] = hp[k];
+                    from[k] = k;
+                }
             }
             for (int j = 0; j < now.length; j++) {
                 desc[r + j] = now[j];
@@ -370,11 +423,14 @@ final class MixinRetargets {
     }
 
     void retargetOther(JarPort.Mod mod, String key, List<String> targets, GameDiff.RawMeth handler, Injector inj) {
-        List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(targets, "method", s, handler.desc)).toList();
-        List<MixinMembers.Found> points = inj.ats().stream().map(at -> at[1] == null ? null : port.mixinMembers.find(targets, "target", at[1])).toList();
+        if (mod.movedMixins.containsKey(key.substring(0, key.indexOf('.')))) {
+            return;
+        }
+        List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(mod, targets, "method", s, key)).toList();
+        List<MixinMembers.Found> points = inj.ats().stream().map(at -> at[1] == null ? null : replacedAt(at, port.mixinMembers.find(targets, "target", at[1]))).toList();
         into = Objects.requireNonNullElse(port.mixinMovedCode.deeper(targets, inj, into, points, cancels(mod, key, handler, inj)), into);
         if (into.stream().noneMatch(f -> f.kind() == 's')) {
-            if (points.stream().anyMatch(at -> at != null && at.kind() == 's')) {
+            if (points.stream().anyMatch(at -> at != null && (at.kind() == 's' || at.kind() == 'r'))) {
                 followCall(mod, key, targets, handler, inj, into, points);
             }
             { JarPort.why(key, "O1"); return; }
@@ -843,6 +899,31 @@ final class MixinRetargets {
         return true;
     }
 
+    /** Resolves an @At target string into {oldTarget, newTarget} triples for GameCode.localsAt; null when unreadable. */
+    String[][] atTargets(String[] point, MixinMembers.Found at) {
+        if (point[1] == null) {
+            return new String[][] { null, null };
+        }
+        Matcher m = MixinMembers.MEMBER.matcher(MixinMembers.normalizeSelector(point[1]));
+        if (!m.matches()) {
+            return null;
+        }
+        String td = m.group(3) != null ? m.group(3) : m.group(4);
+        if (m.group(1) == null) {
+            return new String[][] {
+                new String[] { null, m.group(2), td },
+                new String[] { null, m.group(2), td == null ? null : port.desc(td) }
+            };
+        }
+        if (at == null || at.owner() == null || at.name() == null) {
+            return null;
+        }
+        return new String[][] {
+            new String[] { m.group(1), m.group(2), td },
+            new String[] { at.owner(), at.name(), at.desc() }
+        };
+    }
+
     /** Whether locals as Mixin's analysis reads them (an int-like local as I) are the handler's types. */
     static boolean intLike(List<String> read, List<String> handler) {
         for (int i = 0; i < read.size(); i++) {
@@ -1059,7 +1140,7 @@ final class MixinRetargets {
         List<Type> captured = Arrays.stream(params, 0, ci).map(t -> Type.getType(port.desc(t.getDescriptor()))).toList();
         List<String> methods = new ArrayList<>(inj.methods());
         for (int i = 0; i < methods.size(); i++) {
-            Matcher m = MixinMembers.MEMBER.matcher(methods.get(i));
+            Matcher m = MixinMembers.MEMBER.matcher(MixinMembers.normalizeSelector(methods.get(i)));
             if (!m.matches() || !"<init>".equals(m.group(2)) || m.group(3) != null || m.group(4) != null) {
                 continue;
             }
@@ -1068,11 +1149,10 @@ final class MixinRetargets {
                 continue;
             }
             for (String o : owners) {
-                GameDiff.Cls was = port.a.classes.get(o);
-                List<GameDiff.Meth> takes = was == null ? List.of() : was.methods.values().stream()
-                    .filter(k -> k.name.equals("<init>") && MixinMembers.takesExactly(port.desc(k.desc), captured)).toList();
+                List<String> takes = port.mixinMembers.constructorDescs(port.a, o).stream()
+                    .filter(d -> MixinMembers.takesExactly(port.desc(d), captured)).toList();
                 if (takes.size() == 1) {
-                    methods.set(i, methods.get(i) + takes.get(0).desc);
+                    methods.set(i, methods.get(i) + takes.get(0));
                     break;
                 }
             }
@@ -1080,10 +1160,150 @@ final class MixinRetargets {
         return methods.equals(inj.methods()) ? inj : new Injector(inj.kind(), methods, inj.ats(), inj.require(), inj.ordinal(), inj.cancellable(), inj.argsOnly());
     }
 
+    /** Reads the LocalCapture enum name from an @Inject annotation on handler, or null if absent. */
+    String localCaptureMode(JarPort.Mod mod, String key, GameDiff.RawMeth handler) {
+        String[] mode = { null };
+        visitHandler(mod.bytes.get(key.substring(0, key.indexOf('.'))), handler, ClassReader.SKIP_CODE, sig -> new MethodVisitor(Opcodes.ASM9) {
+            @Override
+            public AnnotationVisitor visitAnnotation(String d, boolean visible) {
+                if (!INJECT.equals(d)) {
+                    return null;
+                }
+                return new AnnotationVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitEnum(String name, String descriptor, String value) {
+                        if ("locals".equals(name)) {
+                            mode[0] = value;
+                        }
+                    }
+                };
+            }
+        });
+        return mode[0];
+    }
+
+    /** Whether a JVM frame type descriptor from GameCode.localsAt can be written as a real Java parameter type. */
+    static boolean validLocalDesc(String d) {
+        return d != null && !d.isEmpty() && (d.startsWith("L") && d.endsWith(";") || d.startsWith("[") || d.length() == 1 && "IJFDZBCS".indexOf(d.charAt(0)) >= 0);
+    }
+
+    /**
+     * Checks positional LocalCapture parameters after CallbackInfo on an @Inject whose target method kept its own
+     * signature (e.g. GameRenderer.render(FJZ)V on 1.20.4 -> 1.20.5 where local PoseStack became Matrix4fStack).
+     * Only acts when GameCode.localsAt matches the handler's old locals (zero false positives). If every changed local
+     * slot is unread by the handler body, adapts the handler via Adapter/Split to the new local types; otherwise flags
+     * the mismatch honestly so the mod does not false-link and crash at runtime.
+     */
+    void checkKeptLocals(JarPort.Mod mod, String key, List<String> targets, GameDiff.RawMeth handler, Injector inj, List<MixinMembers.Found> into, List<MixinMembers.Found> ats) {
+        if (into.size() != 1 || into.get(0).kind() != 'm' || inj.ats().isEmpty()) {
+            return;
+        }
+        Type[] params = Type.getArgumentTypes(handler.desc);
+        int ci = callbackAt(params);
+        if (ci < 0 || ci >= params.length - 1) {
+            return;
+        }
+        int firstSugar = firstSugarParam(mod, key, handler);
+        if (firstSugar <= ci + 1) {
+            return; // only MixinExtras sugar (@Local/@Share/@Cancellable) after CallbackInfo
+        }
+        String owner = key.substring(0, key.indexOf('.'));
+        GameDiff.Meth before = port.mixinMembers.oldMethod(targets, inj.methods().get(0));
+        GameDiff.Meth after = into.get(0).desc() == null ? null : port.mixinMembers.methodOf(port.b, into.get(0).owner(), into.get(0).name(), into.get(0).desc());
+        GameCode oldCode = port.code(port.a), newCode = port.code(port.b);
+        if (before == null || after == null || oldCode == null || newCode == null || ci != Type.getArgumentTypes(port.desc(before.desc)).length) {
+            return;
+        }
+        List<String> wanted = Arrays.stream(params, ci + 1, firstSugar).map(Type::getDescriptor).toList();
+        List<String> adaptedFresh = null;
+        boolean mismatch = false;
+        boolean canAdapt = firstSugar == params.length && inj.ats().size() == 1;
+        for (int i = 0; i < inj.ats().size(); i++) {
+            String[] point = inj.ats().get(i);
+            String[][] target = atTargets(point, ats.get(i));
+            if (target == null) {
+                return;
+            }
+            List<List<String>> old = oldCode.localsAt(before.owner.name, before.name, before.desc, point[0], target[0], point[2]);
+            List<List<String>> fresh = newCode.localsAt(after.owner.name, after.name, after.desc, point[0], target[1], point[2]);
+            if (old == null || fresh == null || old.isEmpty() || fresh.isEmpty()) {
+                return;
+            }
+            if (!old.stream().allMatch(l -> l.size() >= wanted.size() && intLike(l.subList(0, wanted.size()), wanted))) {
+                return; // old frame did not match handler's declared locals: do not guess
+            }
+            List<String> mapped = old.get(0).subList(0, wanted.size()).stream().map(port::desc).toList();
+            if (!fresh.stream().allMatch(l -> l.size() >= wanted.size() && l.subList(0, wanted.size()).equals(mapped))) {
+                mismatch = true;
+            }
+            if (mismatch && canAdapt) {
+                List<String> first = fresh.get(0);
+                if (first.size() < wanted.size()) {
+                    canAdapt = false;
+                } else {
+                    List<String> prefix = first.subList(0, wanted.size());
+                    for (List<String> l : fresh) {
+                        if (l.size() < wanted.size() || !l.subList(0, wanted.size()).equals(prefix)) {
+                            canAdapt = false;
+                            break;
+                        }
+                    }
+                    if (canAdapt) {
+                        boolean[] unread = port.overrides.unread(mod, owner, handler.name, handler.desc, (handler.flags & Opcodes.ACC_STATIC) != 0, params.length);
+                        for (int k = 0; k < wanted.size(); k++) {
+                            if (!prefix.get(k).equals(mapped.get(k))) {
+                                if (unread == null || !unread[ci + 1 + k] || !validLocalDesc(prefix.get(k))) {
+                                    canAdapt = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (canAdapt) {
+                            adaptedFresh = prefix;
+                            // Build adapter: unchanged locals preserve original intLike types; unread changed locals take fresh types.
+                            Type[] newParams = new Type[params.length];
+                            int[] from = new int[params.length];
+                            for (int j = 0; j <= ci; j++) {
+                                newParams[j] = Type.getType(port.desc(params[j].getDescriptor()));
+                                from[j] = j;
+                            }
+                            for (int k = 0; k < wanted.size(); k++) {
+                                int j = ci + 1 + k;
+                                if (adaptedFresh.get(k).equals(mapped.get(k))) {
+                                    newParams[j] = Type.getType(port.desc(params[j].getDescriptor()));
+                                    from[j] = j;
+                                } else {
+                                    newParams[j] = Type.getType(adaptedFresh.get(k));
+                                    from[j] = -1;
+                                }
+                            }
+                            mod.adapters.put(key, new Adapter(Type.getMethodDescriptor(Type.VOID_TYPE, newParams), from, params.length, new String[params.length][]));
+                            mod.change("mixin handler adapted for changed unread captured local");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        if (mismatch) {
+            String mode = localCaptureMode(mod, key, handler);
+            int require = inj.require()[0] >= 0 ? inj.require()[0] : mod.requires.getOrDefault(owner, 0);
+            String msg = "mixin captured locals changed: " + Exposure.dotted(after.owner.name) + "." + after.name + after.desc + " (in " + Exposure.dotted(owner) + ")";
+            if (require == 0 && ("CAPTURE_FAILSOFT".equals(mode) || "PRINT".equals(mode))) {
+                mod.silent.add(msg);
+            } else {
+                mod.unlinked.add(msg);
+            }
+        }
+    }
+
     void retarget(JarPort.Mod mod, String key, List<String> targets, GameDiff.RawMeth handler, Injector written) {
+        if (mod.movedMixins.containsKey(key.substring(0, key.indexOf('.')))) {
+            return;
+        }
         // The selectors as read (constructorsNamed); a selector moved is recorded under its text as written.
         Injector inj = constructorsNamed(targets, handler, written);
-        List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(targets, "method", s, handler.desc)).toList();
+        List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(mod, targets, "method", s, key)).toList();
         // An @Inject takes only a place, not a call's arguments: an @At at a call the game replaced finds its place at the
         // replacement (font.draw(pose, ...) is graphics.drawString(font, ...) in the new method).
         List<MixinMembers.Found> ats = inj.ats().stream().map(at -> at[1] == null ? null : replacedAt(at, port.mixinMembers.find(targets, "target", at[1]))).toList();
@@ -1114,7 +1334,7 @@ final class MixinRetargets {
                 if (f.kind() == 's') {
                     String old = inj.methods().get(i);
                     GameDiff.Meth before = port.mixinMembers.oldMethod(targets, old);
-                    GameDiff.Meth after = f.desc() == null ? null : port.b.method(f.owner(), f.name(), f.desc());
+                    GameDiff.Meth after = f.desc() == null ? null : port.mixinMembers.methodOf(port.b, f.owner(), f.name(), f.desc());
                     if (before != null && after != null && !Type.getReturnType(port.desc(before.desc)).equals(Type.getReturnType(after.desc))) {
                         result = resultFollows(mod, key, handler, inj, ci, Type.getReturnType(port.desc(before.desc)), Type.getReturnType(after.desc), into.size());
                     }
@@ -1204,6 +1424,8 @@ final class MixinRetargets {
                     mod.retargets.put(key + " " + written.methods().get(i), into.get(i).changed());
                 }
             }
+        } else {
+            checkKeptLocals(mod, key, targets, handler, inj, into, ats);
         }
         // @At targets that only took other parameters, in methods that are themselves known in the new release.
         List<GameDiff.Meth[]> methods = port.mixinPoints.enclosing(targets, inj, into);
@@ -1247,6 +1469,15 @@ final class MixinRetargets {
             List<GameDiff.Meth> fits = MixinMembers.named(port.b, as, outer.group(2)).stream().filter(x -> Type.getArgumentTypes(x.desc).length == arity && !x.isStatic()).toList();
             if (fits.size() == 1) {
                 calls.add(new String[] { as, fits.get(0).name, fits.get(0).desc });
+            }
+        }
+        if (calls.isEmpty()) {
+            StandinClasses.Delegation d = port.standIn.delegation(declOwner, name, desc);
+            if (d == null && !declOwner.equals(owner)) {
+                d = port.standIn.delegation(owner, name, desc);
+            }
+            if (d != null) {
+                calls.add(new String[] { d.owner(), d.name(), d.desc() });
             }
         }
         if (calls.size() != 1) {
