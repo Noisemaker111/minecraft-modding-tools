@@ -19,10 +19,21 @@ on:
   push:
     branches: [main]
     paths:
-      - 'bench/server-plugins/manifest.json'
-      - 'bench/real-mods/manifest.json'
+      - 'mmt'
+      - 'tools/launcher/**'
+      - 'tools/cli/**'
+      # mmt why only reads logs: no job here runs it, and portable.yml's package and self-test (WhyTest) build and test it.
+      - '!tools/cli/Why.java'
+      - 'tools/servercheck/**'
+      - 'tools/plugincheck/**'
+      - 'tools/tests/Server*'
+      - 'tools/tests/server-check-*'
+      - 'bench/server-plugins/**'
+      - 'bench/real-mods/**'
+      - 'knowledge/mockbukkit.json'
       - 'knowledge/mcprotocollib.json'
       - 'knowledge/viaproxy.json'
+      - '.github/workflows/integration.yml'
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
     paths:
