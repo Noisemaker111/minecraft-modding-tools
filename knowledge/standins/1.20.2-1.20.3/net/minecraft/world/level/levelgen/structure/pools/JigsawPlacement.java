@@ -1,10 +1,19 @@
 package mmt.standin.net.minecraft.world.level.levelgen.structure.pools;
 
+import java.util.List;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
 import net.minecraft.world.level.levelgen.structure.pools.alias.PoolAliasLookup;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * 1.20.2's JigsawPlacement on 1.20.3.
@@ -23,5 +32,13 @@ public final class JigsawPlacement {
 
     public static Optional addPieces(Structure.GenerationContext context, Holder startPool, Optional startJigsawName, int maxDepth, BlockPos pos, boolean useExpansionHack, Optional projectStartToHeightmap, int maxDistanceFromCenter) {
         return net.minecraft.world.level.levelgen.structure.pools.JigsawPlacement.addPieces(context, startPool, startJigsawName, maxDepth, pos, useExpansionHack, projectStartToHeightmap, maxDistanceFromCenter, PoolAliasLookup.EMPTY);
+    }
+
+    // The internal overload receives the same alias lookup as the public entry point.
+    public static void addPieces(RandomState randomState, int maxDepth, boolean useExpansionHack, ChunkGenerator generator,
+            StructureTemplateManager templates, LevelHeightAccessor height, RandomSource random, Registry pools,
+            PoolElementStructurePiece start, List pieces, VoxelShape freeSpace) {
+        net.minecraft.world.level.levelgen.structure.pools.JigsawPlacement.addPieces(randomState, maxDepth, useExpansionHack,
+                generator, templates, height, random, pools, start, pieces, freeSpace, PoolAliasLookup.EMPTY);
     }
 }
