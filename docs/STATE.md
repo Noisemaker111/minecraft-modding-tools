@@ -4,18 +4,28 @@ The Project Lead's ground truth across compactions: where the project stands and
 stops being true; what a change did belongs in its PR, how something works next to its code. Numbers here are dated
 and point at the record that holds them, so a reader re-reads the record instead of trusting the copy.
 
-Last checked: 2026-12-09 10:15 PM EST, main at `2e886da0` (0 open PRs; trunk-based direct commits active; all 5 Nov 28 rescue/porting branches cleared).
+Last checked: 2026-12-10 12:13 AM EST, main at `0db92f15` (0 open PRs; 0 running sub-threads; trunk-based direct commits active; all post-push CI green).
 
-## Active board (2026-12-09)
+## Active board (2026-12-10)
 
-- **Landed today on `main` (+42 newly-linked mod ports across 4 major updates, -3,200+ broken refs, 0 regressions):**
-  - Tooling & workflow: #259 (4th Wall MMT rules in `AGENTS.md`), #260 (`mmt why` in `bench/run-tests.ts` + VPS JDK PATH fallback + `!tools/cli/Why.java` in `integration.yml`), #226 (`t3/maven-artifact-cache`), #261 (retired `install-mmt.ps1`, `mmt.ps1`, `Lab*.java`, -7,629 lines), #263 (bounded `run-tests.ts` concurrency, `Why.java` Windows `--jq` fix, `PackageAcceptanceTest` temp-dir isolation), `b70daf83` (trunk-based direct commits + ruleset `27330521` admin bypass + post-push CI), #227 (`t3/smallest-first` Bun+TS canary workflows, live cloud proof `48439598337`), `33cb002d` (`bench/portboard/porter.py` VPS `jdk-25*` detection), `335020cf` (`StartCheck.java` creates missing VPS client assets folder). Closed #218; pruned 15 superseded branches + 4 stale worktrees + all 5 salvaged Nov 28 rescue branches/worktrees.
-  - Porting: #262 (Mixin retargets + cascade templates: -132 refs, 0 regressions), #264 (forward `copyOlder`: -275 refs across 105 mods, 0 regressions), `99edd7bc` (Fabric 1.20.4 -> 1.20.5 stand-ins pruned against `copyOlder`: +10 Fabric mods linking [8/10 `start-check`], +1 NeoForge mod, -592 refs), `40ccaf11` (`CarriedLibraries`/`Constructors`/`JarEntries` + Fabric 1.20.1 -> 1.19.2 backport: +9 Fabric mods [7/9 `start-check`], -1,340 refs), `335020cf` (NeoForge 1.20.6 -> 1.20.4 backport + narrowed overload rename + DFU 7 `Codec.dispatch`: +11 NeoForge mods [13/13 jars passed client `start-check`, 40/40 mixins], -287 refs), `2e886da0` (`1.21.1 -> 1.21.2` 64 shared/loader semantic stand-ins: +8 Fabric [6/8 `start-check`, -400 refs] + +3 NeoForge [-541 refs], 0 regressions).
-- **In progress now:**
-  1. `lead/abstract-methods-standin` (Opus 5.5 high): fix `tools/port/jar/AbstractMethods.java` to walk rewritten stand-in superclasses (`mod.supers.get(c.name)`) so newly-abstracted 1.21.2 methods (`EntityRenderer.createRenderState`, `RecipeProvider.buildRecipes`, `Entity.hurtServer`, `RenderLayer.render`) unlock `comforts`, `handcrafted`, and other 1–2 break subclasses.
-  2. `lead/exposure-ab-cli` (Neon high): build `bun bench/exposure-ab.ts` one-shot A/B porting comparator (4th Wall fleet audit handoff) and fix `bench/exposure.py compare` on `jars` summaries.
-- **Next unblocked:**
-  - `B1`–`B3` bridge mirrors/layers + retiring remaining Python runners (`bench/exposure.py`) to Bun + TS + next semantic redesigns (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`).
+- **Landed 2026-12-09–10 (+104 newly-linked mod ports across 12 hops, -4,500+ broken refs, 0 regressions, 100% green post-push CI):**
+  - **Tooling & workflow:** #259 (4th Wall MMT rules in `AGENTS.md`), #260 (`mmt why` in `bench/run-tests.ts` + VPS JDK fallback + `!tools/cli/Why.java` in `integration.yml`), #226 (`t3/maven-artifact-cache`), #261 (retired `install-mmt.ps1`, `mmt.ps1`, `Lab*.java`, -7,629 lines), #263 (bounded `run-tests.ts` concurrency, `Why.java` Windows `--jq` fix, `PackageAcceptanceTest` temp-dir isolation), `b70daf83` (trunk-based direct commits on `main` + ruleset `27330521` admin bypass + post-push CI), #227 (`t3/smallest-first` Bun+TS canary workflows, live cloud proof `48439598337`), `33cb002d` (`porter.py` VPS `jdk-25*` detection), `335020cf` (`StartCheck.java` creates missing VPS client assets folder), `24ca4433` (`bun bench/exposure-ab.ts` A/B runner + `exposure.py compare` fix for `jars`). Closed #218; pruned 15 superseded branches + 4 stale worktrees + all 5 salvaged Nov 28 rescue branches.
+  - **Pre-swarm porting (+42 mods):** #262 (Mixin retargets + cascade templates: -132 refs), #264 (forward `copyOlder`: -275 refs across 105 mods), `99edd7bc` (Fabric 1.20.4→1.20.5 stand-ins pruned against `copyOlder`: +10 Fabric, +1 NeoForge, -592 refs), `40ccaf11` (`CarriedLibraries`/`Constructors`/`JarEntries` + Fabric 1.20.1→1.19.2: +9 Fabric, -1,340 refs), `335020cf` (NeoForge 1.20.6→1.20.4 + narrowed overloads + DFU 7 `Codec.dispatch`: +11 NeoForge, 13/13 client `start-check`, -287 refs), `2e886da0` (`1.21.1→1.21.2` 64 semantic stand-ins: +8 Fabric, +3 NeoForge, -941 refs).
+  - **Wave 1 Swarm — 9/9 workers landed cleanly, 0 conflicts, 0 regressions (+62 mods, -1,271 refs):**
+    - `2006dc3d` (Engine Rail W1A: `AbstractMethods` stand-in walk, `Sites` subclass lookup & `super.m()`, `Linking.linksNew`, extendable `EntityRenderer`): +1 NeoForge (`comforts`), -28 refs.
+    - `81b884fb` (`1.21.11→26.1`): +5 Fabric, +1 NeoForge, -105 refs, 6/6 client+server `start-check`.
+    - `975e7b48` (`26.1.2→26.2`): +6 Fabric, +5 NeoForge, -237 refs, 11/11 client + 8/8 eligible server `start-check`.
+    - `65ae8438` (Loader-API Sweeper across `1.20.6`, `1.21`, `1.21.10`, `26.1.2`): +8 mods, -34 refs, 7/8 `start-check` + Guard Villagers real world load.
+    - `1fe933f8` (`1.21.8→1.21.9`): +8 mods, -303 refs, 8/8 client + 7/7 eligible server `start-check`.
+    - `0ba04665` (`1.20.1→1.20.2`): -32 refs across 19 mods (already 81/150 on main).
+    - `96564858` (`1.19.2→1.19.3`): +11 Fabric, -129 refs, 10/11 client + 6/6 eligible server `start-check`.
+    - `8b33a03c` (`1.21.5→1.21.6`): +4 Fabric, +2 NeoForge, -176 refs.
+    - `5dd35669` (Engine Rail W1B: `hurt→hurtServer` + `ServerLevel` overrides, `Profiler.get()` dropped-param bridge, NeoForge `Properties.setId` + `BlockItem` names): +5 mods (`handcrafted` both loaders, `presence-footsteps`, `ebe`, `lootr`), -54 refs, `comforts` + `handcrafted` both passed NeoForge client+server `start-check`, 61/61 `jar-port`.
+    - `0db92f15` (`1.20.4→1.20.5`): +1 Fabric, +5 NeoForge, -173 refs (`globalpacks` + `tectonic` passed both sides).
+- **Next unblocked (Wave 2):**
+  1. Refresh main's full cloud jar scoreboard (`bun tools/cloud-run.ts exposure`) to measure compounding multi-hop jumps (`jumps` & `old → 26.3`) after all +104 direct hop gains!
+  2. Engine Rail W2: Fabric `Properties.setId` pass (pushing id before block/item construction so Fabric `handcrafted` passes server `start-check`), Mixin superclass-move target retargeting (e.g. `ServerGamePacketListenerImpl.send`), and `tools/port/jar/MovedCalls.forwardedTo` arithmetic bug.
+  3. Wave 2 `gpt-6.2-sol` swarm across remaining top-blocked hops (`1.16.5→1.17`, `1.19.4→1.20`, `1.20.6→1.21`, `1.21.3→1.21.4`, `1.21.4→1.21.5`, plus second pass on `1.20.4→1.20.5`, `1.21.1→1.21.2`, `1.21.5→1.21.6`, `1.21.8→1.21.9`, `26.1.2→26.2`) + `B1`–`B3` bridge mirrors/layers.
 
 ## Decisions (2026-12-08–09)
 
