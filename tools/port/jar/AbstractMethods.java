@@ -37,7 +37,13 @@ final class AbstractMethods {
             mod.bridges.getOrDefault(c.name, List.of()).forEach(br -> written.add(br.name() + br.desc()));
             mod.copies.getOrDefault(c.name, List.of()).stream().filter(cp -> cp.as().equals(cp.name())).forEach(cp -> written.add(cp.name() + cp.desc()));
             if (c.sup != null && !mod.classes.containsKey(c.sup)) {
-                game.add(port.cls(c.sup));
+                // What the class extends after the port: a stand-in the update's reshaped class is extended through
+                // writes the abstract methods the update added (1.21.2's RecipeProvider.buildRecipes()).
+                String now = port.links.superOf(c);
+                game.add(now);
+                if (port.links.becameInterface(c.sup)) {
+                    game.add(port.cls(c.sup));
+                }
             }
             for (String i : c.ifaces) {
                 game.add(mod.classes.containsKey(i) ? i : port.cls(i));
