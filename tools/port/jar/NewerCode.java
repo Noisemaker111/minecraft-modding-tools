@@ -67,6 +67,10 @@ final class NewerCode {
     }
 
     List<String> copy(Map<String, byte[]> entries, String jarName, Set<String> only, Set<String> dirtyOut) {
+        return copy(entries, jarName, only, dirtyOut, null);
+    }
+
+    List<String> copy(Map<String, byte[]> entries, String jarName, Set<String> only, Set<String> dirtyOut, Map<String, GameDiff.RawCls> preParsed) {
         boolean back = JarPort.compareVersions(port.a.version, port.b.version) > 0;
         if (back ? only != null : only == null || only.isEmpty()) {
             return List.of();
@@ -104,14 +108,19 @@ final class NewerCode {
         if (candidates.isEmpty()) {
             return List.of();
         }
-        Map<String, GameDiff.RawCls> own = new HashMap<>();
-        for (var e : entries.entrySet()) {
-            if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
-                try {
-                    GameDiff.RawCls rc = JarPort.parseHeaderOnly(e.getValue());
-                    own.put(rc.name, rc);
-                } catch (RuntimeException unreadable) {
-                    // read (and reported) with the jar's classes
+        Map<String, GameDiff.RawCls> own;
+        if (preParsed != null && !preParsed.isEmpty()) {
+            own = preParsed;
+        } else {
+            own = new HashMap<>();
+            for (var e : entries.entrySet()) {
+                if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
+                    try {
+                        GameDiff.RawCls rc = JarPort.parseHeaderOnly(e.getValue());
+                        own.put(rc.name, rc);
+                    } catch (RuntimeException unreadable) {
+                        // read (and reported) with the jar's classes
+                    }
                 }
             }
         }
@@ -172,7 +181,7 @@ final class NewerCode {
         long trying = System.nanoTime();
         Map<String, byte[]> copiedEntries = new LinkedHashMap<>(jar.files());
         Set<String> dirtyKeys = new LinkedHashSet<>();
-        List<String> copiedMembers = copy(copiedEntries, name, gone, dirtyKeys);
+        List<String> copiedMembers = copy(copiedEntries, name, gone, dirtyKeys, carry.firstMod == null ? null : carry.firstMod.classes);
         JarPort.Stages.add("  forward copy: what to copy", trying);
         if (copiedMembers.isEmpty()) {
             results.addAll(first);

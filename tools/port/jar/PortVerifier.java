@@ -184,33 +184,25 @@ final class PortVerifier {
         boolean report = mod.unlinked.isEmpty();
         Map<String, GameDiff.Cls> now = headers(mod, ported, true);
         Set<String> baseChanged = port.hierarchyChanged();
-        // Track mod classes whose header changed, were newly added, or whose superclass is in hierarchyChanged (downward-closed).
+        // Track mod classes whose header (isInterface/sup) changed, were newly added, or whose superclass is in hierarchyChanged (downward-closed).
+        // Method-body edits do not alter a class's verifier hierarchy info; modified classes themselves are still verified directly below (bytes != before).
         Set<String> jarChanged = new HashSet<>();
         Map<String, List<String>> nowChildren = new HashMap<>();
-        for (var e : ported.entrySet()) {
-            if (!e.getKey().endsWith(".class")) {
-                continue;
-            }
-            byte[] after = e.getValue();
-            byte[] before = read.get(e.getKey());
-            String clsName = null;
-            if (before == null || after != before) {
-                try {
-                    clsName = new ClassReader(after).getClassName();
-                    jarChanged.add(clsName);
-                } catch (RuntimeException ignored) {}
-            }
-        }
         for (var e : now.entrySet()) {
+            String clsName = e.getKey();
             GameDiff.Cls c = e.getValue();
+            GameDiff.RawCls beforeCls = mod.classes.get(clsName);
+            if (beforeCls == null || ((beforeCls.flags & Opcodes.ACC_INTERFACE) != (c.flags & Opcodes.ACC_INTERFACE)) || !Objects.equals(beforeCls.sup, c.sup)) {
+                jarChanged.add(clsName);
+            }
             if (c.sup != null) {
-                nowChildren.computeIfAbsent(c.sup, k -> new ArrayList<>()).add(e.getKey());
+                nowChildren.computeIfAbsent(c.sup, k -> new ArrayList<>()).add(clsName);
                 if (baseChanged.contains(c.sup)) {
-                    jarChanged.add(e.getKey());
+                    jarChanged.add(clsName);
                 }
             }
-            if (mod.mixinTargets.containsKey(e.getKey())) {
-                jarChanged.add(e.getKey());
+            if (mod.mixinTargets.containsKey(clsName)) {
+                jarChanged.add(clsName);
             }
         }
         Deque<String> q = new ArrayDeque<>(jarChanged);
@@ -245,9 +237,17 @@ final class PortVerifier {
         var nowCf = Exposure.verifier(n -> known(now, port.b, n));
         @SuppressWarnings("unchecked") List<String>[] results = new List[toVerify.size()];
         if (toVerify.size() >= 128) {
-            java.util.stream.IntStream.range(0, toVerify.size()).parallel().forEach(i -> {
-                results[i] = Exposure.verify(nowCf, toVerify.get(i).getValue());
-            });
+            if (port.pool != null) {
+                port.runChunks(toVerify.size(), 32, (lo, hi) -> {
+                    for (int i = lo; i < hi; i++) {
+                        results[i] = Exposure.verify(nowCf, toVerify.get(i).getValue());
+                    }
+                });
+            } else {
+                java.util.stream.IntStream.range(0, toVerify.size()).parallel().forEach(i -> {
+                    results[i] = Exposure.verify(nowCf, toVerify.get(i).getValue());
+                });
+            }
         } else {
             for (int i = 0; i < toVerify.size(); i++) {
                 results[i] = Exposure.verify(nowCf, toVerify.get(i).getValue());

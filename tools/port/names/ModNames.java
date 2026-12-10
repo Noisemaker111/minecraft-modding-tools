@@ -987,9 +987,10 @@ public final class ModNames {
 
         private static Map<String, Set<String>> methodNamesFromClasses(List<byte[]> classes) {
             if (classes.size() >= 128) {
-                Map<String, Set<String>> out = new java.util.concurrent.ConcurrentHashMap<>();
-                classes.parallelStream().forEach(bytes -> scanMethodNames(bytes, out, java.util.concurrent.ConcurrentHashMap::newKeySet));
-                return out;
+                return classes.parallelStream().collect(
+                    HashMap::new,
+                    (acc, bytes) -> scanMethodNames(bytes, acc, HashSet::new),
+                    (a, b) -> b.forEach((owner, names) -> a.computeIfAbsent(owner, k -> new HashSet<>()).addAll(names)));
             }
             Map<String, Set<String>> out = new HashMap<>();
             for (byte[] bytes : classes) {
@@ -1022,16 +1023,23 @@ public final class ModNames {
                 if (unseen == null) {
                     continue;
                 }
-                if (orig == null) {
-                    orig = originalsSupplier.get();
-                }
-                Set<String> had = orig.get(e.getKey());
+                Set<String> had = null;
+                boolean hadLoaded = false;
                 for (String m : o.methods) {
                     // Only a descriptor naming the game's own types tells an override apart from a name another library
                     // shares; and a name the class already had in the jar as it came was its own, not an intermediary one.
                     if (!m.startsWith("<") && !o.accessors.contains(m) && !o.closed.contains(m) && !jar.renamed.containsKey(e.getKey() + "." + m)
-                        && gNames.contains(m) && GAME_TYPE.matcher(m.substring(m.indexOf('('))).find() && (had == null || !had.contains(m.substring(0, m.indexOf('('))))) {
-                        out.add(e.getKey().replace('/', '.') + "." + m + " (through " + unseen.replace('/', '.') + ")");
+                        && gNames.contains(m) && GAME_TYPE.matcher(m.substring(m.indexOf('('))).find()) {
+                        if (!hadLoaded) {
+                            if (orig == null) {
+                                orig = originalsSupplier.get();
+                            }
+                            had = orig.get(e.getKey());
+                            hadLoaded = true;
+                        }
+                        if (had == null || !had.contains(m.substring(0, m.indexOf('(')))) {
+                            out.add(e.getKey().replace('/', '.') + "." + m + " (through " + unseen.replace('/', '.') + ")");
+                        }
                     }
                 }
             }

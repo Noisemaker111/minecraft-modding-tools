@@ -54,7 +54,7 @@ final class Linking {
         return out;
     }
 
-    final Map<String, String> successors = new HashMap<>(); // game superclass (old name) -> successor(), "" for none
+    final Map<String, String> successors = new java.util.concurrent.ConcurrentHashMap<>(); // game superclass (old name) -> successor(), "" for none
 
     /**
      * What a class that extended the game's class s extends in the new release, decided the way the game decided for its
@@ -136,14 +136,17 @@ final class Linking {
         return packagesB().contains(pkg(c)) ? null : own;
     }
 
-    Set<String> packagesB;
+    volatile Set<String> packagesB;
 
     Set<String> packagesB() {
-        if (packagesB == null) {
-            packagesB = new HashSet<>();
-            port.b.classes.keySet().forEach(k -> packagesB.add(pkg(k)));
+        Set<String> p = packagesB;
+        if (p == null) {
+            Set<String> built = new HashSet<>();
+            port.b.classes.keySet().forEach(k -> built.add(pkg(k)));
+            packagesB = built;
+            p = built;
         }
-        return packagesB;
+        return p;
     }
 
     /** The class that declares a member reached through owner in the old release: the mod's own classes first, then the game. */
@@ -602,7 +605,7 @@ final class Linking {
         JarPort.Decl decl = owner.startsWith("[") ? null : declaringOld(mod, owner, 'm', name, desc);
         return decl != null && decl.game();
     }
-    final Map<GameDiff.Snap, Map<String, List<GameDiff.Cls>>> declaringBy = new IdentityHashMap<>(); // release -> name+desc -> its classes declaring it
+    Map<GameDiff.Snap, Map<String, List<GameDiff.Cls>>> declaringBy = new java.util.concurrent.ConcurrentHashMap<>(); // release -> name+desc -> its classes declaring it
 
     /**
      * A release's classes that declare name+desc, in the order its classes map lists them, so a search over them answers as
@@ -626,14 +629,14 @@ final class Linking {
 
     /** Those of them whose names start with packages: the release's own classes alone where no library has a class there. */
     List<GameDiff.Cls> declaringIn(GameDiff.Snap release, String nameDesc, String packages) {
-        if (libraryIn.computeIfAbsent(release, r -> new HashMap<>()).computeIfAbsent(packages, release.classes::libraryIn)) {
+        if (libraryIn.computeIfAbsent(release, r -> new java.util.concurrent.ConcurrentHashMap<>()).computeIfAbsent(packages, release.classes::libraryIn)) {
             return declaring(release, nameDesc);
         }
         return declaringOwnBy.computeIfAbsent(release, r -> declaringIn(r.classes.own())).getOrDefault(nameDesc, List.of());
     }
 
-    final Map<GameDiff.Snap, Map<String, List<GameDiff.Cls>>> declaringOwnBy = new IdentityHashMap<>();
-    final Map<GameDiff.Snap, Map<String, Boolean>> libraryIn = new IdentityHashMap<>();
+    Map<GameDiff.Snap, Map<String, List<GameDiff.Cls>>> declaringOwnBy = new java.util.concurrent.ConcurrentHashMap<>();
+    Map<GameDiff.Snap, Map<String, Boolean>> libraryIn = new java.util.concurrent.ConcurrentHashMap<>();
 
     static Map<String, List<GameDiff.Cls>> declaringIn(Collection<GameDiff.Cls> classes) {
         Map<String, List<GameDiff.Cls>> index = new HashMap<>();

@@ -68,14 +68,50 @@ public final class JarPort {
     final Map<String, List<Map<String, Object>>> removals = new HashMap<>(); // owner.name+desc -> rewrite to nothing
     int routesDropped; // > 0 inside PortVerifier.without() so shared Retype cache is bypassed when routes differ
 
+    /** Lightweight layered Set view: reads base + local additions without copying or mutating base. */
+    static final class LayeredSet<E> extends AbstractSet<E> {
+        final Set<E> base;
+        final Set<E> added = new HashSet<>();
+
+        LayeredSet(Set<E> base) {
+            this.base = base;
+        }
+
+        @Override
+        public boolean contains(Object o) {
+            return added.contains(o) || base.contains(o);
+        }
+
+        @Override
+        public boolean add(E e) {
+            return !base.contains(e) && added.add(e);
+        }
+
+        @Override
+        public int size() {
+            return base.size() + added.size();
+        }
+
+        @Override
+        public Iterator<E> iterator() {
+            Set<E> all = new LinkedHashSet<>(base);
+            all.addAll(added);
+            return all.iterator();
+        }
+    }
+
     /** One jar's classes (old names), what was changed in it, and what does not link. */
     static final class Mod {
-        final Map<String, GameDiff.RawCls> classes = new HashMap<>();
-        final Map<String, Integer> maxLocals = new HashMap<>(); // class.method+desc
-        final Set<String> maxLocalsLoaded = new HashSet<>();
-        final Set<String> touchable = new HashSet<>(); // classes in mod/rules whose mention requires running rewrite()
+        final Mod baseMod; // non-null for parallel per-class views
+        final Map<String, GameDiff.RawCls> classes;
+        final Map<String, Integer> maxLocals; // class.method+desc
+        final Set<String> maxLocalsLoaded;
+        final Set<String> touchable; // classes in mod/rules whose mention requires running rewrite()
 
         int maxLocals(String owner, String key) {
+            if (baseMod != null) {
+                return baseMod.maxLocals(owner, key);
+            }
             if (maxLocalsLoaded.add(owner)) {
                 byte[] raw = bytes.get(owner);
                 if (raw != null) {
@@ -91,52 +127,157 @@ public final class JarPort {
             }
             return maxLocals.getOrDefault(key, 0);
         }
-        final Map<String, String[]> renamedDecl = new HashMap<>(); // class.name+desc (or class.field) -> {name, desc}
-        final Map<String, List<FinalOverrides.Copy>> copies = new HashMap<>(); // class -> game code copied into it
-        final Map<String, String> superHook = new HashMap<>(); // class.name+desc of a moved override -> what its super call to the game becomes: the hook's name, or "own:" + the class's renamed hook
-        final Map<String, List<String>> mixinTargets = new HashMap<>(); // mixin class -> target classes (old names)
-        final Map<String, Map<String, String>> raised = new TreeMap<>(); // mixin class -> name+desc (new names) of a target method the update moved to a superclass -> that class (MixinMembers.movedUp)
-        final Map<String, String[]> accessors = new HashMap<>(); // class.method+desc -> {Accessor|Invoker, value or null}
-        final Set<String> shadowFields = new HashSet<>(); // mixin class.field annotated @Shadow; its other fields are its own
-        final Set<String> shadowMethods = new HashSet<>(); // mixin class.method+desc annotated @Shadow or @Overwrite
-        final Map<String, String> shadowTargets = new HashMap<>(); // mixin class.field -> the target (old name) whose field the update broke
-        final Map<String, String> accessorTargets = new HashMap<>(); // class.method+desc -> the target's new name to write
-        final Set<String> widened = new HashSet<>(); // "owner.name" or "owner.name+desc" the mod's access transformer opens
+        Map<String, String[]> renamedDecl = new HashMap<>(); // class.name+desc (or class.field) -> {name, desc}
+        Map<String, List<FinalOverrides.Copy>> copies = new HashMap<>(); // class -> game code copied into it
+        Map<String, String> superHook = new HashMap<>(); // class.name+desc of a moved override -> what its super call to the game becomes: the hook's name, or "own:" + the class's renamed hook
+        final Map<String, List<String>> mixinTargets; // mixin class -> target classes (old names)
+        Map<String, Map<String, String>> raised = new TreeMap<>(); // mixin class -> name+desc (new names) of a target method the update moved to a superclass -> that class (MixinMembers.movedUp)
+        final Map<String, String[]> accessors; // class.method+desc -> {Accessor|Invoker, value or null}
+        final Set<String> shadowFields; // mixin class.field annotated @Shadow; its other fields are its own
+        final Set<String> shadowMethods; // mixin class.method+desc annotated @Shadow or @Overwrite
+        Map<String, String> shadowTargets = new HashMap<>(); // mixin class.field -> the target (old name) whose field the update broke
+        Map<String, String> accessorTargets = new HashMap<>(); // class.method+desc -> the target's new name to write
+        final Set<String> widened; // "owner.name" or "owner.name+desc" the mod's access transformer opens
         Set<String> unlinked = new TreeSet<>();
         Set<String> silent = new TreeSet<>(); // overrides the new release no longer calls: the mod loads, a hook is quiet
-        final Set<String> skipped = new TreeSet<>(); // nested jars the loader does not load on the new release, each with why: left as they are
-        final Set<String> refused = new TreeSet<>(); // why a mixin handler did not follow its target (why), for the scoreboard
-        final Set<String> data = new TreeSet<>(); // game ids the mod's data names that the release lacks (DataIds), when judged
+        final Set<String> skipped; // nested jars the loader does not load on the new release, each with why: left as they are
+        Set<String> refused = new TreeSet<>(); // why a mixin handler did not follow its target (why), for the scoreboard
+        final Set<String> data; // game ids the mod's data names that the release lacks (DataIds), when judged
         Map<String, Integer> changed = new TreeMap<>();
         String self; // the class being rewritten, and what a method added to it must respect
         boolean selfInterface;
         int selfVersion;
         final Map<String, RuleCode.Added> added = new LinkedHashMap<>(); // rule replacement + operands -> method added to self
-        final Map<String, Boolean> subscribers = new HashMap<>(); // @EventBusSubscriber class -> whether it names its bus
-        final Map<String, List<String>> listeners = new HashMap<>(); // class -> event types of its @SubscribeEvent methods (old names)
-        final Set<String> toModBus = new HashSet<>(); // subscriber classes whose annotation gets bus = MOD
-        final Map<String, List<Object[]>> subscriberValues = new HashMap<>(); // its other annotation values: {name, value} or {name, [desc, enum]...}
-        final Map<String, List<EventBuses.Listener>> listenerMethods = new HashMap<>();
-        final Map<String, List<EventBuses.Listener>> split = new HashMap<>(); // mixed subscriber -> its mod-bus listeners, moved to a companion
-        final Map<String, byte[]> bytes = new HashMap<>(); // class -> its bytes as read, for what a method body reads
-        final Map<String, MixinRetargets.Injector> injectors = new HashMap<>(); // mixin class.handler+desc -> its @Inject, @Redirect...
-        final Map<String, String> retargets = new HashMap<>(); // class.handler+desc + " " + annotation string -> what is written instead
-        final Map<String, String[]> points = new HashMap<>(); // class.handler+desc + " " + an @At's value, target and ordinal -> those written instead
-        final Map<String, String> movedMixins = new HashMap<>(); // mixin class -> the game class it now targets (StoodInMixins), new names
-        final Map<String, MixinRetargets.Adapter> adapters = new HashMap<>(); // class.handler+desc -> the handler re-declared for its target's new parameters
-        final Set<String> staticized = new HashSet<>(); // class.handler+desc of handlers made static, as their targets now are
-        final Map<String, Integer> argIndexes = new HashMap<>(); // class.handler+desc of a @ModifyArg -> the index its argument has in the call's new signature
-        final Map<String, List<Overrides.Bridge>> bridges = new HashMap<>(); // class -> methods added with a game method's new signature
-        final Map<String, List<Overrides.Reference>> references = new HashMap<>(); // class -> adapters its method references are made through
-        Set<String> grants = new TreeSet<>(); // lines the port adds to the mod's access transformer (new names)
+        final Map<String, Boolean> subscribers; // @EventBusSubscriber class -> whether it names its bus
+        final Map<String, List<String>> listeners; // class -> event types of its @SubscribeEvent methods (old names)
+        final Set<String> toModBus; // subscriber classes whose annotation gets bus = MOD
+        final Map<String, List<Object[]>> subscriberValues; // its other annotation values: {name, value} or {name, [desc, enum]...}
+        final Map<String, List<EventBuses.Listener>> listenerMethods;
+        final Map<String, List<EventBuses.Listener>> split; // mixed subscriber -> its mod-bus listeners, moved to a companion
+        final Map<String, byte[]> bytes; // class -> its bytes as read, for what a method body reads
+        final Map<String, MixinRetargets.Injector> injectors; // mixin class.handler+desc -> its @Inject, @Redirect...
+        Map<String, String> retargets = new HashMap<>(); // class.handler+desc + " " + annotation string -> what is written instead
+        Map<String, String[]> points = new HashMap<>(); // class.handler+desc + " " + an @At's value, target and ordinal -> those written instead
+        Map<String, String> movedMixins = new HashMap<>(); // mixin class -> the game class it now targets (StoodInMixins), new names
+        Map<String, MixinRetargets.Adapter> adapters = new HashMap<>(); // class.handler+desc -> the handler re-declared for its target's new parameters
+        Set<String> staticized = new HashSet<>(); // class.handler+desc of handlers made static, as their targets now are
+        Map<String, Integer> argIndexes = new HashMap<>(); // class.handler+desc of a @ModifyArg -> the index its argument has in the call's new signature
+        Map<String, List<Overrides.Bridge>> bridges = new HashMap<>(); // class -> methods added with a game method's new signature
+        final Map<String, List<Overrides.Reference>> references; // class -> adapters its method references are made through
+        Set<String> grants; // lines the port adds to the mod's access transformer (new names)
         boolean canWiden; // the loader reads this jar's access transformer
-        final Set<String> kept = new HashSet<>(); // name+desc of moved methods also kept as they were, for calls that cannot follow
-        final Set<String> unmoved = new HashSet<>(); // class.name+desc of bodies a call in them cannot be given its arguments
-        final Map<String, Object[]> twins = new LinkedHashMap<>(); // class.name+desc -> {parameter, new type, steps} (Sites.twin)
-        final Map<String, Integer> requires = new HashMap<>(); // mixin class -> its config's injectors.defaultRequire
-        final Map<String, String[]> supers = new HashMap<>(); // class -> {removed superclass (old name), what it extends now (new name)}
-        final Set<String> foreign = new HashSet<>(); // entries of classes built for another loader (otherLoader), left as they are
+        final Set<String> kept; // name+desc of moved methods also kept as they were, for calls that cannot follow
+        final Set<String> unmoved; // class.name+desc of bodies a call in them cannot be given its arguments
+        final Map<String, Object[]> twins; // class.name+desc -> {parameter, new type, steps} (Sites.twin)
+        final Map<String, Integer> requires; // mixin class -> its config's injectors.defaultRequire
+        final Map<String, String[]> supers; // class -> {removed superclass (old name), what it extends now (new name)}
+        final Set<String> foreign; // entries of classes built for another loader (otherLoader), left as they are
+        final Set<String> modAnnotated; // classes annotated @Mod (recorded during read() to avoid EveryStart rescan)
+        boolean modAnnotatedReady;
+        List<String> droppedBridges; // class names whose via-bridges failed in rewriteOrReport on a parallel view
         int lowered; // the Java this jar's classes were lowered to (lowerJava), 0 when the new release's Java runs them as they came
+
+        Mod() {
+            this.baseMod = null;
+            this.classes = new HashMap<>();
+            this.maxLocals = new java.util.concurrent.ConcurrentHashMap<>();
+            this.maxLocalsLoaded = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            this.touchable = new HashSet<>();
+            this.mixinTargets = new HashMap<>();
+            this.accessors = new HashMap<>();
+            this.shadowFields = new HashSet<>();
+            this.shadowMethods = new HashSet<>();
+            this.widened = new HashSet<>();
+            this.skipped = new TreeSet<>();
+            this.data = new TreeSet<>();
+            this.subscribers = new HashMap<>();
+            this.listeners = new HashMap<>();
+            this.toModBus = new HashSet<>();
+            this.subscriberValues = new HashMap<>();
+            this.listenerMethods = new HashMap<>();
+            this.split = new HashMap<>();
+            this.bytes = new HashMap<>();
+            this.injectors = new HashMap<>();
+            this.references = new HashMap<>();
+            this.grants = new TreeSet<>();
+            this.kept = new HashSet<>();
+            this.unmoved = new HashSet<>();
+            this.twins = new LinkedHashMap<>();
+            this.requires = new HashMap<>();
+            this.supers = new HashMap<>();
+            this.foreign = new HashSet<>();
+            this.modAnnotated = new HashSet<>();
+        }
+
+        /** Zero-copy view of base for parallel per-class rewrite() or plan(): shares read-only maps, isolates per-class deltas. */
+        private Mod(Mod base, boolean forRewrite, String singleClass) {
+            this.baseMod = base;
+            this.classes = base.classes;
+            this.maxLocals = base.maxLocals;
+            this.maxLocalsLoaded = base.maxLocalsLoaded;
+            this.touchable = base.touchable;
+            this.mixinTargets = base.mixinTargets;
+            this.accessors = base.accessors;
+            this.shadowFields = base.shadowFields;
+            this.shadowMethods = base.shadowMethods;
+            this.subscribers = base.subscribers;
+            this.listeners = base.listeners;
+            this.toModBus = base.toModBus;
+            this.subscriberValues = base.subscriberValues;
+            this.listenerMethods = base.listenerMethods;
+            this.split = base.split;
+            this.bytes = base.bytes;
+            this.injectors = base.injectors;
+            this.requires = base.requires;
+            this.foreign = base.foreign;
+            this.modAnnotated = base.modAnnotated;
+            this.modAnnotatedReady = base.modAnnotatedReady;
+            this.canWiden = base.canWiden;
+            this.skipped = base.skipped;
+            this.data = base.data;
+            this.references = base.references;
+            if (forRewrite) {
+                this.renamedDecl = base.renamedDecl;
+                this.copies = base.copies;
+                this.superHook = base.superHook;
+                this.raised = base.raised;
+                this.shadowTargets = base.shadowTargets;
+                this.accessorTargets = base.accessorTargets;
+                this.widened = new LayeredSet<>(base.widened);
+                this.refused = base.refused;
+                this.retargets = base.retargets;
+                this.points = base.points;
+                this.movedMixins = base.movedMixins;
+                this.adapters = base.adapters;
+                this.staticized = base.staticized;
+                this.argIndexes = base.argIndexes;
+                this.bridges = base.bridges;
+                this.grants = new TreeSet<>();
+                this.kept = new LayeredSet<>(base.kept);
+                this.unmoved = new HashSet<>();
+                this.twins = new LinkedHashMap<>();
+                this.supers = new HashMap<>();
+            } else {
+                this.widened = base.widened;
+                this.grants = base.grants;
+                this.kept = base.kept;
+                this.unmoved = base.unmoved;
+                this.twins = base.twins;
+                this.supers = base.supers;
+                List<Overrides.Bridge> existingBridges = base.bridges.get(singleClass);
+                if (existingBridges != null) {
+                    this.bridges.put(singleClass, new ArrayList<>(existingBridges));
+                }
+            }
+        }
+
+        static Mod rewriteView(Mod base) {
+            return new Mod(base, true, null);
+        }
+
+        static Mod planView(Mod base, String singleClass) {
+            return new Mod(base, false, singleClass);
+        }
 
         void change(String kind) {
             changed.merge(kind, 1, Integer::sum);
@@ -311,13 +452,42 @@ public final class JarPort {
         this.cachedRuleOwners = template.cachedRuleOwners;
         this.cachedRewriteRelevant = template.cachedRewriteRelevant;
         this.cachedBeforeMarks = template.cachedBeforeMarks;
+        this.cachedGoneInA = template.cachedGoneInA;
         this.retype.shared = template.retype;
+        this.links.declaringBy = template.links.declaringBy;
+        this.links.declaringOwnBy = template.links.declaringOwnBy;
+        this.links.libraryIn = template.links.libraryIn;
+        this.ruleCode.parsed = template.ruleCode.parsed;
+        this.pool = template.pool;
     }
+
+    java.util.concurrent.ForkJoinPool pool; // shared step work-stealing pool for mega-jar intra-jar parallelism
 
     private Set<String> cachedHierarchyChanged;
     private Set<String> cachedRuleOwners;
     private Set<String> cachedRewriteRelevant;
     private List<byte[]> cachedBeforeMarks;
+    private Set<String> cachedGoneInA;
+
+    Set<String> goneInA() {
+        Set<String> g = cachedGoneInA;
+        if (g != null) {
+            return g;
+        }
+        Set<String> built = new HashSet<>();
+        for (GameDiff.Cls ac : ownAndDiffLibraries(a.classes, b.classes)) {
+            if (!b.classes.containsKey(cls(ac.name))) {
+                built.add(ac.name);
+            }
+        }
+        for (String k : classMap.keySet()) {
+            if (a.classes.containsKey(k) && !b.classes.containsKey(cls(k))) {
+                built.add(k);
+            }
+        }
+        cachedGoneInA = built;
+        return built;
+    }
 
     List<byte[]> beforeMarks() {
         if (cachedBeforeMarks != null) {
@@ -1225,7 +1395,8 @@ public final class JarPort {
             jarBytes += Files.size(jar);
         }
         Integer asked = Integer.getInteger("jarport.workers");
-        int workers = asked != null ? Math.max(1, Math.min(jars.size(), asked)) : GameDiff.workers(jars.size(), PORT_WORKER, RELEASES_HEAP + JAR_HEAP * jarBytes);
+        int intraWorkers = asked != null ? Math.max(1, asked) : GameDiff.workers(Runtime.getRuntime().availableProcessors(), PORT_WORKER, RELEASES_HEAP + JAR_HEAP * jarBytes);
+        int workers = Math.min(jars.size(), intraWorkers);
         // Biggest first, so no big jar starts when the others are done.
         List<Path> order = new ArrayList<>(jars);
         order.sort(Comparator.comparingLong((Path j) -> j.toFile().length()).reversed().thenComparing(Path::toString));
@@ -1251,7 +1422,7 @@ public final class JarPort {
                 reading = System.nanoTime();
                 GameDiff.Snap now = reader.next();
                 Stages.add("releases read (waited)", reading);
-                step(was, now, t.maps().get(p), trunk.get(0), dataFrom, trunk.get(p), t.to(), t.to(), jar -> dest.apply(t, jar), p == 0, mine, order, workers, loader, runtime, book, originalsDir);
+                step(was, now, t.maps().get(p), trunk.get(0), dataFrom, trunk.get(p), t.to(), t.to(), jar -> dest.apply(t, jar), p == 0, mine, order, workers, intraWorkers, loader, runtime, book, originalsDir);
                 branched.accept(t, mine);
                 done(t.to(), reader);
             }
@@ -1259,7 +1430,7 @@ public final class JarPort {
                 reading = System.nanoTime();
                 GameDiff.Snap now = reader.next();
                 Stages.add("releases read (waited)", reading);
-                step(was, now, trunkMaps.get(p), trunk.get(0), dataFrom, trunk.get(p), trunk.get(p + 1), longest.to(), null, p == 0, state, order, workers, loader, runtime, book, originalsDir);
+                step(was, now, trunkMaps.get(p), trunk.get(0), dataFrom, trunk.get(p), trunk.get(p + 1), longest.to(), null, p == 0, state, order, workers, intraWorkers, loader, runtime, book, originalsDir);
                 done(trunk.get(p), reader);
                 was = now;
             }
@@ -1390,7 +1561,7 @@ public final class JarPort {
 
     /** Every jar of state through one step from was to now; dest: where each jar goes when this is the step into the release a target asked for (else null). */
     static void step(GameDiff.Snap was, GameDiff.Snap now, String map, String origin, String dataOrigin, String from, String to, String portTo,
-                     java.util.function.Function<Path, Path> dest, boolean first, Trunk state, List<Path> order, int workers, String loader, boolean runtime, String book,
+                     java.util.function.Function<Path, Path> dest, boolean first, Trunk state, List<Path> order, int workers, int intraWorkers, String loader, boolean runtime, String book,
                      Path originalsDir) throws Exception {
         boolean last = dest != null;
         long stepStarted = System.nanoTime();
@@ -1429,6 +1600,7 @@ public final class JarPort {
         template.ruleOwners();
         template.rewriteRelevant();
         template.beforeMarks();
+        template.goneInA();
         template.retype.shared = template.retype;
         if ("fabric".equals(loader) && compareVersions(template.b.version, UNOBFUSCATED) < 0) {
             ModNames.Back back = template.loaderNames.handBack();
@@ -1437,94 +1609,105 @@ public final class JarPort {
                 back.gameNames();
             }
         }
+        java.util.concurrent.ForkJoinPool pool = intraWorkers > 1 ? new java.util.concurrent.ForkJoinPool(intraWorkers) : null;
+        template.pool = pool;
         // Keep template immutable (workers share template.retype, which reads template.classMap/route); every worker gets its own clone.
         for (int w = 0; w < workers; w++) {
             porters.add(new JarPort(template));
         }
         Stages.add("porters made (rules, stand-ins)", making);
         java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
-        List<Thread> running = new ArrayList<>();
-        for (JarPort port : porters) {
-            running.add(Thread.ofPlatform().start(() -> {
-                for (int j; (j = next.getAndIncrement()) < order.size(); ) {
-                    Path jar = order.get(j);
-                    if (state.errors.containsKey(jar)) {
-                        continue;
-                    }
-                    String name = jar.getFileName().toString();
-                    try {
-                        long reading = System.nanoTime();
-                        long whole = reading;
-                        JarEntries.Unpacked in;
-                        if (first) {
-                            long fileBytes = Files.size(jar);
-                            Stages.bytes("jar read", fileBytes, 0, 1);
-                            JarEntries.Unpacked raw = JarEntries.Unpacked.of(jar, name);
-                            boolean isInter = "fabric".equals(port.loader) && LoaderNames.intermediary(raw.files());
-                            if (!state.originals.containsKey(jar) && !state.originalSuppliers.containsKey(jar)) {
-                                if (isInter) {
-                                    state.originals.put(jar, port.loaderNames.originals(raw, true, name));
-                                } else if ("fabric".equals(port.loader)) {
-                                    // Lazy: only read originalsDir if ModNames.Back.Jar actually needs originals for this jar.
-                                    state.originalSuppliers.put(jar, () -> state.originals.computeIfAbsent(jar, k -> {
-                                        try {
-                                            return port.loaderNames.originals(raw, false, name);
-                                        } catch (IOException e) {
-                                            return Map.of();
-                                        }
-                                    }));
-                                } else {
-                                    state.originals.put(jar, Map.of());
-                                }
-                            }
-                            in = port.read(raw, isInter, name);
-                        } else {
-                            in = port.read(state.unpacked.get(jar), name);
-                        }
-                        Stages.add("jar read", reading);
-                        List<Map<String, Object>> results = state.nested.computeIfAbsent(jar, k -> new ArrayList<>());
-                        long porting = System.nanoTime();
-                        TRIES.set(0);
-                        JarEntries.Unpacked out = port.step(in, name, results);
-                        Stages.add("jar port (all of it)", porting);
-                        if (last) {
-                            state.unpacked.remove(jar);
-                            long zipping = System.nanoTime();
-                            java.util.function.Supplier<Map<String, Set<String>>> origSup = state.originalSuppliers.get(jar);
-                            if (origSup == null) {
-                                Map<String, Set<String>> eager = state.originals.getOrDefault(jar, Map.of());
-                                origSup = () -> eager;
-                            }
-                            JarEntries.Unpacked ready = port.finalizePort(out, results, origSup);
-                            Stages.add("jar zip and hand-back", zipping);
-                            long writing = System.nanoTime();
-                            long[] outBytes = new long[1];
-                            int level = port.between ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION;
-                            // What the port wrote, as a hash: a mod whose ported jar is the same as before needs no new proof in game.
-                            String hash = REPORT_ONLY
-                                ? ready.sha256Hex(level, outBytes)
-                                : ready.writeAndSha256Hex(dest.apply(jar), level, outBytes);
-                            Stages.bytes("jar zip and hand-back", 0, outBytes[0], 1);
-                            if (!REPORT_ONLY) {
-                                Stages.bytes("jar write and hash", 0, outBytes[0], 1);
-                            }
-                            state.ported.put(jar, hash);
-                            Stages.add("jar write and hash", writing);
-                        } else {
-                            state.unpacked.put(jar, out);
-                        }
-                        Stages.jar(name, whole);
-                    } catch (Exception | Error failed) {
-                        // An error too (a jar too big for the heap): the jar is reported failed, and this worker goes on to the next.
-                        state.errors.put(jar, String.valueOf(failed));
-                        state.unpacked.remove(jar);
-                        state.ported.remove(jar);
-                    }
+        java.util.function.Consumer<JarPort> runWorker = port -> {
+            for (int j; (j = next.getAndIncrement()) < order.size(); ) {
+                Path jar = order.get(j);
+                if (state.errors.containsKey(jar)) {
+                    continue;
                 }
-            }));
-        }
-        for (Thread t : running) {
-            t.join();
+                String name = jar.getFileName().toString();
+                try {
+                    long reading = System.nanoTime();
+                    long whole = reading;
+                    JarEntries.Unpacked in;
+                    if (first) {
+                        long fileBytes = Files.size(jar);
+                        Stages.bytes("jar read", fileBytes, 0, 1);
+                        JarEntries.Unpacked raw = JarEntries.Unpacked.of(jar, name);
+                        boolean isInter = "fabric".equals(port.loader) && LoaderNames.intermediary(raw.files());
+                        if (!state.originals.containsKey(jar) && !state.originalSuppliers.containsKey(jar)) {
+                            if (isInter) {
+                                state.originals.put(jar, port.loaderNames.originals(raw, true, name));
+                            } else if ("fabric".equals(port.loader)) {
+                                // Lazy: only read originalsDir if ModNames.Back.Jar actually needs originals for this jar.
+                                state.originalSuppliers.put(jar, () -> state.originals.computeIfAbsent(jar, k -> {
+                                    try {
+                                        return port.loaderNames.originals(raw, false, name);
+                                    } catch (IOException e) {
+                                        return Map.of();
+                                    }
+                                }));
+                            } else {
+                                state.originals.put(jar, Map.of());
+                            }
+                        }
+                        in = port.read(raw, isInter, name);
+                    } else {
+                        in = port.read(state.unpacked.get(jar), name);
+                    }
+                    Stages.add("jar read", reading);
+                    List<Map<String, Object>> results = state.nested.computeIfAbsent(jar, k -> new ArrayList<>());
+                    long porting = System.nanoTime();
+                    TRIES.set(0);
+                    JarEntries.Unpacked out = port.step(in, name, results);
+                    Stages.add("jar port (all of it)", porting);
+                    if (last) {
+                        state.unpacked.remove(jar);
+                        long zipping = System.nanoTime();
+                        java.util.function.Supplier<Map<String, Set<String>>> origSup = state.originalSuppliers.get(jar);
+                        if (origSup == null) {
+                            Map<String, Set<String>> eager = state.originals.getOrDefault(jar, Map.of());
+                            origSup = () -> eager;
+                        }
+                        JarEntries.Unpacked ready = port.finalizePort(out, results, origSup);
+                        Stages.add("jar zip and hand-back", zipping);
+                        long writing = System.nanoTime();
+                        long[] outBytes = new long[1];
+                        int level = port.between ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION;
+                        // What the port wrote, as a hash: a mod whose ported jar is the same as before needs no new proof in game.
+                        String hash = REPORT_ONLY
+                            ? ready.sha256Hex(level, outBytes)
+                            : ready.writeAndSha256Hex(dest.apply(jar), level, outBytes);
+                        Stages.bytes("jar zip and hand-back", 0, outBytes[0], 1);
+                        if (!REPORT_ONLY) {
+                            Stages.bytes("jar write and hash", 0, outBytes[0], 1);
+                        }
+                        state.ported.put(jar, hash);
+                        Stages.add("jar write and hash", writing);
+                    } else {
+                        state.unpacked.put(jar, out);
+                    }
+                    Stages.jar(name, whole);
+                } catch (Exception | Error failed) {
+                    // An error too (a jar too big for the heap): the jar is reported failed, and this worker goes on to the next.
+                    state.errors.put(jar, String.valueOf(failed));
+                    state.unpacked.remove(jar);
+                    state.ported.remove(jar);
+                }
+            }
+        };
+        if (pool != null) {
+            try {
+                List<java.util.concurrent.ForkJoinTask<?>> tasks = new ArrayList<>(porters.size());
+                for (JarPort port : porters) {
+                    tasks.add(pool.submit(() -> runWorker.accept(port)));
+                }
+                for (java.util.concurrent.ForkJoinTask<?> task : tasks) {
+                    task.join();
+                }
+            } finally {
+                pool.shutdown();
+            }
+        } else {
+            runWorker.accept(porters.get(0));
         }
         now.classes.keySet().retainAll(read);
         // What the game's own code did about each reference this step could not link, from the releases as the step read them.
@@ -1802,20 +1985,62 @@ public final class JarPort {
         mod.canWiden = loader.equals("neoforge") && entries.containsKey(modMetadata.metadataFile()) || fmj != null;
         boolean nativeGame = false; // a class naming the game as this loader's build does
         Map<String, byte[]> jarEntries = entries;
+        List<Map.Entry<String, byte[]>> classEntries = new ArrayList<>();
         for (var e : entries.entrySet()) {
-            if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/") && loaderNames.otherLoader(e.getValue())) {
-                mod.foreign.add(e.getKey());
-                mod.change("classes built for another loader left as they are");
-                continue;
+            if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
+                classEntries.add(e);
             }
-            if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/") && !nativeGame) {
-                if (JarEntries.indexOf(e.getValue(), JarEntries.GAME_PACKAGE) >= 0) {
+        }
+        mod.modAnnotatedReady = true;
+        if (pool != null && classEntries.size() >= 256) {
+            int n = classEntries.size();
+            boolean[] isForeign = new boolean[n];
+            boolean[] isNative = new boolean[n];
+            byte[][] chained = new byte[n][];
+            Mod[] parsedMods = new Mod[n];
+            runChunks(n, 32, (lo, hi) -> {
+                for (int i = lo; i < hi; i++) {
+                    byte[] rawBytes = classEntries.get(i).getValue();
+                    if (loaderNames.otherLoader(rawBytes)) {
+                        isForeign[i] = true;
+                        continue;
+                    }
+                    if (JarEntries.indexOf(rawBytes, JarEntries.GAME_PACKAGE) >= 0) {
+                        isNative[i] = MOJANG_NAMED.matcher(new String(rawBytes, StandardCharsets.ISO_8859_1)).find();
+                    }
+                    byte[] after = PortChains.apply(rawBytes, pairs, (o, k, nm, d) -> {
+                        GameDiff.Cls c = Exposure.declaring(a, o, k, nm, d);
+                        return c == null ? null : c.name;
+                    }, owner -> interfaceIn(jarEntries, owner));
+                    chained[i] = after;
+                    Mod local = new Mod();
+                    read(local, after);
+                    parsedMods[i] = local;
+                }
+            });
+            for (int i = 0; i < n; i++) {
+                var e = classEntries.get(i);
+                if (isForeign[i]) {
+                    mod.foreign.add(e.getKey());
+                    mod.change("classes built for another loader left as they are");
+                    continue;
+                }
+                nativeGame |= isNative[i];
+                e.setValue(chained[i]);
+                mergeReadMod(mod, parsedMods[i]);
+            }
+        } else {
+            for (var e : classEntries) {
+                if (loaderNames.otherLoader(e.getValue())) {
+                    mod.foreign.add(e.getKey());
+                    mod.change("classes built for another loader left as they are");
+                    continue;
+                }
+                if (!nativeGame && JarEntries.indexOf(e.getValue(), JarEntries.GAME_PACKAGE) >= 0) {
                     nativeGame = MOJANG_NAMED.matcher(new String(e.getValue(), StandardCharsets.ISO_8859_1)).find();
                 }
-            }
-            if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
-                e.setValue(PortChains.apply(e.getValue(), pairs, (o, k, n, d) -> {
-                    GameDiff.Cls c = Exposure.declaring(a, o, k, n, d);
+                e.setValue(PortChains.apply(e.getValue(), pairs, (o, k, nm, d) -> {
+                    GameDiff.Cls c = Exposure.declaring(a, o, k, nm, d);
                     return c == null ? null : c.name;
                 }, owner -> interfaceIn(jarEntries, owner)));
                 read(mod, e.getValue());
@@ -1865,6 +2090,12 @@ public final class JarPort {
         Set<String> scratchS = carryOut != null ? new TreeSet<>() : null;
         Set<String> scratchG = carryOut != null ? new TreeSet<>() : null;
         Map<String, Integer> scratchC = carryOut != null ? new TreeMap<>() : null;
+        List<Map.Entry<String, byte[]>> rewriteTargets = new ArrayList<>();
+        for (var e : entries.entrySet()) {
+            if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/") && !mod.foreign.contains(e.getKey())) {
+                rewriteTargets.add(e);
+            }
+        }
         int lastPass = 0;
         for (int pass = 0; pass < 8; pass++) {
             lastPass = pass;
@@ -1876,12 +2107,36 @@ public final class JarPort {
                 classG = new HashMap<>();
                 classC = new HashMap<>();
             }
-            Set<String> origU = mod.unlinked;
-            Set<String> origS = mod.silent;
-            Set<String> origG = mod.grants;
-            Map<String, Integer> origC = mod.changed;
-            for (var e : entries.entrySet()) {
-                if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/") && !mod.foreign.contains(e.getKey())) {
+            if (pool != null && rewriteTargets.size() >= 256) {
+                int n = rewriteTargets.size();
+                byte[][] outArr = new byte[n][];
+                Mod[] viewArr = new Mod[n];
+                runChunks(n, 32, (lo, hi) -> {
+                    for (int i = lo; i < hi; i++) {
+                        byte[] rawBytes = rewriteTargets.get(i).getValue();
+                        if (canSkipRewrite(mod, rawBytes)) {
+                            outArr[i] = rawBytes;
+                        } else {
+                            Mod view = Mod.rewriteView(mod);
+                            outArr[i] = rewriteOrReport(view, rawBytes);
+                            viewArr[i] = view;
+                        }
+                    }
+                });
+                for (int i = 0; i < n; i++) {
+                    String key = rewriteTargets.get(i).getKey();
+                    rewritten.put(key, outArr[i]);
+                    Mod view = viewArr[i];
+                    if (view != null) {
+                        mergeRewriteView(mod, key, view, carryOut != null, classU, classS, classG, classC);
+                    }
+                }
+            } else {
+                Set<String> origU = mod.unlinked;
+                Set<String> origS = mod.silent;
+                Set<String> origG = mod.grants;
+                Map<String, Integer> origC = mod.changed;
+                for (var e : rewriteTargets) {
                     byte[] rawBytes = e.getValue();
                     if (canSkipRewrite(mod, rawBytes)) {
                         rewritten.put(e.getKey(), rawBytes);
@@ -1904,22 +2159,7 @@ public final class JarPort {
                             mod.changed = origC;
                         }
                         rewritten.put(e.getKey(), outBytes);
-                        if (!scratchU.isEmpty()) {
-                            classU.put(e.getKey(), new ArrayList<>(scratchU));
-                            origU.addAll(scratchU);
-                        }
-                        if (!scratchS.isEmpty()) {
-                            classS.put(e.getKey(), new ArrayList<>(scratchS));
-                            origS.addAll(scratchS);
-                        }
-                        if (!scratchG.isEmpty()) {
-                            classG.put(e.getKey(), new ArrayList<>(scratchG));
-                            origG.addAll(scratchG);
-                        }
-                        if (!scratchC.isEmpty()) {
-                            classC.put(e.getKey(), new HashMap<>(scratchC));
-                            scratchC.forEach((k, v) -> origC.merge(k, v, Integer::sum));
-                        }
+                        recordPerClassDeltas(e.getKey(), scratchU, scratchS, scratchG, scratchC, origU, origS, origG, origC, classU, classS, classG, classC);
                     } else {
                         rewritten.put(e.getKey(), rewriteOrReport(mod, rawBytes));
                     }
@@ -1965,12 +2205,14 @@ public final class JarPort {
             olderJava.lowerJava(mod, rewritten, entries, name);
             Stages.add("  lower to older Java", lowering);
         }
+        if (carryOut != null) {
+            carryOut.firstMod = mod;
+        }
         if (carryOut != null && lastPass == 0 && mod.lowered == 0 && mod.split.isEmpty() && mod.foreign.isEmpty()) {
             carryOut.canIncremental = true;
             carryOut.judged = judged;
             carryOut.entriesAfterData = new LinkedHashMap<>(entries);
             carryOut.rewrittenBeforeBundle = new HashMap<>(rewritten);
-            carryOut.firstMod = mod;
             carryOut.planUnlinked = wasUnlinked;
             carryOut.planSilent = wasSilent;
             carryOut.planGrants = wasGranted;
@@ -2435,6 +2677,9 @@ public final class JarPort {
             reader.accept(new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+                    if (EveryStart.MOD_ANNOTATIONS.contains(desc)) {
+                        mod.modAnnotated.add(rc.name);
+                    }
                     if (desc.equals(EventBuses.SUBSCRIBER)) {
                         mod.subscribers.put(rc.name, false);
                         List<Object[]> values = mod.subscriberValues.computeIfAbsent(rc.name, k -> new ArrayList<>());
@@ -2693,7 +2938,7 @@ public final class JarPort {
      */
     static final class Carried {
         final Map<String, List<byte[]>> copies;
-        final Map<String, Optional<GameDiff.RawCls>> read = new HashMap<>();
+        final Map<String, Optional<GameDiff.RawCls>> read = new java.util.concurrent.ConcurrentHashMap<>();
 
         Carried(Map<String, List<byte[]>> copies) {
             this.copies = copies;
@@ -2768,59 +3013,60 @@ public final class JarPort {
                 }
             }
         }
-        for (GameDiff.RawCls rc : mod.classes.values()) {
-            overrides.lambdas(mod, rc);
-            List<String> targets = mod.mixinTargets.getOrDefault(rc.name, List.of());
-            if (!targets.isEmpty()) {
-                for (String t : targets) {
-                    if (a.classes.containsKey(t) && !b.classes.containsKey(cls(t))) {
-                        mod.unlinked.add("mixin target class gone: " + Exposure.dotted(t) + " (in " + Exposure.dotted(rc.name) + ")");
-                    } else if (a.classes.containsKey(t) && cls(t).startsWith(StandinClasses.STANDIN)
-                        && mod.injectors.keySet().stream().anyMatch(k -> k.startsWith(rc.name + "."))) {
-                        if (targets.size() == 1 && stoodInMixins.move(mod, rc, t)) {
-                            break;
+        List<GameDiff.RawCls> allClasses = new ArrayList<>(mod.classes.values());
+        if (pool != null && allClasses.size() >= 256) {
+            int n = allClasses.size();
+            @SuppressWarnings("unchecked") List<Object[]>[] scanned = new List[n];
+            runChunks(n, 32, (lo, hi) -> {
+                for (int i = lo; i < hi; i++) {
+                    scanned[i] = Overrides.scanLambdas(mod.bytes.get(allClasses.get(i).name));
+                }
+            });
+            for (int i = 0; i < n; i++) {
+                overrides.applyLambdas(mod, allClasses.get(i), scanned[i]);
+            }
+            List<GameDiff.RawCls> active = new ArrayList<>();
+            for (GameDiff.RawCls rc : allClasses) {
+                if (!mod.mixinTargets.getOrDefault(rc.name, List.of()).isEmpty() || reachesGame.contains(rc.name)) {
+                    active.add(rc);
+                }
+            }
+            if (active.size() >= 64) {
+                int m = active.size();
+                Mod[] views = new Mod[m];
+                runChunks(m, 16, (lo, hi) -> {
+                    for (int i = lo; i < hi; i++) {
+                        GameDiff.RawCls rc = active.get(i);
+                        Mod view = Mod.planView(mod, rc.name);
+                        Mod prev = PLANNING.get();
+                        PLANNING.set(view);
+                        try {
+                            planSingleClass(view, rc, reachesGame);
+                        } finally {
+                            if (prev == null) {
+                                PLANNING.remove();
+                            } else {
+                                PLANNING.set(prev);
+                            }
                         }
-                        mod.unlinked.add("mixin target class gone: " + Exposure.dotted(t) + ", only a stand-in has it (in " + Exposure.dotted(rc.name) + ")");
+                        views[i] = view;
                     }
+                });
+                for (int i = 0; i < m; i++) {
+                    mergePlanView(mod, active.get(i).name, views[i]);
                 }
-                if (mod.movedMixins.containsKey(rc.name)) {
-                    continue;
+            } else {
+                for (GameDiff.RawCls rc : active) {
+                    planSingleClass(mod, rc, reachesGame);
                 }
-                mixinMembers.selfCasts(mod, rc.name, targets);
-                for (var f : rc.fields.entrySet()) {
-                    if (mod.shadowFields.contains(rc.name + "." + f.getKey())) {
-                        mixinMembers.shadowField(mod, rc.name, targets, f.getKey(), f.getValue()[0]);
-                    }
-                }
-                for (GameDiff.RawMeth m : rc.methods.values()) {
-                    String key = rc.name + "." + m.name + m.desc;
-                    if (mod.accessors.containsKey(key)) {
-                        mixinMembers.accessor(mod, rc.name, targets, m, mod.accessors.get(key));
-                    } else if (!m.name.startsWith("<")) {
-                        mixinMembers.shadowMethod(mod, rc.name, targets, m.name, m.desc, m.flags);
-                    }
-                    MixinRetargets.Injector inj = mod.injectors.get(key);
-                    if (inj != null && inj.kind().equals(MixinRetargets.INJECT)) {
-                        mixinRetargets.retarget(mod, key, targets, m, inj);
-                    } else if (inj != null) {
-                        mixinRetargets.retargetOther(mod, key, targets, m, inj);
-                    }
-                    if (inj != null) {
-                        mixinPoints.pointsGone(mod, rc.name, key, targets, inj, m.desc);
-                    }
-                }
-                continue;
             }
-            if (!reachesGame.contains(rc.name)) {
-                continue;
-            }
-            for (GameDiff.RawMeth m : rc.methods.values()) {
-                if (!m.name.startsWith("<") && (m.flags & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0) {
-                    overrides.override(mod, rc, m);
-                }
+        } else {
+            for (GameDiff.RawCls rc : allClasses) {
+                overrides.lambdas(mod, rc);
+                planSingleClass(mod, rc, reachesGame);
             }
         }
-        for (GameDiff.RawCls rc : mod.classes.values()) {
+        for (GameDiff.RawCls rc : allClasses) {
             if (reachesGame.contains(rc.name) && mod.mixinTargets.getOrDefault(rc.name, List.of()).isEmpty()) {
                 abstractMethods.abstracts(mod, rc);
             }
@@ -2828,12 +3074,185 @@ public final class JarPort {
         // A mod class's constructor moves after its mod superclass's has (1.17: a renderer extending the mod's own renderer).
         for (boolean grew = true; grew;) {
             grew = false;
-            for (GameDiff.RawCls rc : mod.classes.values()) {
+            for (GameDiff.RawCls rc : allClasses) {
                 if (reachesGame.contains(rc.name) && mod.mixinTargets.getOrDefault(rc.name, List.of()).isEmpty()) {
                     for (GameDiff.RawMeth m : List.copyOf(rc.methods.values())) {
                         grew |= m.name.equals("<init>") && constructors.constructor(mod, rc, m);
                     }
                 }
+            }
+        }
+    }
+
+    @FunctionalInterface
+    interface IntRange {
+        void run(int lo, int hi);
+    }
+
+    /** Executes [0, n) in work-stealing chunks on pool (caller's ForkJoinPool worker helps execute). */
+    void runChunks(int n, int chunkSize, IntRange body) {
+        int chunks = (n + chunkSize - 1) / chunkSize;
+        if (chunks <= 1) {
+            body.run(0, n);
+            return;
+        }
+        List<java.util.concurrent.ForkJoinTask<?>> tasks = new ArrayList<>(chunks);
+        for (int lo = 0; lo < n; lo += chunkSize) {
+            int start = lo;
+            int end = Math.min(n, lo + chunkSize);
+            tasks.add(java.util.concurrent.ForkJoinTask.adapt(() -> body.run(start, end)));
+        }
+        java.util.concurrent.ForkJoinTask.invokeAll(tasks);
+    }
+
+    private static void mergeReadMod(Mod target, Mod src) {
+        if (src == null) {
+            return;
+        }
+        target.classes.putAll(src.classes);
+        target.bytes.putAll(src.bytes);
+        target.modAnnotated.addAll(src.modAnnotated);
+        target.subscribers.putAll(src.subscribers);
+        src.subscriberValues.forEach((k, v) -> target.subscriberValues.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
+        src.mixinTargets.forEach((k, v) -> target.mixinTargets.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
+        target.shadowFields.addAll(src.shadowFields);
+        target.shadowMethods.addAll(src.shadowMethods);
+        src.listeners.forEach((k, v) -> target.listeners.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
+        src.listenerMethods.forEach((k, v) -> target.listenerMethods.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
+        target.injectors.putAll(src.injectors);
+        target.accessors.putAll(src.accessors);
+    }
+
+    private static void mergePlanView(Mod target, String cls, Mod view) {
+        target.unlinked.addAll(view.unlinked);
+        target.silent.addAll(view.silent);
+        target.refused.addAll(view.refused);
+        view.changed.forEach((k, v) -> target.changed.merge(k, v, Integer::sum));
+        target.renamedDecl.putAll(view.renamedDecl);
+        view.copies.forEach((k, v) -> target.copies.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
+        target.superHook.putAll(view.superHook);
+        view.raised.forEach((k, v) -> target.raised.computeIfAbsent(k, x -> new TreeMap<>()).putAll(v));
+        target.shadowTargets.putAll(view.shadowTargets);
+        target.accessorTargets.putAll(view.accessorTargets);
+        target.retargets.putAll(view.retargets);
+        target.points.putAll(view.points);
+        target.movedMixins.putAll(view.movedMixins);
+        target.adapters.putAll(view.adapters);
+        target.staticized.addAll(view.staticized);
+        target.argIndexes.putAll(view.argIndexes);
+        List<Overrides.Bridge> b = view.bridges.get(cls);
+        if (b != null) {
+            target.bridges.put(cls, b);
+        }
+    }
+
+    private static void recordPerClassDeltas(String key, Set<String> u, Set<String> s, Set<String> g, Map<String, Integer> c,
+                                             Set<String> origU, Set<String> origS, Set<String> origG, Map<String, Integer> origC,
+                                             Map<String, List<String>> classU, Map<String, List<String>> classS,
+                                             Map<String, List<String>> classG, Map<String, Map<String, Integer>> classC) {
+        if (!u.isEmpty()) {
+            classU.put(key, new ArrayList<>(u));
+            origU.addAll(u);
+        }
+        if (!s.isEmpty()) {
+            classS.put(key, new ArrayList<>(s));
+            origS.addAll(s);
+        }
+        if (!g.isEmpty()) {
+            classG.put(key, new ArrayList<>(g));
+            origG.addAll(g);
+        }
+        if (!c.isEmpty()) {
+            classC.put(key, new HashMap<>(c));
+            c.forEach((k, v) -> origC.merge(k, v, Integer::sum));
+        }
+    }
+
+    private static void mergeRewriteView(Mod target, String key, Mod view, boolean recordPerClass,
+                                         Map<String, List<String>> classU, Map<String, List<String>> classS,
+                                         Map<String, List<String>> classG, Map<String, Map<String, Integer>> classC) {
+        if (recordPerClass) {
+            recordPerClassDeltas(key, view.unlinked, view.silent, view.grants, view.changed,
+                target.unlinked, target.silent, target.grants, target.changed, classU, classS, classG, classC);
+        } else {
+            target.unlinked.addAll(view.unlinked);
+            target.silent.addAll(view.silent);
+            target.grants.addAll(view.grants);
+            view.changed.forEach((k, v) -> target.changed.merge(k, v, Integer::sum));
+        }
+        if (view.widened instanceof LayeredSet<String> lw && !lw.added.isEmpty()) {
+            target.widened.addAll(lw.added);
+        }
+        if (view.kept instanceof LayeredSet<String> lk && !lk.added.isEmpty()) {
+            target.kept.addAll(lk.added);
+        }
+        if (!view.unmoved.isEmpty()) {
+            target.unmoved.addAll(view.unmoved);
+        }
+        if (!view.twins.isEmpty()) {
+            target.twins.putAll(view.twins);
+        }
+        if (!view.supers.isEmpty()) {
+            target.supers.putAll(view.supers);
+        }
+        if (view.droppedBridges != null) {
+            for (String owner : view.droppedBridges) {
+                List<Overrides.Bridge> own = target.bridges.get(owner);
+                if (own != null) {
+                    own.removeIf(br -> br.via() != null);
+                }
+            }
+        }
+    }
+
+    private void planSingleClass(Mod mod, GameDiff.RawCls rc, Set<String> reachesGame) {
+        List<String> targets = mod.mixinTargets.getOrDefault(rc.name, List.of());
+        if (!targets.isEmpty()) {
+            for (String t : targets) {
+                if (a.classes.containsKey(t) && !b.classes.containsKey(cls(t))) {
+                    mod.unlinked.add("mixin target class gone: " + Exposure.dotted(t) + " (in " + Exposure.dotted(rc.name) + ")");
+                } else if (a.classes.containsKey(t) && cls(t).startsWith(StandinClasses.STANDIN)
+                    && mod.injectors.keySet().stream().anyMatch(k -> k.startsWith(rc.name + "."))) {
+                    if (targets.size() == 1 && stoodInMixins.move(mod, rc, t)) {
+                        break;
+                    }
+                    mod.unlinked.add("mixin target class gone: " + Exposure.dotted(t) + ", only a stand-in has it (in " + Exposure.dotted(rc.name) + ")");
+                }
+            }
+            if (mod.movedMixins.containsKey(rc.name)) {
+                return;
+            }
+            mixinMembers.selfCasts(mod, rc.name, targets);
+            for (var f : rc.fields.entrySet()) {
+                if (mod.shadowFields.contains(rc.name + "." + f.getKey())) {
+                    mixinMembers.shadowField(mod, rc.name, targets, f.getKey(), f.getValue()[0]);
+                }
+            }
+            for (GameDiff.RawMeth m : rc.methods.values()) {
+                String key = rc.name + "." + m.name + m.desc;
+                if (mod.accessors.containsKey(key)) {
+                    mixinMembers.accessor(mod, rc.name, targets, m, mod.accessors.get(key));
+                } else if (!m.name.startsWith("<")) {
+                    mixinMembers.shadowMethod(mod, rc.name, targets, m.name, m.desc, m.flags);
+                }
+                MixinRetargets.Injector inj = mod.injectors.get(key);
+                if (inj != null && inj.kind().equals(MixinRetargets.INJECT)) {
+                    mixinRetargets.retarget(mod, key, targets, m, inj);
+                } else if (inj != null) {
+                    mixinRetargets.retargetOther(mod, key, targets, m, inj);
+                }
+                if (inj != null) {
+                    mixinPoints.pointsGone(mod, rc.name, key, targets, inj, m.desc);
+                }
+            }
+            return;
+        }
+        if (!reachesGame.contains(rc.name)) {
+            return;
+        }
+        for (GameDiff.RawMeth m : rc.methods.values()) {
+            if (!m.name.startsWith("<") && (m.flags & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0) {
+                overrides.override(mod, rc, m);
             }
         }
     }
@@ -2879,16 +3298,29 @@ public final class JarPort {
         try {
             return rewrite(mod, bytes);
         } catch (RuntimeException failed) {
-            List<Overrides.Bridge> own = mod.bridges.get(new ClassReader(bytes).getClassName());
+            String clsName = new ClassReader(bytes).getClassName();
+            List<Overrides.Bridge> own = mod.bridges.get(clsName);
             if (own == null || own.stream().noneMatch(br -> br.via() != null)) {
                 throw failed;
             }
             for (Overrides.Bridge br : own) {
                 if (br.via() != null) {
-                    mod.unlinked.add("override not moved to the game's new parameter types: " + Exposure.dotted(new ClassReader(bytes).getClassName()) + "." + br.target() + br.targetDesc() + " (" + failed.getClass().getSimpleName() + ")");
+                    mod.unlinked.add("override not moved to the game's new parameter types: " + Exposure.dotted(clsName) + "." + br.target() + br.targetDesc() + " (" + failed.getClass().getSimpleName() + ")");
                 }
             }
-            own.removeIf(br -> br.via() != null);
+            if (mod.baseMod != null) {
+                Map<String, List<Overrides.Bridge>> copy = new HashMap<>(mod.bridges);
+                List<Overrides.Bridge> filtered = new ArrayList<>(own);
+                filtered.removeIf(br -> br.via() != null);
+                copy.put(clsName, filtered);
+                mod.bridges = copy;
+                if (mod.droppedBridges == null) {
+                    mod.droppedBridges = new ArrayList<>();
+                }
+                mod.droppedBridges.add(clsName);
+            } else {
+                own.removeIf(br -> br.via() != null);
+            }
             return rewrite(mod, bytes);
         }
     }
@@ -3229,25 +3661,45 @@ public final class JarPort {
         }
     }
 
-    GameCode newCode, oldCode; // read when an injection point is first checked; tests set them
+    volatile GameCode newCode, oldCode; // read when an injection point is first checked; tests set them
 
     String origin; // the release the whole port started from: the data pass judges the mod's data ids against it, and with portTo it decides the nested jars carried
     String dataOrigin; // the release the mod's data was written for when not origin (--data-from)
     DataIds.Step dataStep; // the data pass of this step: made on first use; tests set it
-    boolean codeTried;
+    volatile boolean newCodeTried, oldCodeTried;
+    final Object codeLock = new Object();
 
     GameCode code(GameDiff.Snap s) {
-        if (!codeTried && newCode == null && oldCode == null) {
-            codeTried = true;
-            try {
-                newCode = GameCode.of(b.version);
-                oldCode = GameCode.of(a.version);
-            } catch (Exception unreadable) {
-                newCode = null;
-                oldCode = null;
-            }
+        boolean wantNew = s == b;
+        GameCode cached = wantNew ? newCode : oldCode;
+        if (cached != null) {
+            return cached;
         }
-        return s == b ? newCode : oldCode;
+        if (wantNew ? newCodeTried : oldCodeTried) {
+            return null;
+        }
+        synchronized (codeLock) {
+            if (wantNew) {
+                if (newCode == null && !newCodeTried && (oldCode == null || oldCodeTried)) {
+                    newCodeTried = true;
+                    try {
+                        newCode = GameCode.of(b.version);
+                    } catch (Exception unreadable) {
+                        newCode = null;
+                    }
+                }
+                return newCode;
+            }
+            if (oldCode == null && !oldCodeTried && (newCode == null || newCodeTried)) {
+                oldCodeTried = true;
+                try {
+                    oldCode = GameCode.of(a.version);
+                } catch (Exception unreadable) {
+                    oldCode = null;
+                }
+            }
+            return oldCode;
+        }
     }
 
     final Retype retype = new Retype(this);
@@ -3280,7 +3732,8 @@ public final class JarPort {
             }
             if (end > at + 1) {
                 String t = desc.substring(at + 1, end);
-                if (a.classes.containsKey(t) && !b.classes.containsKey(cls(t)) && links.provided(t) == null) {
+                boolean gone = routesDropped == 0 ? goneInA().contains(t) : (a.classes.containsKey(t) && !b.classes.containsKey(cls(t)));
+                if (gone && links.provided(t) == null) {
                     mod.unlinked.add("class gone: " + Exposure.dotted(t) + " (in " + where + ")");
                 }
             }

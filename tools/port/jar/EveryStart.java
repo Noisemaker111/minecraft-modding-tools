@@ -67,17 +67,21 @@ final class EveryStart {
                 // the loader refuses it too
             }
         }
-        for (var e : mod.bytes.entrySet()) {
-            boolean[] marked = {false};
-            new ClassReader(e.getValue()).accept(new ClassVisitor(Opcodes.ASM9) {
-                @Override
-                public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
-                    marked[0] |= MOD_ANNOTATIONS.contains(desc);
-                    return null;
+        if (mod.modAnnotatedReady) {
+            out.addAll(mod.modAnnotated);
+        } else {
+            for (var e : mod.bytes.entrySet()) {
+                boolean[] marked = {false};
+                new ClassReader(e.getValue()).accept(new ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+                        marked[0] |= MOD_ANNOTATIONS.contains(desc);
+                        return null;
+                    }
+                }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                if (marked[0]) {
+                    out.add(e.getKey());
                 }
-            }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-            if (marked[0]) {
-                out.add(e.getKey());
             }
         }
         return out;

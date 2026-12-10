@@ -140,12 +140,12 @@ final class Overrides {
      */
     private static final byte[] LAMBDA_METAFACTORY = "java/lang/invoke/LambdaMetafactory".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
 
-    void lambdas(JarPort.Mod mod, GameDiff.RawCls rc) {
-        byte[] bytes = mod.bytes.get(rc.name);
+    /** Pure bytecode scan of a class's LambdaMetafactory invokedynamics (safe to run in parallel). */
+    static List<Object[]> scanLambdas(byte[] bytes) {
         if (bytes == null || (new ClassReader(bytes).readShort(6) & 0xFFFF) < Opcodes.V1_8 || JarEntries.indexOf(bytes, LAMBDA_METAFACTORY) < 0) {
-            return;
+            return List.of();
         }
-        List<Object[]> made = new ArrayList<>(); // {interface, method, sam descriptor, impl handle, captured descriptor}
+        List<Object[]> made = new ArrayList<>(); // {interface, method, sam descriptor, impl handle, captured descriptor, made2 descriptor}
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
@@ -160,6 +160,17 @@ final class Overrides {
                 };
             }
         }, ClassReader.SKIP_DEBUG);
+        return made;
+    }
+
+    void lambdas(JarPort.Mod mod, GameDiff.RawCls rc) {
+        applyLambdas(mod, rc, scanLambdas(mod.bytes.get(rc.name)));
+    }
+
+    void applyLambdas(JarPort.Mod mod, GameDiff.RawCls rc, List<Object[]> made) {
+        if (made.isEmpty()) {
+            return;
+        }
         for (Object[] l : made) {
             String iface = (String) l[0], name = (String) l[1], sam = (String) l[2], captured = (String) l[4];
             Handle impl = (Handle) l[3];
@@ -391,8 +402,8 @@ final class Overrides {
         return null;
     }
 
-    final Map<String, Optional<String[]>> takeovers = new HashMap<>();
-    final Map<String, Optional<String[]>> movedStatics = new HashMap<>(); // Sites.movedStatic: the same for every mod of the port
+    final Map<String, Optional<String[]>> takeovers = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<String, Optional<String[]>> movedStatics = new java.util.concurrent.ConcurrentHashMap<>(); // Sites.movedStatic: the same for every mod of the port
 
     /**
      * {name, desc} (old names) of the method the game's own subclasses of k overrode in the old release and no longer do
@@ -611,7 +622,7 @@ final class Overrides {
     /** An old parameter no new one gives, given what the new release's own accessor for its type returns (supplier). */
     static final int SUPPLIED = -4;
 
-    final Map<String, Optional<String[]>> suppliers = new HashMap<>();
+    final Map<String, Optional<String[]>> suppliers = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * {owner, name, desc} (new names) of the one public static method of the new release's game classes that takes
@@ -625,7 +636,7 @@ final class Overrides {
         }
         return suppliers.computeIfAbsent(t.getDescriptor(), d -> {
             String[] found = null;
-            for (GameDiff.Cls c : port.b.classes.values()) {
+            for (GameDiff.Cls c : port.b.classes.own()) {
                 if (c.loader || c.library || (c.flags & Opcodes.ACC_PUBLIC) == 0) {
                     continue;
                 }
@@ -639,7 +650,8 @@ final class Overrides {
                 }
             }
             String old = "()" + port.oldDesc(d);
-            for (GameDiff.Cls c : found == null ? List.<GameDiff.Cls>of() : port.a.classes.values()) {
+            Collection<GameDiff.Cls> aScan = found == null ? List.of() : port.a.classes.own(d.substring(1, d.length() - 1)) ? port.a.classes.own() : port.a.classes.values();
+            for (GameDiff.Cls c : aScan) {
                 for (GameDiff.Meth m : c.methods.values()) {
                     if ((m.flags & Opcodes.ACC_STATIC) != 0 && m.desc.equals(old)) {
                         return Optional.empty();
