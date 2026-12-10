@@ -15,9 +15,24 @@ Recording, so no one edits those files by hand:
 - `python bench/measures.py table [IDS] [--area AREA] [--step N]` prints the standard Markdown table for a PR body or report.
 - `python bench/measures.py check` validates the roadmap and the measures.
 
-The porting scoreboard:
+## Porting loop
 
-- `bun bench/exposure-ab.ts --base origin/main --pairs fabric:1.21.1:1.21.2,neoforge:1.21.1:1.21.2 [--mods SLUG,...] [--type TEXT] [--json]` runs `bench/exposure.py jars` on a temporary detached worktree for `--base` and on HEAD (or diffs two saved `jars` JSONs with `--before FILE --after FILE`), printing a per-pair A/B table of linking mods, data-clean counts, broken-ref deltas, newly linked mods, regressed mods (exiting 1 on regressions), and top unblocked/remaining blockers. `bun test bench/exposure-ab.test.ts` checks it.
+1. Pick a blocker and the affected slugs from `bun bench/inspect-port.ts receipt JARS.json --blocker send`. Paste its
+   full member ref into `bun bench/inspect-port.ts member 'call: net.minecraft.server.network.ServerGamePacketListenerImpl.send(Lnet/minecraft/network/protocol/Packet;)V' --loader fabric --from 1.20.1 --to 1.20.2`.
+   Add `--bytecode` for the body, or use `class OWNER` for all declarations. `--route MAP.json` pins loader builds from the
+   route printed by `jars`. For a missing named game jar, use `java tools/GamePrep.java named VERSION` to populate MMT's cache.
+   Access flags are the jar's declarations before the loader applies access transformers or wideners.
+2. Change the general engine rule or add a [stand-in](../knowledge/standins/README.md) using the two releases' own APIs.
+3. Run `bun bench/exposure-ab.ts --base BASE_SHA --pairs fabric:1.20.1:1.20.2 --mods SLUGS --out .runs/ab.json`.
+   Pin the base and affected slugs. Use `--before BEFORE.json --after AFTER.json` to compare saved `jars` results.
+4. Run `./mmt start-check --pack PORTED_PACK --minecraft 1.20.2 --loader fabric --side both --jars PORTED_MOD.jar --json`.
+   Include the dependencies in the pack. Read the printed receipt path with `bun bench/inspect-port.ts receipt .runs/ab.json START_RECEIPT.json`.
+
+All inspector subcommands accept `--json`. A/B saves blocker counts. Add `--before-jars BEFORE.json --after-jars AFTER.json`
+to the receipt command for the exact impacted slugs. A/B exits 1 on regressions.
+
+Other port checks:
+
 - `python bench/exposure.py compare BEFORE.json AFTER.json` diffs two `all` tables, two `jars` summaries, or two `load`/`start-check` summaries.
 - `python bench/port_board.py` ports every pinned mod in `bench/port-cases.json` from a clean checkout with `mmt port --fix`, and shows each against what is recorded and against the last run, then the errors still left grouped by the game update that caused them. `--only ID`, `--changed` (only the cases a rule this branch changed crosses: the local check before merge), `--list`, `--record`, and `--mmt PATH` to test another worktree's mmt. Clones and results live in `.runs/port-board/`.
 - In the cloud, one runner per case: `tools/cloud-run ports [-f cases=ID,ID]` (`.github/workflows/cloud-ports.yml`).
