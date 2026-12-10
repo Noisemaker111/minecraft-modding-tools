@@ -135,6 +135,40 @@ final class Copier {
         return (moved[2].equals(mapped) || port.links.widens(mapped, moved[2])) && Exposure.declaring(port.b, moved[0], 'm', moved[1], moved[2]) != null;
     }
 
+    /**
+     * On a port forward, whether the newer release still has a's method owner.name+desc in another shape: a method of the
+     * same name and parameters (its result changed: 1.21.6's drawString returns nothing), or the one the route moves it to
+     * whatever its types. That is the game's own method now, which the game runs and the port answers (a voided call, a
+     * converted result, a rule); a copy of the older code would fork the mod off it.
+     */
+    boolean replaced(String owner, String name, String desc) {
+        String mapped = port.desc(desc);
+        String params = mapped.substring(0, mapped.indexOf(')') + 1);
+        String[] moved = port.route.method(owner, name, desc);
+        boolean routed = !moved[0].equals(port.cls(owner)) || !moved[1].equals(name) || !moved[2].equals(mapped);
+        if (routed && Exposure.declaring(port.b, moved[0], 'm', moved[1], moved[2]) != null) {
+            return true;
+        }
+        Deque<String> todo = new ArrayDeque<>(List.of(moved[0]));
+        Set<String> seen = new HashSet<>();
+        while (!todo.isEmpty()) {
+            GameDiff.Cls c = port.b.classes.get(todo.pop());
+            if (c == null || !seen.add(c.name)) {
+                continue;
+            }
+            for (GameDiff.Meth m : c.methods.values()) {
+                if (m.name.equals(moved[1]) && m.desc.startsWith(params)) {
+                    return true;
+                }
+            }
+            if (c.sup != null) {
+                todo.push(c.sup);
+            }
+            todo.addAll(c.ifaces);
+        }
+        return false;
+    }
+
     /** Whether b has a's field owner.name with the type it had (carried into b's names), under its name or where the route moves it. */
     boolean fieldInB(String owner, String name, String desc) {
         String now = port.desc(desc);
@@ -208,8 +242,8 @@ final class Copier {
     }
 
     /**
-     * Whether a's method decl.name+desc (a's names) can be copied: it has code, no other class of a's overrides it, its
-     * receiver's class is in b, and every class, field and method it uses is in b, is answered by the port (a route,
+     * Whether a's method decl.name+desc (a's names) can be copied: it has code, no other class of a's overrides it, on a
+     * port forward the newer release has not replaced it (replaced), its receiver's class is in b, and every class, field and method it uses is in b, is answered by the port (a route,
      * rule or stand-in, which ports the copy as the jar's code), or is another method of a that can be copied. Each
      * copyable method gets its copy's place in copies.
      */
@@ -222,7 +256,7 @@ final class Copier {
             return false;
         }
         GameCode code = code();
-        if (code == null || overriddenInGame(decl, name, desc)) {
+        if (code == null || overriddenInGame(decl, name, desc) || only != null && replaced(decl, name, desc)) {
             refused.add(key);
             return false;
         }

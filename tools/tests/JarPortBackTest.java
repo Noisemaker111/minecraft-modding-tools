@@ -57,6 +57,9 @@ final class JarPortBackTest {
             public int value() {
                 return text.length();
             }
+            public int scaled(String by) {
+                return text.length() * by.length();
+            }
         }
         """;
 
@@ -119,7 +122,10 @@ final class JarPortBackTest {
         GameDiff.Snap b = GameDiff.read("1.0", new ArrayList<>(older.values()), null, null);
         b.loaderVersion = "1.0.1";
         Path map = scratch.resolve("route.json");
-        Files.writeString(map, "{}");
+        // A route to a method the older release has whose parameters the call's do not fit links nothing: twice() is still copied.
+        Files.writeString(map, """
+            {"methods": [{"owner": "net.minecraft.c5.Loc", "from": "twice", "desc": "()I", "to": "scaled", "newDesc": "(Ljava/lang/String;)I"}]}
+            """);
         JarPort port = new JarPort(a, b, map);
         port.oldCode = new GameCode(newer::get, null, newer);
         port.newCode = new GameCode(older::get, null, older);
