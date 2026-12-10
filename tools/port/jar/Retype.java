@@ -41,7 +41,7 @@ final class Retype {
         this.keyLocks = new java.util.concurrent.ConcurrentHashMap<>();
         this.poolLock = new Object();
         this.pool = new HashMap<>();
-        this.pooledPairs = new HashSet<>();
+        this.pooledPairs = java.util.concurrent.ConcurrentHashMap.newKeySet();
         this.followed = new java.util.concurrent.ConcurrentHashMap<>();
         this.bodies = Collections.synchronizedMap(new LinkedHashMap<>(256, 0.75f, true) {
             @Override
@@ -78,7 +78,10 @@ final class Retype {
      * owner, name and desc.
      */
     String[][] conversions(String owner, String name, String desc, String[] moved, int[] paired) {
-        if (!filling && shared != null && port.routesDropped == 0) {
+        if (filling) {
+            return computeConversions(owner, name, desc, moved, paired);
+        }
+        if (shared != null && port.routesDropped == 0) {
             String key = owner + "." + name + desc + "->" + moved[0] + "." + moved[1] + moved[2] + Arrays.toString(paired);
             String[][] cached = shared.conversionsCache.get(key);
             if (cached != null) {
@@ -99,7 +102,7 @@ final class Retype {
             }
             return computed;
         }
-        return computeConversions(owner, name, desc, moved, paired);
+        return new Retype(this).computeConversions(owner, name, desc, moved, paired);
     }
 
     private static String[][] cloneConversions(String[][] src) {
@@ -222,26 +225,32 @@ final class Retype {
      */
     String pooled(String got, String had) {
         String key = got + ">" + had;
-        String best;
-        synchronized (poolLock) {
-            if (pooledPairs.add(key)) {
-                filling = true;
-                try {
-                    for (var e : port.route.methods.entrySet()) {
-                        String k = e.getKey();
-                        int dot = k.lastIndexOf('.', k.indexOf('('));
-                        String owner = k.substring(0, dot), rest = k.substring(dot + 1), name = rest.substring(0, rest.indexOf('(')), desc = rest.substring(name.length());
-                        String[] moved = port.route.method(owner, name, desc);
-                        if (!port.a.classes.containsKey(owner) || !port.desc(desc).contains(had) || !moved[2].contains(got) || moved[2].equals(port.desc(desc))) {
-                            continue;
+        if (!pooledPairs.contains(key)) {
+            Object plock = keyLocks.computeIfAbsent("p:" + key, k -> new Object());
+            synchronized (plock) {
+                if (!pooledPairs.contains(key)) {
+                    filling = true;
+                    try {
+                        for (var e : port.route.methods.entrySet()) {
+                            String k = e.getKey();
+                            int dot = k.lastIndexOf('.', k.indexOf('('));
+                            String owner = k.substring(0, dot), rest = k.substring(dot + 1), name = rest.substring(0, rest.indexOf('(')), desc = rest.substring(name.length());
+                            String[] moved = port.route.method(owner, name, desc);
+                            if (!port.a.classes.containsKey(owner) || !port.desc(desc).contains(had) || !moved[2].contains(got) || moved[2].equals(port.desc(desc))) {
+                                continue;
+                            }
+                            Type[] was = Type.getArgumentTypes(desc), now = Type.getArgumentTypes(moved[2]);
+                            conversions(owner, name, desc, moved, Overrides.pair(now, Arrays.stream(was).map(t -> Type.getType(port.desc(t.getDescriptor()))).toArray(Type[]::new)));
                         }
-                        Type[] was = Type.getArgumentTypes(desc), now = Type.getArgumentTypes(moved[2]);
-                        conversions(owner, name, desc, moved, Overrides.pair(now, Arrays.stream(was).map(t -> Type.getType(port.desc(t.getDescriptor()))).toArray(Type[]::new)));
+                    } finally {
+                        filling = false;
                     }
-                } finally {
-                    filling = false;
+                    pooledPairs.add(key);
                 }
             }
+        }
+        String best;
+        synchronized (poolLock) {
             best = agreed(pool.getOrDefault(key, Map.of()));
         }
         return best != null && stepsLink("0 " + best) ? best : null;
@@ -497,7 +506,7 @@ final class Retype {
             }
             return cached.isEmpty() ? null : cached.split(" ");
         }
-        String r = followed(owner, name, desc, i, 0);
+        String r = new Retype(this).followed(owner, name, desc, i, 0);
         return r.isEmpty() || r.equals(CONFLICT) || !stepsLink(r) ? null : r.split(" ");
     }
 
