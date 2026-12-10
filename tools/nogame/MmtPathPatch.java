@@ -8,9 +8,12 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * Run once on each Java a walled start uses: writes that Java's own classes with three small changes, so that two of
- * its lookups go on where a folder above may not be read (MmtListed and MmtFileSystem say which and why).
+ * Run once on each Java a walled start uses: writes that Java's own classes with five small changes, so that two of
+ * its lookups go on where a folder above may not be read, and its access check gives Windows' own answer (MmtListed,
+ * MmtFileSystem and MmtAccess say which and why).
  * - sun.nio.fs.WindowsLinkSupport: its one call of WindowsNativeDispatcher.FindFirstFile goes to MmtListed.
+ * - sun.nio.fs.WindowsFileSystemProvider: its one call of its own hasDesiredAccess goes to MmtAccess.
+ * - sun.nio.fs.WindowsFileStore: its one call of WindowsNativeDispatcher.GetVolumeInformation goes to MmtAccess.
  * - java.io.DefaultFileSystem: the file system it makes is MmtFileSystem.
  * - java.io.WinNTFileSystem: no longer final, so MmtFileSystem can extend it.
  * Only constant pools and one flag change: a class name is added and a reference moved to it. Written for Java 8, the
@@ -95,6 +98,8 @@ public final class MmtPathPatch {
     public static void main(String[] args) throws Exception {
         File out = new File(args[0]);
         write(out, "sun/nio/fs/WindowsLinkSupport", call(read("sun/nio/fs/WindowsLinkSupport"), "sun/nio/fs/WindowsNativeDispatcher", "FindFirstFile", "sun/nio/fs/MmtListed"));
+        write(out, "sun/nio/fs/WindowsFileSystemProvider", call(read("sun/nio/fs/WindowsFileSystemProvider"), "sun/nio/fs/WindowsFileSystemProvider", "hasDesiredAccess", "sun/nio/fs/MmtAccess"));
+        write(out, "sun/nio/fs/WindowsFileStore", call(read("sun/nio/fs/WindowsFileStore"), "sun/nio/fs/WindowsNativeDispatcher", "GetVolumeInformation", "sun/nio/fs/MmtAccess"));
         if (args.length > 1 && args[1].equals("files")) {
             write(out, "java/io/DefaultFileSystem", named(read("java/io/DefaultFileSystem"), "java/io/WinNTFileSystem", "java/io/MmtFileSystem"));
             write(out, "java/io/WinNTFileSystem", open(read("java/io/WinNTFileSystem")));

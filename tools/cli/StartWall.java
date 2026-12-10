@@ -53,12 +53,14 @@ final class StartWall {
         return walled;
     }
 
-    static final List<String> PATHS = List.of("tools/nogame/MmtPathPatch.java", "tools/nogame/sun/nio/fs/MmtListed.java", "tools/nogame/java/io/MmtFileSystem.java");
+    static final List<String> PATHS = List.of("tools/nogame/MmtPathPatch.java", "tools/nogame/sun/nio/fs/MmtListed.java", "tools/nogame/java/io/MmtFileSystem.java",
+        "tools/nogame/sun/nio/fs/MmtAccess.java");
 
     /**
-     * The options that let one Java tell a file's real path and make a temporary file behind the wall, which may read
-     * no folder above its own (MmtListed and MmtFileSystem under tools/nogame say why): that Java's own classes with a
-     * reference moved (MmtPathPatch), and the two classes they are moved to, put into java.base. Built once per Java
+     * The options that let one Java tell a file's real path, make a temporary file and tell whether it may write a file
+     * behind the wall, which may read no folder above its own and runs at low integrity (MmtListed, MmtFileSystem and
+     * MmtAccess under tools/nogame say why): that Java's own classes with a reference moved (MmtPathPatch), and the
+     * classes they are moved to, put into java.base. Built once per Java
      * and content of the sources, by that Java's own compiler: the classes it changes are its own.
      */
     static List<String> paths(Path harness, Path cache, Path java) throws Exception {
@@ -87,6 +89,7 @@ final class StartWall {
                 List<String> compile = new ArrayList<>(List.of(javac.toString(), "-nowarn", "-encoding", "UTF-8", "-d", classes.toString()));
                 compile.addAll(feature > 8 ? List.of("--patch-module", "java.base=" + classes + ";" + harness.resolve("tools/nogame")) : List.of("-XDignore.symbol.file"));
                 compile.add(harness.resolve(PATHS.get(1)).toString());
+                compile.add(harness.resolve(PATHS.get(3)).toString());
                 if (feature > 8) compile.add(harness.resolve(PATHS.get(2)).toString());
                 said(compile.toArray(String[]::new));
                 Path built = work.resolve("mmt-paths.jar");
