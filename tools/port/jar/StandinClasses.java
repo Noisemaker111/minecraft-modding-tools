@@ -782,14 +782,15 @@ final class StandinClasses {
             return;
         }
         openFor(mod, used);
-        Set<String> types = standinTypes();
+        Map<String, String> comps = classToComponent();
         String home = standinHome(jarName, port.a.version, port.b.version);
         // Only this update's stand-ins move: an earlier port's, carried in the jar already, are the mod's own classes now.
         // A stand-in type goes where every jar's goes, so a mod's call and its nested library's declaration name one type.
         org.objectweb.asm.commons.Remapper move = new org.objectweb.asm.commons.Remapper(Opcodes.ASM9) {
             @Override
             public String map(String name) {
-                return types.contains(name) ? typesHome() + name.substring(STANDIN.length())
+                String comp = comps.get(name);
+                return comp != null ? typesHome(comp) + name.substring(STANDIN.length())
                     : standins.containsKey(name) ? home + name.substring(STANDIN.length()) : name;
             }
         };
@@ -799,8 +800,9 @@ final class StandinClasses {
             }
         }
         for (String name : used) {
-            if (types.contains(name)) {
-                typesUsed = true;
+            String comp = comps.get(name);
+            if (comp != null) {
+                usedComponents.add(comp);
                 continue;
             }
             entries.put(move.map(name) + ".class", relocate(standins.get(name), move));
@@ -818,16 +820,18 @@ final class StandinClasses {
         return STANDIN + "m" + Integer.toHexString((jarName + "|" + from + "-" + to).hashCode() & 0x7fffffff) + "/";
     }
 
-    boolean typesUsed; // a jar of the tree being ported uses a stand-in type: its outermost jar carries typesJar
+    /** The stand-in type component tags used by any jar of the tree being ported: its outermost jar carries one jar per component. */
+    final Set<String> usedComponents = new TreeSet<>();
 
     /**
      * This update's stand-ins for classes it dropped, which stand in for the class itself, with their nested classes and
      * every stand-in they use. Mods name these types in their own methods and fields, and so do the libraries nested in
-     * them, so all of them name one copy: a jar of its own (typesJar) the loader loads once, whichever mods carry it.
-     * Its contents are the same for every mod of the update, since the loader keeps one jar of that id: a class the
-     * newer game has and the older lacks by its own name is one, even where a mod's port routes it to another class
-     * (GuiGraphics, which the route maps to GuiComponent where PortVerifier.fitting keeps the route). A Fabric pack of
-     * ports that each carried only what their own route used ran the copy without GuiGraphics, and Puzzle failed.
+     * them, so all of them name one copy per connected component: a jar of its own (typesJar) the loader loads once,
+     * whichever mods carry it. Each component's contents are the same for every mod of the update, since the loader keeps
+     * one jar of that id: a class the newer game has and the older lacks by its own name is one, even where a mod's port
+     * routes it to another class (GuiGraphics, which the route maps to GuiComponent where PortVerifier.fitting keeps the
+     * route). Splitting into connected components keeps unrelated stand-in types out of mods that never touch them, so
+     * adding a stand-in type (e.g. SavedData) never poisons multi-hop ports of mods using only another type (e.g. ClickEvent).
      */
     Set<String> standinTypes() {
         if (types == null) {
@@ -864,44 +868,121 @@ final class StandinClasses {
     }
 
     Set<String> types;
+    Map<String, Set<String>> components;
+    Map<String, String> classComponents;
 
-    /** The package of this update's stand-in types, the same in every jar (only its jar of types holds it). */
-    String typesHome() {
-        return STANDIN + "u" + typesTag() + "/";
+    /** Partitions standinTypes() into undirected connected components (nesting + bytecode references), keyed by deterministic hex tag. */
+    Map<String, Set<String>> typeComponents() {
+        if (components == null) {
+            Set<String> all = standinTypes();
+            Map<String, Set<String>> adj = new LinkedHashMap<>();
+            for (String name : all) {
+                adj.put(name, new LinkedHashSet<>());
+            }
+            Pattern ref = Pattern.compile(Pattern.quote(STANDIN) + "[\\w/$]+");
+            for (String name : all) {
+                if (name.contains("$")) {
+                    String outer = name.substring(0, name.indexOf('$'));
+                    if (all.contains(outer)) {
+                        adj.get(name).add(outer);
+                        adj.get(outer).add(name);
+                    }
+                }
+                Matcher m = ref.matcher(new String(standins.get(name), StandardCharsets.ISO_8859_1));
+                while (m.find()) {
+                    String g = m.group();
+                    for (String other : all) {
+                        if (other.equals(g) || other.startsWith(g + "$")) {
+                            adj.get(name).add(other);
+                            adj.get(other).add(name);
+                        }
+                    }
+                }
+            }
+            components = new LinkedHashMap<>();
+            classComponents = new HashMap<>();
+            Set<String> visited = new HashSet<>();
+            for (String start : all) {
+                if (!visited.add(start)) {
+                    continue;
+                }
+                Set<String> members = new TreeSet<>();
+                Deque<String> queue = new ArrayDeque<>();
+                queue.add(start);
+                while (!queue.isEmpty()) {
+                    String cur = queue.poll();
+                    members.add(cur);
+                    for (String next : adj.get(cur)) {
+                        if (visited.add(next)) {
+                            queue.add(next);
+                        }
+                    }
+                }
+                String tag = componentTag(members);
+                components.put(tag, members);
+                for (String member : members) {
+                    classComponents.put(member, tag);
+                }
+            }
+        }
+        return components;
     }
 
-    String typesTag() {
-        return Integer.toHexString((port.a.version + "-" + port.b.version).hashCode() & 0x7fffffff);
+    Map<String, String> classToComponent() {
+        typeComponents();
+        return classComponents;
+    }
+
+    /** Deterministic 12-hex-char tag for one stand-in type component of this update. */
+    String componentTag(Set<String> members) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            md.update((port.a.version + "-" + port.b.version).getBytes(StandardCharsets.UTF_8));
+            for (String member : members) {
+                md.update((byte) 0);
+                md.update(member.getBytes(StandardCharsets.UTF_8));
+            }
+            return HexFormat.of().formatHex(md.digest()).substring(0, 12);
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** The package of one stand-in type component, the same in every jar (only its own component jar holds it). */
+    String typesHome(String comp) {
+        return STANDIN + "u" + comp + "/";
     }
 
     /**
-     * Nests the update's jar of stand-in types in the outermost jar, as the loader's jar-in-jar does for any library
+     * Nests one stand-in type component jar in the outermost jar, as the loader's jar-in-jar does for any library
      * (META-INF/jarjar/ and its metadata.json on NeoForge, META-INF/jars/ and fabric.mod.json's "jars" on Fabric): the
-     * loader loads one copy of a nested library however many mods carry it, so the types are one module on NeoForge
-     * and one class each on Fabric. Returns where the jar goes; the metadata is written into entries.
+     * loader loads one copy of a nested library however many mods carry it, so each component is one module on NeoForge
+     * and one mod on Fabric. Returns where the jar goes; the metadata is written into entries.
      */
-    String carryTypes(Map<String, byte[]> entries, boolean fabric) {
-        String path = (fabric ? "META-INF/jars/" : "META-INF/jarjar/") + "mmt-standin-types-" + typesTag() + ".jar";
-        JarEntries.listNested(entries, fabric, path, "mmt.standin", "types-" + typesTag(), "1");
+    String carryTypes(Map<String, byte[]> entries, boolean fabric, String comp) {
+        String path = (fabric ? "META-INF/jars/" : "META-INF/jarjar/") + "mmt-standin-types-" + comp + ".jar";
+        JarEntries.listNested(entries, fabric, path, "mmt.standin", "types-" + comp, "1");
         return path;
     }
 
     /**
-     * The jar of this update's stand-in types: every one of them, so the copy the loader picks holds what each mod
-     * carrying it needs. A game library on NeoForge (loaded with the game, whose classes it uses), a mod on Fabric.
+     * One stand-in type component jar: every class of its connected component, so any two mods carrying it hold the exact
+     * same jar and agree on every class name. A game library on NeoForge (with an explicit Automatic-Module-Name so two
+     * component jars never collide on the same derived module name), a mod on Fabric.
      */
-    byte[] typesJar() throws IOException {
+    byte[] typesJar(String comp) throws IOException {
+        Set<String> members = typeComponents().get(comp);
         org.objectweb.asm.commons.Remapper move = new org.objectweb.asm.commons.Remapper(Opcodes.ASM9) {
             @Override
             public String map(String name) {
-                return standinTypes().contains(name) ? typesHome() + name.substring(STANDIN.length()) : name;
+                return members.contains(name) ? typesHome(comp) + name.substring(STANDIN.length()) : name;
             }
         };
         Map<String, byte[]> files = new LinkedHashMap<>();
-        files.put("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nFMLModType: GAMELIBRARY\n".getBytes(StandardCharsets.UTF_8));
-        files.put("fabric.mod.json", ("{\"schemaVersion\": 1, \"id\": \"mmt-standin-types-" + typesTag() + "\", \"version\": \"1\", \"name\": \"Stand-ins for "
+        files.put("META-INF/MANIFEST.MF", ("Manifest-Version: 1.0\nFMLModType: GAMELIBRARY\nAutomatic-Module-Name: mmt.standin.types.u" + comp + "\n").getBytes(StandardCharsets.UTF_8));
+        files.put("fabric.mod.json", ("{\"schemaVersion\": 1, \"id\": \"mmt-standin-types-" + comp + "\", \"version\": \"1\", \"name\": \"Stand-ins for "
             + port.a.version + " -> " + port.b.version + "\"}").getBytes(StandardCharsets.UTF_8));
-        for (String name : standinTypes()) {
+        for (String name : members) {
             files.put(move.map(name) + ".class", relocate(standins.get(name), move));
         }
         return JarEntries.zip(files);
