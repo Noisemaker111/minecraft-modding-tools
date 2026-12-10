@@ -281,8 +281,8 @@ export const CHECKS: Record<string, Check> = {
   },
   "bun-tests": {
     jar: false,
-    // Every TypeScript file (bench/ and tools/cloud-run.ts) plus the workflows and local actions bench/smallest-first.test.ts checks.
-    reads: (changed) => changed.filter((f) => f.endsWith(".ts") || f.startsWith(".github/workflows/") || f.startsWith(".github/actions/")),
+    // TypeScript, the launchers bench/dev.test.ts drives, and the CI files bench/smallest-first.test.ts checks.
+    reads: (changed) => changed.filter((f) => f === "mmt" || f === "mmt.cmd" || f.endsWith(".ts") || f.startsWith(".github/workflows/") || f.startsWith(".github/actions/")),
     steps: async () => [{ argv: [process.execPath, "test", ...walk("bench", (p) => p.endsWith(".test.ts")).map((p) => "./" + p)] }],
   },
   copies: {

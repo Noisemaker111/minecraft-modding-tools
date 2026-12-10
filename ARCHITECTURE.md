@@ -22,12 +22,13 @@ size: there is no line limit anywhere.
 | A self-test suite | a class in `tools/tests/` and one line in `Installation.SUITES` | the package ships each suite and every file it names |
 | A porter test | `tools/tests/JarPort*Test.java` (or `Game*`, `ModNames*`, `SourceAnswers*`) | `bench/run-tests.ts` finds them by name |
 | A scoreboard number or table | the module for it in `bench/portboard/` (`board`, `anyversion`, `gameload`, …) | `bench/exposure.py` holds only the commands |
+| A source checkout developer command | `bench/dev.ts` for routing and short flags, with the work in the tool it calls | `mmt` and `mmt.cmd` dispatch `dev` to Bun before starting Java |
 | An offline check | `bench/test_*.py` or `bench/*.test.ts`, or an entry in `bench/run-tests.ts` | a run picks each test when it or a file it reads changed |
 
 ## The porter: `tools/port`
 
-Start with `bun bench/inspect-port.ts` for blocker refs, declaring owners, signatures, bytecode and receipt logs. Pass the
-GameDiff map with `--route` to use its loader builds. Use `bun bench/exposure-ab.ts` to prove a change on a pinned pair
+Start with `./mmt dev inspect` for blocker refs, declaring owners, signatures, bytecode and receipt logs. Pass the
+GameDiff map with `--route` to use its loader builds. Use `./mmt dev ab` to prove a change on a pinned pair
 and mod set. The [porting loop](bench/README.md#porting-loop) has the commands.
 
 Everything under `tools/port` is one program, compiled together. Two functions list it, and nothing else may:
@@ -48,7 +49,7 @@ kind of thing (`final class MixinPoints { final JarPort port; … }`), and the h
 
 ## What keeps it this way
 
-`bun bench/run-tests.ts` (what CI runs) fails with what to do instead when:
+`./mmt dev test` runs `bench/run-tests.ts`, the same runner as CI. It fails with what to do instead when:
 
 - code is copied: `bench/copies.ts` scans Java and Python with Bun (zero npm/Node dependency) and fails on a file with more copied lines than `bench/copies.json` records. Merging a copy lowers the record.
 - a second list of the porter's sources appears: `bench/test_architecture.py`.

@@ -1,7 +1,18 @@
 #!/bin/sh
-# POSIX launcher: orchestration lives in Java, independent of the calling shell.
+# POSIX launcher: dispatch repo dev commands, otherwise hand off to the Java CLI.
 set -eu
 mmt_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "${1:-}" = dev ]; then
+    if [ ! -f "$mmt_dir/bench/dev.ts" ]; then
+        echo "mmt dev is source-checkout-only. Run it from the Minecraft Modding Tools repository." >&2
+        exit 2
+    fi
+    if ! command -v bun >/dev/null 2>&1; then
+        echo "mmt dev requires Bun. Install it from https://bun.sh and add it to PATH." >&2
+        exit 2
+    fi
+    exec bun "$mmt_dir/bench/dev.ts" "$@"
+fi
 mmt_java=java
 if [ -n "${JAVA_HOME:-}" ] && { [ -f "$mmt_dir/mmt.jar" ] && [ -x "$JAVA_HOME/bin/java" ] || [ -x "$JAVA_HOME/bin/javac" ]; }; then
     mmt_java="$JAVA_HOME/bin/java"
