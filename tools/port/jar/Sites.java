@@ -302,6 +302,13 @@ final class Sites extends MethodVisitor {
                 return;
             }
         }
+        if (t != null && superCall && name.equals("<init>") && line.stream().anyMatch(port.standIn.answers::containsKey)
+            && ruleAnswers.made(port.standIn.answers, owner, decl.owner(), desc)) {
+            // new X(...) a stand-in's init answers though the constructor links (1.21.1's new Item.Properties(), which
+            // 1.21.2's items need given their registry key); a super(...) call has no new to answer.
+            mod.change("constructor answered by a stand-in");
+            return;
+        }
         if (t == null && moved != null) {
             List<String[]> now = new ArrayList<>();
             String[] m = port.route.method(decl.owner(), name, desc);
