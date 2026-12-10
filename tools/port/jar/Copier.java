@@ -122,15 +122,17 @@ final class Copier {
     }
 
     /**
-     * Whether b has a's method owner.name+desc: under its own name, or where the route moves it (a rename the port
-     * follows, which the copy would only shadow).
+     * Whether b has a's method owner.name+desc: under its own name, or where the route moves it with arguments the old
+     * call's still fit (a rename the port follows, as Linking.target does, which the copy would only shadow). A route to
+     * a method taking other types (1.21's enchant(Holder, int), 1.20.6's enchant(Enchantment, int)) links nothing.
      */
     boolean inB(String owner, String name, String desc) {
-        if (Exposure.declaring(port.b, port.cls(owner), 'm', name, port.desc(desc)) != null) {
+        String mapped = port.desc(desc);
+        if (Exposure.declaring(port.b, port.cls(owner), 'm', name, mapped) != null) {
             return true;
         }
         String[] moved = port.route.method(owner, name, desc);
-        return Exposure.declaring(port.b, moved[0], 'm', moved[1], moved[2]) != null;
+        return (moved[2].equals(mapped) || port.links.widens(mapped, moved[2])) && Exposure.declaring(port.b, moved[0], 'm', moved[1], moved[2]) != null;
     }
 
     /** Whether b has a's field owner.name with the type it had (carried into b's names), under its name or where the route moves it. */

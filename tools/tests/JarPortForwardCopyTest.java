@@ -9,7 +9,8 @@ import org.objectweb.asm.*;
  * 2.0 renamed breadth()), whose code uses only what 2.0 has: ported from 1.0 to 2.0, the jar carries copies of 1.0's own
  * code for them, the copy of renamedUse() ported through the route to call breadth(), and the ported mod runs on 2.0's
  * real classes (the JVM verifies every class it loads). Where the port has its own answer it keeps it: routed() follows
- * the route to measure(), ruled() a rule. What has no form on 2.0 stays a break: legacy() reads a field 2.0 dropped,
+ * the route to measure(), ruled() a rule; shifted(int), whose route goes to shift(String), which the old arguments do
+ * not fit, is copied too. What has no form on 2.0 stays a break: legacy() reads a field 2.0 dropped,
  * fresh() calls a constructor 2.0 dropped, Big.up() makes a super call, and spun() is overridden by the game's Big (a copy
  * of Box's code would answer for Big's wrongly). The game's classes are compiled here, in both releases, from source.
  */
@@ -49,6 +50,9 @@ final class JarPortForwardCopyTest {
             }
             public int routed() {
                 return size() + 1;
+            }
+            public int shifted(int n) {
+                return size() + n;
             }
             public int ruled() {
                 return size() + 40;
@@ -100,6 +104,9 @@ final class JarPortForwardCopyTest {
             public int measure() {
                 return size() + 1;
             }
+            public int shift(String n) {
+                return size() + n.length();
+            }
             public int ruledNew() {
                 return size() + 40;
             }
@@ -135,6 +142,9 @@ final class JarPortForwardCopyTest {
             public static int routed(Box box) {
                 return box.routed();
             }
+            public static int shifted(Box box) {
+                return box.shifted(3);
+            }
             public static int ruled(Box box) {
                 return box.ruled();
             }
@@ -165,7 +175,8 @@ final class JarPortForwardCopyTest {
         Path map = scratch.resolve("route.json");
         Files.writeString(map, """
             {"methods": [{"owner": "net.minecraft.c9.Box", "from": "routed", "desc": "()I", "to": "measure", "newDesc": "()I"},
-                         {"owner": "net.minecraft.c9.Box", "from": "width", "desc": "()I", "to": "breadth", "newDesc": "()I"}]}
+                         {"owner": "net.minecraft.c9.Box", "from": "width", "desc": "()I", "to": "breadth", "newDesc": "()I"},
+                         {"owner": "net.minecraft.c9.Box", "from": "shifted", "desc": "(I)I", "to": "shift", "newDesc": "(Ljava/lang/String;)I"}]}
             """);
         Path book = Files.createDirectories(scratch.resolve("kb")).resolve("fixes.json");
         Files.writeString(book, """
@@ -189,8 +200,8 @@ final class JarPortForwardCopyTest {
 
         List<String> copiedFor = Json.object(run.get("changed")).keySet().stream().filter(k -> k.startsWith("older game code copied for: ")).toList();
         JarPortTest.expect(copiedFor.equals(List.of("older game code copied for: [net.minecraft.c9.Box.doubled()I, net.minecraft.c9.Box.label()Ljava.lang.String;, "
-            + "net.minecraft.c9.Box.of(Ljava.lang.String;Ljava.lang.String;)Lnet.minecraft.c9.Box;, net.minecraft.c9.Box.renamedUse()I]")),
-            "copies only where the port has no answer of its own (routed() follows the route, ruled() the rule): " + copiedFor);
+            + "net.minecraft.c9.Box.of(Ljava.lang.String;Ljava.lang.String;)Lnet.minecraft.c9.Box;, net.minecraft.c9.Box.renamedUse()I, net.minecraft.c9.Box.shifted(I)I]")),
+            "copies only where the port has no answer of its own (routed() follows the route, ruled() the rule; shifted()'s route takes other types, so links nothing): " + copiedFor);
         List<String> carried = ported.keySet().stream().filter(n -> n.startsWith("mmt/standin/")).sorted().toList();
         String home = port.newerCode.copiedHome("forward.jar") + "net/minecraft/c9/Box.class";
         JarPortTest.expect(carried.equals(List.of(home)), "the copies are carried in one class under the jar's own package: " + carried);
@@ -227,11 +238,11 @@ final class JarPortForwardCopyTest {
             Object five = box.getConstructor(String.class).newInstance("abcde");
             trace = m.getMethod("doubled", box).invoke(null, five) + ";" + m.getMethod("make", String.class, String.class).invoke(null, "a", "b")
                 + ";" + m.getMethod("label", box).invoke(null, five) + ";" + m.getMethod("renamedUse", box).invoke(null, five)
-                + ";" + m.getMethod("routed", box).invoke(null, five) + ";" + m.getMethod("ruled", box).invoke(null, five);
+                + ";" + m.getMethod("routed", box).invoke(null, five) + ";" + m.getMethod("ruled", box).invoke(null, five) + ";" + m.getMethod("shifted", box).invoke(null, five);
         } catch (ReflectiveOperationException | LinkageError failed) {
             trace = "failed: " + (failed.getCause() == null ? failed : failed.getCause());
         }
-        JarPortTest.expect(trace.equals("10;a+b;#abcde!;4;6;45"),
+        JarPortTest.expect(trace.equals("10;a+b;#abcde!;4;6;45;8"),
             "the ported mod runs 1.0's code on 2.0: an instance method, a static one, a private call and a renamed call inside a copy: " + trace);
 
         // A jar that calls nothing 2.0 dropped is ported once and carries no copies.
