@@ -6,10 +6,11 @@
  * Run: bun test bench/run-tests.test.ts
  */
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { affected, CHECKS, changedFiles, commandsOnly, everything, execute, jarPortTests, java, namedPaths, QUICK, RUNNER, selfTestFromSource, suites } from "./run-tests.ts";
+import { affected, CHECKS, changedFiles, commandsOnly, everything, execute, jarPortTests, java, lanesOf, namedPaths, QUICK, runAll, RUNNER, runLanes,
+  selfTestFromSource, Slots, suites } from "./run-tests.ts";
 
 const names = Object.keys(CHECKS);
 const jarWide = names.filter((n) => CHECKS[n].jar && !CHECKS[n].reads);
@@ -149,6 +150,88 @@ test("a base that is not here gives no list (every check runs); one that is, the
     rmSync(repo, { recursive: true, force: true, maxRetries: 5 });
   }
 }, 30_000);
+
+/** The most intervals [start, end] that overlap at one instant. */
+function mostAtOnce(spans: [number, number][]): number {
+  const edges = spans.flatMap(([s, e]) => [[s, 1], [e, -1]] as [number, number][]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let now = 0;
+  let most = 0;
+  for (const [, d] of edges) most = Math.max(most, (now += d));
+  return most;
+}
+
+// Unbounded, a --all run started every check and every python test at once; on a 4-core Windows runner self-test's perf
+// suite passed its 120 s limit twice (run 48439566546). Each command now waits for one of the run's slots.
+test("a run with many checks never has more commands running than it has slots, python-style together steps too", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "run-tests-slots-"));
+  // Each command records when it was running, from inside the process, so a span is never wider than its slot.
+  const command = (id: string) => ({ argv: [process.execPath, "-e",
+    `const s = Date.now(); await Bun.sleep(250); require("fs").writeFileSync(${JSON.stringify(join(dir, id))}, s + " " + Date.now());`] });
+  const fake = Array.from({ length: 12 }, (_, i) => `slots-demo-${i}`);
+  for (const [i, n] of fake.entries()) {
+    const steps = i === 0 ? [{ together: Array.from({ length: 8 }, (_, j) => command(`together-${j}`)) }] : [command(`${n}-a`), command(`${n}-b`)];
+    CHECKS[n] = { jar: false, steps: async () => steps };
+  }
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const failed = await runAll(fake, everything(fake), false, 3);
+    expect(failed).toEqual([]);
+    const spans = readdirSync(dir).map((f) => readFileSync(join(dir, f), "utf8").split(" ").map(Number) as [number, number]);
+    expect(spans.length).toBe(8 + 11 * 2);
+    expect(mostAtOnce(spans)).toBe(3);
+  } finally {
+    console.log = log;
+    for (const n of fake) delete CHECKS[n];
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("the first slots go to the earliest lanes even when they ask a few awaits after later lanes", async () => {
+  // A Gradle lane awaits the wrapper before its first command, so it asks after the short lanes; it still starts first.
+  const slots = new Slots(2);
+  const started: number[] = [];
+  const lane = async (rank: number, ticks: number) => {
+    for (let i = 0; i < ticks; i++) await null;
+    await slots.run(rank, async () => {
+      started.push(rank);
+      await new Promise((done) => setImmediate(done));
+    });
+  };
+  await Promise.all([lane(0, 3), lane(1, 3), lane(4, 0), lane(5, 0), lane(6, 0)]);
+  expect(started.slice(0, 2)).toEqual([0, 1]);
+  expect(started).toEqual([0, 1, 4, 5, 6]);
+});
+
+test("before the Gradle wrapper is unpacked its leader's lane starts first and no other Gradle check starts before it ends", async () => {
+  const rest = ["self-test", "copies", "fast", "port-plan", "hidden-window", "fastlane-isolation", "python", "jar-port", "zip", "build-setup", "bun-tests"];
+  const { lanes, leader } = lanesOf(rest, false);
+  expect(leader).toBe("build-setup");
+  expect(lanes[0]).toEqual(["build-setup"]);
+  expect(lanes.find((l) => l.includes("fast"))).toEqual(["fast", "port-plan", "hidden-window"]);
+  expect(lanes.flat().sort()).toEqual([...rest].sort());
+  const slots = new Slots(2);
+  const events: string[] = [];
+  let running = 0;
+  let most = 0;
+  await runLanes(lanes, leader, (name, rank) => slots.run(rank, async () => {
+    most = Math.max(most, ++running);
+    events.push(`start ${name}`);
+    for (let i = 0; i < 5; i++) await null; // the work: other lanes get turns meanwhile
+    events.push(`end ${name}`);
+    running--;
+  }));
+  expect(most).toBe(2);
+  expect(events[0]).toBe("start build-setup");
+  const leaderDone = events.indexOf("end build-setup");
+  for (const n of ["fast", "port-plan", "hidden-window", "fastlane-isolation"]) expect(events.indexOf(`start ${n}`)).toBeGreaterThan(leaderDone);
+  expect(events.filter((e) => e.startsWith("start")).length).toBe(rest.length);
+  // Unpacked already: no leader, and the longest lane starts first: the Gradle checks, which run one after another.
+  const free = lanesOf(rest, true);
+  expect(free.leader).toBeUndefined();
+  expect(free.lanes[0]).toEqual(["fast", "port-plan", "hidden-window"]);
+  expect(free.lanes.at(-1)).toEqual(["zip"]);
+});
 
 // A failed check's block names its root cause first (mmt why, tools/cli/Why.java), above the raw end of its output, so
 // a 8 KB tail of Gradle or test chatter is not the first thing read; when why finds nothing or cannot run, the raw

@@ -28,6 +28,7 @@ public final class WhyTest {
         noiseIsNoError();
         jobsAreApart();
         readsFilesFoldersAndStandardInput();
+        githubRunThroughGh();
         System.out.println(count + " why checks passed: test FAIL, chained and thread-pool tracebacks, javac under Gradle, Caused by, Mixin, crash report, "
             + "##[error], last line, noise skipped");
     }
@@ -358,6 +359,74 @@ public final class WhyTest {
         check(verdicts.size() == 2, "one verdict per job: " + verdicts.size());
         says(verdicts.get(0), "8 more copied lines", "bench/copies.py");
         says(verdicts.get(1), "Timed out after 120 seconds", "self-test check");
+    }
+
+    /** A stand-in gh, a real process started as Why starts gh: it records the arguments it was handed, one file per call,
+     * and answers the jobs query and a job's log as gh does. */
+    static final String FAKE_GH = """
+        import java.nio.file.*;
+        import java.util.*;
+        public class FakeGh {
+            public static void main(String[] args) throws Exception {
+                Path calls = Path.of(System.getProperty("calls"));
+                Files.writeString(calls.resolve(System.nanoTime() + ".args"), String.join("\\u0000", args));
+                if (args[0].equals("api")) {
+                    System.out.println("111\\t1\\twindows\\tfailure");
+                    System.out.println("222\\t1\\tlinux\\tsuccess");
+                    System.out.println("333\\t2\\twindows\\ttimed_out");
+                    return;
+                }
+                String job = args[Arrays.asList(args).indexOf("--job") + 1];
+                String at = "\\t2026-12-10T00:33:05.9Z ";
+                System.out.println("windows\\tOffline checks" + at + "FAIL self-test (181 s): java -jar build/distributions/mmt.jar self-test --root .");
+                System.out.println("windows\\tOffline checks" + at + "Timed out after 120 seconds; log: .runs/portable/" + job + "/1-perf-tests.log");
+            }
+        }
+        """;
+
+    /** Run 48439566546 read on Windows: gh got the jobs filter with its double quotes stripped and could not parse it. Every
+     * argument now reaches gh as written, the failed jobs (failure, timed_out) are read and the passed one is not, and an
+     * argument holding a double quote is refused on every system, so Linux catches what only Windows broke. */
+    static void githubRunThroughGh() throws Exception {
+        Path folder = Files.createTempDirectory("mmt-why-gh");
+        List<String> before = Why.GitHub.program;
+        try {
+            Path source = folder.resolve("FakeGh.java");
+            Files.writeString(source, FAKE_GH);
+            Path calls = Files.createDirectories(folder.resolve("calls"));
+            String javaExe = ProcessHandle.current().info().command().orElse("java");
+            Why.GitHub.program = List.of(javaExe, "-XX:TieredStopAtLevel=1", "-Dcalls=" + calls, source.toString());
+            var out = new ByteArrayOutputStream();
+            int exit = Why.run(new String[] {"48439566546"}, InputStream.nullInputStream(), new PrintStream(out, true, StandardCharsets.UTF_8));
+            String said = out.toString(StandardCharsets.UTF_8);
+            check(exit == 0, "a run with a failed job exits 0: " + said);
+            check(said.contains("Timed out after 120 seconds") && said.contains("1-perf-tests.log"), "the job's timeout is the root cause: " + said);
+            check(said.contains("job 111, attempt 1") && said.contains("job 333, attempt 2"), "failed and timed-out jobs are both read: " + said);
+            check(!said.contains("job 222"), "a passed job is not read: " + said);
+
+            List<String> api = null;
+            try (var recorded = Files.list(calls)) {
+                for (Path call : recorded.sorted().toList()) {
+                    List<String> args = List.of(Files.readString(call).split("\u0000", -1));
+                    if (args.get(0).equals("api")) api = args;
+                }
+            }
+            List<String> sent = List.of("api", "repos/{owner}/{repo}/actions/runs/48439566546/jobs?filter=all&per_page=100", "--jq", Why.GitHub.JOBS);
+            check(sent.equals(api), "gh got the jobs query exactly as written: " + api);
+
+            boolean refused = false;
+            try {
+                Why.GitHub.gh("api", "x", "--jq", ".jobs[] | select(.conclusion==\"failure\")");
+            } catch (IllegalArgumentException quoted) {
+                refused = quoted.getMessage().contains("double quote");
+            }
+            check(refused, "an argument holding a double quote is refused before gh starts");
+        } finally {
+            Why.GitHub.program = before;
+            try (var paths = Files.walk(folder)) {
+                for (Path p : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+            }
+        }
     }
 
     /** The command: a file, a folder of logs, standard input, --json, and exit 0 found, 1 none, 2 unreadable. */
