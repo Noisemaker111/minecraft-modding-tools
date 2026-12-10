@@ -1,8 +1,13 @@
+import java.io.IOException;
 import java.util.*;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.objectweb.asm.Opcodes;
 
-/** Ports back to an older release: the newer game's code the older one lacks, copied into the mod. */
+/**
+ * The game's own code the release ported to lacks, copied into the mod from the release ported from: on a port back, the
+ * newer game's methods the older one does not have yet; on a port forward, the older game's methods the newer one dropped.
+ */
 final class NewerCode {
 
     final JarPort port;
@@ -11,24 +16,27 @@ final class NewerCode {
         this.port = port;
     }
 
-    // ---- Copies of the newer game's code: a port back to an older release meets members the older one does not have yet.
+    // ---- Copies of game code: a port meets game methods the release ported to does not have.
+
+    static final Pattern CALL = Pattern.compile("call: ([\\w.$]+)\\.([\\w$]+)(\\([^)]*\\)\\S+)");
 
     /**
-     * On a port back to an older release (a newer than b): the game methods the jar calls that b does not have yet and
-     * nothing else answers (a route, a rule, a stand-in), copied from a's own code into a class the jar carries
-     * (copiedHome), where a's code uses only what b has, or other such methods. Calls to them are pointed at the copies,
-     * an instance method's receiver passed first, and the copies are then ported with the jar's own classes, which
-     * checks and opens what they use in b. The copy is the newer game's own code run on the older one: a method using a
-     * field, constructor, class or super call b lacks has no older form here, and its call stays a break. A port across
-     * several updates copies on each step, so a copy carried from one step is the jar's own code on the next. Returns
+     * The game methods the jar calls that b does not have and nothing else answers (a route, a rule, a stand-in), copied
+     * from a's own code into a class the jar carries (copiedHome), where a's code uses only what b has, or other such
+     * methods. Calls to them are pointed at the copies, an instance method's receiver passed first, and the copies are
+     * then ported with the jar's own classes, which checks and opens what they use in b. A method using a field,
+     * constructor, class or super call b lacks, or one another class of a's overrides, has no form on b here, and its
+     * call stays a break. A port across several updates copies on each step, so a copy carried from one step is the
+     * jar's own code on the next.
+     *
+     * A port back (a newer than b) copies for every such call. A port forward copies only for the calls in only (a's
+     * names), those the port itself left unlinked (portForward): a method the newer release dropped is often still there
+     * in another shape the port links to (renamed, retyped, relocated, voided), which the copy must not shadow. Returns
      * the members copied (owner.name+desc, a's names), the jar's classes rewritten in entries.
      */
-    List<String> copyNewer(Map<String, byte[]> entries, String jarName) {
-        if (JarPort.compareVersions(port.a.version, port.b.version) <= 0) {
-            return List.of();
-        }
-        GameCode code = port.code(port.a);
-        if (code == null) {
+    List<String> copy(Map<String, byte[]> entries, String jarName, Set<String> only) {
+        boolean back = JarPort.compareVersions(port.a.version, port.b.version) > 0;
+        if (back ? only != null : only == null || only.isEmpty()) {
             return List.of();
         }
         Map<String, GameDiff.RawCls> own = new HashMap<>();
@@ -42,7 +50,7 @@ final class NewerCode {
                 }
             }
         }
-        Copier copier = new Copier(port, code, own, copiedHome(jarName));
+        Copier copier = new Copier(port, () -> port.code(port.a), own, copiedHome(jarName), only);
         Map<String, byte[]> redirected = new HashMap<>();
         for (var e : entries.entrySet()) {
             if (!e.getKey().endsWith(".class") || e.getKey().startsWith("META-INF/versions/") || port.loaderNames.otherLoader(e.getValue())) {
@@ -62,7 +70,54 @@ final class NewerCode {
     }
 
     /**
-     * The package a jar carries one step's copies of the newer game's code under, its own (as standinHome): a jar nested
+     * A port forward of one jar: ported as it is, then, where calls stay unlinked that a's own code can answer on b, ported
+     * again with copies of that code (copy). The second port is kept only when what stays unlinked is fewer and every bit
+     * of it was unlinked before: a copy whose own code fails to link or verify on b answers nothing.
+     */
+    JarEntries.Unpacked portForward(JarEntries.Unpacked jar, String name, List<Map<String, Object>> results, Set<String> grants) throws IOException {
+        // What a port of a nested jar leaves for its tree's outermost jar to carry, as it was before each try.
+        boolean typesBefore = port.standIn.typesUsed;
+        Map<String, byte[]> carriedBefore = new TreeMap<>(port.olderJava.treeStandins);
+        List<Map<String, Object>> first = new ArrayList<>();
+        JarEntries.Unpacked once = port.portOnce(jar, name, first, grants, null);
+        List<String> before = unlinked(first);
+        Set<String> gone = new TreeSet<>();
+        for (String u : before) {
+            Matcher m = CALL.matcher(u);
+            if (m.lookingAt()) {
+                gone.add(m.group(1).replace('.', '/') + "." + m.group(2) + m.group(3));
+            }
+        }
+        if (gone.isEmpty() || copy(new LinkedHashMap<>(jar.files()), name, gone).isEmpty()) {
+            results.addAll(first);
+            return once;
+        }
+        boolean typesOnce = port.standIn.typesUsed;
+        Map<String, byte[]> carriedOnce = new TreeMap<>(port.olderJava.treeStandins);
+        port.standIn.typesUsed = typesBefore;
+        port.olderJava.treeStandins.clear();
+        port.olderJava.treeStandins.putAll(carriedBefore);
+        List<Map<String, Object>> second = new ArrayList<>();
+        JarEntries.Unpacked twice = port.portOnce(jar, name, second, grants, gone);
+        List<String> after = unlinked(second);
+        if (after.size() < before.size() && new HashSet<>(before).containsAll(after)) {
+            results.addAll(second);
+            return twice;
+        }
+        port.standIn.typesUsed = typesOnce;
+        port.olderJava.treeStandins.clear();
+        port.olderJava.treeStandins.putAll(carriedOnce);
+        results.addAll(first);
+        return once;
+    }
+
+    /** What a port's own jar (its last result; nested jars come before it) left unlinked. */
+    static List<String> unlinked(List<Map<String, Object>> results) {
+        return Json.array(results.get(results.size() - 1).get("unlinked")).stream().map(String::valueOf).toList();
+    }
+
+    /**
+     * The package a jar carries one step's copies of the game's code under, its own (as standinHome): a jar nested
      * in another is a module of its own on NeoForge, which refuses one package in two modules.
      */
     String copiedHome(String jarName) {
