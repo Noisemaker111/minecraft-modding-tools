@@ -349,6 +349,9 @@ final class MixinMembers {
                 return text;
             }
         }
+        if (key.equals("method") && handler != null && mod.injectors.containsKey(handler)) {
+            movedUp(mod, targets, text, handler.substring(0, handler.indexOf('.')));
+        }
         Found f = find(targets, key, text);
         if (f.report() != null && f.report().contains(".lambda$") && handler != null && mod.injectors.containsKey(handler)) {
             // A lambda the new release no longer has stops the game only where the injector requires its place.
@@ -367,6 +370,53 @@ final class MixinMembers {
             mod.change(f.change());
         }
         return f.text();
+    }
+
+    /**
+     * An injector's target method the update moved up to a superclass of the mixin's target (1.20.2 moved
+     * ServerGamePacketListenerImpl.send to ServerCommonPacketListenerImpl): a call still links, but Mixin injects only into
+     * methods the target class declares itself, so the injector finds nothing and the game stops. The mixin gets the
+     * method back as an override that calls the superclass's (JarPort writes it, from mod.raised), which Mixin merges
+     * into the target before it looks for the injector's methods: the target declares it again and calls on the target's
+     * objects run the injector, as in the old release, while the superclass's other subclasses are left alone.
+     * Only for a mixin of one target that declared the method itself in the old release, where the method is an
+     * instance method of a class (not an interface), open to an override (neither final nor private nor abstract), and
+     * the mixin does not declare a method of that name and descriptor already.
+     */
+    void movedUp(JarPort.Mod mod, List<String> targets, String text, String mixin) {
+        Matcher m = MEMBER.matcher(text);
+        if (targets.size() != 1 || !m.matches() || m.group(4) != null || text.contains("*") || m.group(2).startsWith("<")) {
+            return;
+        }
+        String o = targets.get(0);
+        if (m.group(1) != null && !m.group(1).equals(o)) {
+            return;
+        }
+        GameDiff.Cls was = port.a.classes.get(o), now = port.b.classes.get(port.cls(o));
+        if (was == null || now == null) {
+            return;
+        }
+        String name = m.group(2);
+        List<GameDiff.Meth> own = was.methods.values().stream().filter(x -> x.name.equals(name) && (m.group(3) == null || x.desc.equals(m.group(3)))).toList();
+        if (own.size() != 1 || own.get(0).isStatic()) {
+            return;
+        }
+        String mapped = port.desc(own.get(0).desc);
+        GameDiff.Cls up = Exposure.declaring(port.b, now.name, 'm', name, mapped);
+        if (up == null || up == now || now.methods.containsKey(name + mapped) || (up.flags & Opcodes.ACC_INTERFACE) != 0) {
+            return;
+        }
+        int flags = up.methods.get(name + mapped).flags;
+        if ((flags & (Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_PRIVATE | Opcodes.ACC_ABSTRACT)) != 0) {
+            return;
+        }
+        GameDiff.RawCls self = mod.classes.get(mixin);
+        if (self == null || self.methods.containsKey(name + own.get(0).desc) || self.methods.containsKey(name + port.oldDesc(mapped))) {
+            return;
+        }
+        if (mod.raised.computeIfAbsent(mixin, k -> new TreeMap<>()).putIfAbsent(name + mapped, up.name) == null) {
+            mod.change("mixin target the update moved to a superclass declared again in the target, as an override calling it");
+        }
     }
 
     /**
