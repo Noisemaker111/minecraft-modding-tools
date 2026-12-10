@@ -8,7 +8,8 @@
  *     bun bench/run-tests.ts --only NAME,...  some of them (package runs first when one needs the jar)
  *     bun bench/run-tests.ts --list           the names
  *
- * A run picks checks file by file, from the files changed against origin/main (committed or not):
+ * A run picks checks file by file, from the files changed against origin/main (committed or not).
+ * Without that history, it uses the local parent or, in a depth-one checkout, the working-tree changes:
  * - a test file runs itself: bench/**\/test_*.py, a porter test (tools/tests/JarPort*Test.java, Game*, ...), a self-test
  *   suite, or the check whose command names it; a helper test class runs the tests that name it;
  * - a data file runs the tests that name its path (knowledge/fixes.json: self-test's rules and port-repair suites, and
@@ -33,6 +34,7 @@
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
+import { copySource } from "./copies.ts";
 
 export const ROOT = resolve(import.meta.dir, "..");
 const WINDOWS = process.platform === "win32";
@@ -220,7 +222,7 @@ type Check = {
   /** The test sources it runs, so a change to one runs it. */
   tests?: string[];
   /** Files it compiles or reads itself; a check without reads uses the jar, and runs for any change the jar carries. */
-  reads?: () => string[];
+  reads?: (changed: string[]) => string[];
 };
 
 export const CHECKS: Record<string, Check> = {
@@ -281,16 +283,13 @@ export const CHECKS: Record<string, Check> = {
   "bun-tests": {
     jar: false,
     // Every TypeScript file (bench/ and tools/cloud-run.ts) plus the workflows and local actions bench/smallest-first.test.ts checks.
-    reads: () => gitFiles().filter((f) => f.endsWith(".ts") || f.startsWith(".github/workflows/") || f.startsWith(".github/actions/")),
+    reads: (changed) => changed.filter((f) => f.endsWith(".ts") || f.startsWith(".github/workflows/") || f.startsWith(".github/actions/")),
     steps: async () => [{ argv: [process.execPath, "test", ...walk("bench", (p) => p.endsWith(".test.ts")).map((p) => "./" + p)] }],
   },
   copies: {
     jar: false,
-    tests: ["bench/copies.py"],
-    // What jscpd reads (.jscpd.json): the tools' and the bench's own code, but not tests or the files it ignores.
-    reads: () => [...gitFiles().filter((f) => /\.(java|py)$/.test(f) && /^(tools|bench)\//.test(f) &&
-      !/(^|\/)(tests|stubs|__pycache__)\/|(^|\/)test_[^/]*\.py$|packcheck\/(game|fingerprint)\/|^bench\/.*\.java$/.test(f)), ".jscpd.json", "bench/copies.json"],
-    steps: async () => [{ argv: [PYTHON_EXE, "bench/copies.py"] }],
+    reads: (changed) => ["bench/copies.ts", "bench/copies.json", ...changed.filter(copySource)],
+    steps: async () => [{ argv: [process.execPath, "bench/copies.ts"] }],
   },
   "port-preflight": {
     jar: false,
@@ -351,7 +350,7 @@ function experimentFiles(): string[] {
 const ALSO_READS: Record<string, () => string[]> = { "checkout-data": experimentFiles };
 
 /** What decides which checks run and how: a change to these runs every check. */
-export const RUNNER = ["bench/run-tests.ts", ".github/workflows/portable.yml"];
+export const RUNNER = ["bench/run-tests.ts", ".github/workflows/portable.yml", ".tool-versions"];
 /** Files no packaged jar carries. */
 const NOT_IN_JAR = ["docs/", "bench/", ".github/", ".claude/", "app/", "tools/cloud-run", "tools/ci/", "coverage/roadmap", "coverage/ledger.json",
   "coverage/measures.json", "coverage/perf-runs.json", "ROADMAP.md", "skills/"];
@@ -466,7 +465,7 @@ export function affected(changed: string[], names: string[]): Plan {
     for (const n of names) if (CHECKS[n].jar && !CHECKS[n].reads) plan.checks.add(n);
     plan.suites = "all";
   };
-  const reads = Object.fromEntries(Object.entries(CHECKS).filter(([, c]) => c.reads).map(([n, c]) => [n, new Set(c.reads!())]));
+  const reads = Object.fromEntries(Object.entries(CHECKS).filter(([, c]) => c.reads).map(([n, c]) => [n, new Set(c.reads!(changed))]));
   const also = Object.fromEntries(Object.entries(ALSO_READS).map(([n, r]) => [n, new Set(r())]));
 
   /** Runs what a test file is: a check's, a suite, a porter test or a python test. True when something ran it. */
@@ -556,15 +555,32 @@ export function selfTestFromSource(changed: string[] | null, plan: Plan): boolea
   return !changed.some((f) => inJar(f) && f.endsWith(".java") && !f.startsWith("tools/tests/"));
 }
 
-/** Files this branch changed against base (else where it left origin/main), committed, staged, unstaged or new; null
- * without git or when base is not there. */
-export function changedFiles(base?: string, root = ROOT): string[] | null {
+/** The available comparison and the files changed, including staged, unstaged and new files. */
+function changes(base?: string, root = ROOT): { base: string; files: string[] } | null {
   const git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  base ??= git("merge-base", "HEAD", "origin/main").stdout.toString().trim();
-  if (!base || git("rev-parse", "--verify", "--quiet", base + "^{commit}").exitCode !== 0) return null;
-  const listed = git("diff", "--no-renames", "--name-only", base).stdout.toString().split("\n");
-  const fresh = git("ls-files", "--others", "--exclude-standard").stdout.toString().split("\n");
-  return [...new Set([...listed, ...fresh].map((s) => s.trim()).filter(Boolean))].sort();
+  const commit = (ref: string) => git("rev-parse", "--verify", "--quiet", ref + "^{commit}").exitCode === 0;
+  let label = base ?? "origin/main";
+  if (base === undefined) {
+    base = git("merge-base", "HEAD", "origin/main").stdout.toString().trim();
+    if (!base) {
+      base = commit("HEAD^") ? "HEAD^" : "HEAD";
+      label = base === "HEAD" ? "HEAD (working tree only)" : base;
+    }
+  }
+  if (!commit(base)) return null;
+  const listed = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--");
+  const status = git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all");
+  if (listed.exitCode !== 0 || status.exitCode !== 0) return null;
+  const committed = listed.stdout.toString().split("\0").filter(Boolean);
+  const working = status.stdout.toString().split("\0").filter(Boolean).map((line) => line.slice(3));
+  const files = [...new Set([...committed, ...working])].sort();
+  // With no visible parent and no edits, Git cannot tell what the checked-out commit changed.
+  if (label === "HEAD (working tree only)" && files.length === 0) return null;
+  return { base: label, files };
+}
+
+export function changedFiles(base?: string, root = ROOT): string[] | null {
+  return changes(base, root)?.files ?? null;
 }
 
 // ---------------------------------------------------------------------------------------------- running
@@ -706,7 +722,7 @@ export class Slots {
  * was the last to finish in every run measured; started late, it made the run 90 s longer. A check not listed counts as
  * 30 s. */
 const SECONDS: Record<string, number> = {
-  fast: 100, "port-plan": 30, "legacy-agent": 10, "hidden-window": 12, "runtime-natives": 7, "fastlane-isolation": 140, copies: 130,
+  fast: 100, "port-plan": 30, "legacy-agent": 10, "hidden-window": 12, "runtime-natives": 7, "fastlane-isolation": 140,
   "self-test": 125, "build-setup": 100, "bun-tests": 80, python: 75, fingerprint: 65, "jar-port": 60, launcher: 60, zip: 50,
   "port-preflight": 45, "console-accessor": 30, "checkout-data": 10, "agent-world-open": 10,
 };
@@ -801,10 +817,13 @@ export async function main(argv: string[]): Promise<number> {
     names = names.filter((n) => wanted.includes(n));
     plan = everything(names);
   }
-  const changed = args.only || args.all || (process.env.CI && !args.base) ? null : changedFiles(args.base || undefined);
-  if (args.base && changed === null && !(args.only || args.all)) console.log(`${args.base} is not a commit here: running every check`);
+  const selection = args.only || args.all ? null : changes(args.base || undefined);
+  if (selection === null && !(args.only || args.all)) {
+    console.log(`${args.base ? `Cannot compare with ${args.base}` : "No comparable history or working-tree edits"}: running every check`);
+  }
   let fromSource = false;
-  if (changed !== null) {
+  if (selection !== null) {
+    const { base, files: changed } = selection;
     plan = affected(changed, names);
     fromSource = selfTestFromSource(changed, plan);
     if ([...plan.checks].some((n) => CHECKS[n].jar && !(n === "self-test" && fromSource))) plan.checks.add("package");
@@ -814,7 +833,7 @@ export async function main(argv: string[]): Promise<number> {
       plan.jarTests !== "all" && plan.checks.has("jar-port") ? `jar-port: ${[...plan.jarTests].map(javaClass).join(", ")}` : "",
       plan.python !== "all" && plan.checks.has("python") ? `python: ${[...plan.python].map((p) => basename(p)).join(", ")}` : "",
     ].filter(Boolean);
-    console.log(`${changed.length} files changed against ${args.base || "origin/main"}: running ${names.join(", ") || "nothing"}` +
+    console.log(`${changed.length} files changed against ${base}: running ${names.join(", ") || "nothing"}` +
       (parts.length ? ` (${parts.join("; ")})` : "") + "; --all runs every check");
     for (const why of plan.why.slice(0, 12)) console.log(`  ${why}`);
     if (plan.why.length > 12) console.log(`  ... and ${plan.why.length - 12} more`);

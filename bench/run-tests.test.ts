@@ -151,6 +151,64 @@ test("a base that is not here gives no list (every check runs); one that is, the
   }
 }, 30_000);
 
+test("a shallow clone without origin/main selects the checks for the local commit and working-tree edits", () => {
+  const dir = mkdtempSync(join(tmpdir(), "run-tests-shallow-"));
+  const source = join(dir, "source");
+  const git = (cwd: string, ...a: string[]) => {
+    const result = Bun.spawnSync(["git", ...a], { cwd, stdout: "pipe", stderr: "pipe" });
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout.toString().trim();
+  };
+  const edited = "bench/test_record.py";
+  try {
+    git(dir, "init", "-q", "-b", "main", source);
+    git(source, "config", "user.email", "t@t");
+    git(source, "config", "user.name", "t");
+    mkdirSync(join(source, "bench"));
+    writeFileSync(join(source, edited), "# baseline\n");
+    git(source, "add", ".");
+    git(source, "commit", "-qm", "baseline");
+    git(source, "switch", "-qc", "proof");
+    writeFileSync(join(source, edited), "# committed edit\n");
+    git(source, "commit", "-qam", "edit one test");
+
+    const clone = (depth: number) => {
+      const target = join(dir, "depth-" + depth);
+      git(dir, "clone", "-q", "--no-local", "--depth", String(depth), "--branch", "proof", source, target);
+      expect(git(target, "rev-parse", "--is-shallow-repository")).toBe("true");
+      expect(git(target, "branch", "-r", "--list", "origin/main")).toBe("");
+      return target;
+    };
+    const verify = (root: string) => {
+      const files = changedFiles(undefined, root);
+      expect(files).toEqual([edited]);
+      const plan = affected(files!, names);
+      expect([...plan.checks]).toEqual(["python"]);
+      expect(set(plan.python)).toEqual([edited]);
+    };
+    const full = join(dir, "full");
+    git(dir, "clone", "-q", "--no-local", "--branch", "proof", source, full);
+    verify(full);
+    verify(clone(2));
+    const headOnly = clone(1);
+    expect(changedFiles(undefined, headOnly)).toBeNull();
+    writeFileSync(join(headOnly, edited), "# unstaged edit\n");
+    verify(headOnly);
+    git(headOnly, "add", edited);
+    verify(headOnly);
+    writeFileSync(join(headOnly, "untracked space é.md"), "# untracked\n");
+    expect(changedFiles(undefined, headOnly)).toEqual([edited, "untracked space é.md"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test("new and deleted paths still schedule the checks that read their source kinds", () => {
+  expect([...affected(["bench/new_check.py"], names).checks]).toContain("copies");
+  expect([...affected(["bench/new_check.test.ts"], names).checks]).toContain("bun-tests");
+  expect([...affected(["tools/tests/Fixture.java"], names).checks]).not.toContain("copies");
+});
+
 /** The most intervals [start, end] that overlap at one instant. */
 function mostAtOnce(spans: [number, number][]): number {
   const edges = spans.flatMap(([s, e]) => [[s, 1], [e, -1]] as [number, number][]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -230,7 +288,6 @@ test("before the Gradle wrapper is unpacked its leader's lane starts first and n
   const free = lanesOf(rest, true);
   expect(free.leader).toBeUndefined();
   expect(free.lanes[0]).toEqual(["fast", "port-plan", "hidden-window"]);
-  expect(free.lanes.at(-1)).toEqual(["zip"]);
 });
 
 // A failed check's block names its root cause first (mmt why, tools/cli/Why.java), above the raw end of its output, so

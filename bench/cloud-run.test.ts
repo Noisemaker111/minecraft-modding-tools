@@ -1,6 +1,6 @@
 // tools/cloud-run.ts with a fake GitHub and clock: which run it started, retries, live job lines, and the first error of a failed run.
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -15,13 +15,10 @@ import {
   duration,
   follow,
   gh,
-  javaPath,
   mainReceipt,
   pick,
   seconds,
 } from "../tools/cloud-run.ts";
-
-process.env.GH = "gh";
 
 /** A world whose gh answers from a script, whose clock moves only when it pauses, and whose output is kept. */
 function fake(answer: (command: string[]) => Done | Promise<Done>): World & { said: string[]; calls: string[][]; paused: number[] } {
@@ -165,28 +162,34 @@ const LOG = [
   "linux\tRun tests\t2026-12-08T10:00:03.0000000Z ##[error]Process completed with exit code 1.",
 ].join("\n");
 
-const java = javaPath();
-
-test.skipIf(!java)("a failed job's log is saved and its first real error printed, not the exit line or the check count", async () => {
+test("a failed job's saved log goes to mmt why and its verdict is printed", async () => {
   const folder = mkdtempSync(path.join(tmpdir(), "cloud-run-"));
-  const world = fake(async (command) => {
-    if (command[0] === "gh") return ok(LOG);
-    const child = Bun.spawnSync(command, { cwd: ROOT });
-    return { code: child.exitCode ?? 1, stdout: child.stdout.toString(), stderr: child.stderr.toString() };
+  const saved = path.join(folder, "linux-61.log");
+  const verdict = "bench/real-mods/test_leftovers.py: FAIL: a JVM that ends within the grace is not left over";
+  // Why's parser is exercised by WhyTest and run-tests.test.ts. Check the command and the saved input here.
+  const world = fake((command) => {
+    if (command[0] !== "fixture-java") return ok(LOG);
+    expect(command.slice(1)).toEqual(["-XX:TieredStopAtLevel=1", path.join(ROOT, "tools", "cli", "Why.java"), saved]);
+    expect(readFileSync(saved, "utf8")).toBe(LOG);
+    return ok(verdict + "\n");
   });
-  await diagnose(world, [job(61, "linux", "completed", "failure")], folder, java);
-  expect(readFileSync(path.join(folder, "linux-61.log"), "utf8")).toBe(LOG);
-  const said = world.said.join("\n");
-  expect(said).toContain("FAIL: a JVM that ends within the grace is not left over");
-  expect(said).toContain("bench/real-mods/test_leftovers.py");
-  expect(said).not.toMatch(/: Process completed with exit code|: 1 of 2 checks passed|: FAIL leftovers/);
-  expect(said).toContain(`logs: ${folder}`);
-}, 30_000);
+  try {
+    await diagnose(world, [job(61, "linux", "completed", "failure")], folder, "fixture-java");
+    expect(world.calls[0].slice(1)).toEqual(["run", "view", "--job", "61", "--log"]);
+    expect(world.said).toEqual(["  " + verdict, "  logs: " + folder]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 test("with no Java the failed logs are still saved and their folder named", async () => {
   const folder = mkdtempSync(path.join(tmpdir(), "cloud-run-"));
   const world = fake(() => ok(LOG));
-  await diagnose(world, [job(61, "linux", "completed", "failure")], folder, null);
-  expect(existsSync(path.join(folder, "linux-61.log"))).toBe(true);
-  expect(world.said).toEqual([`  no Java to name the errors; the failed jobs' logs are in ${folder}`]);
+  try {
+    await diagnose(world, [job(61, "linux", "completed", "failure")], folder, null);
+    expect(readFileSync(path.join(folder, "linux-61.log"), "utf8")).toBe(LOG);
+    expect(world.said).toEqual([`  no Java to name the errors; the failed jobs' logs are in ${folder}`]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

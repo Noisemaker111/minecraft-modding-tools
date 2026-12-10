@@ -43,7 +43,7 @@ public final class PerfTest {
         Path scratch = Files.createTempDirectory(Path.of(args[1]).toAbsolutePath().getParent(), "perf-fixture-");
         Mmt.Report receipt = new Mmt.Report(scratch, "perf-test");
         Path agent = Performance.agent(home, receipt);
-        toggleRounds(home, scratch);
+        toggleRounds();
         Path source = scratch.resolve("net/minecraft/client/Minecraft.java");
         Files.createDirectories(source.getParent());
         Files.writeString(source, """
@@ -76,6 +76,9 @@ public final class PerfTest {
                     worker.setDaemon(true);
                     worker.start();
                     net.minecraft.server.MinecraftServer server = new net.minecraft.server.MinecraftServer();
+                    mc.runTick(true);
+                    server.tickServer(() -> true);
+                    System.out.println("READY");
                     while (true) {
                         mc.runTick(true);
                         server.tickServer(() -> true);
@@ -104,19 +107,17 @@ public final class PerfTest {
             + "static volatile long sink; final long[] state = new long[4096]; "
             + "public void tick() { long end = System.nanoTime() + 6_000_000; while (System.nanoTime() < end) sink += Long.toHexString(sink + state.length).length(); } }"));
         Runtimes.Jdk jdk = Runtimes.ensureAtLeast(home, 17);
-        List<String> javac = jdk.javac("--release", "17", "-d", scratch.toString());
-        for (Path file : sources) javac.add(file.toString());
-        Run.Result compilation = Run.command(javac, home, Map.of(), scratch.resolve("compile.log"), 30);
-        check(compilation.exit() == 0, "fixture compilation: " + Run.tail(compilation.log()));
+        compileFixture(scratch, sources);
         // The mod's classes load from their own folder with fabric.mod.json, as a mod jar or dev output would.
         Path mod = scratch.resolve("mod-classes");
         Files.createDirectories(mod.resolve("com/example"));
         Files.move(scratch.resolve("com/example/mod"), mod.resolve("com/example/mod"));
         Files.writeString(mod.resolve("fabric.mod.json"), "{\"schemaVersion\":1,\"id\":\"examplemod\",\"name\":\"Example Mod\",\"version\":\"1\"}");
-        Process process = new ProcessBuilder(jdk.java().toString(),
-            "-cp", scratch + File.pathSeparator + mod, "net.minecraft.client.Minecraft").redirectErrorStream(true).redirectOutput(scratch.resolve("fixture.log").toFile()).start();
+        Path fixtureLog = scratch.resolve("fixture.log");
+        Process process = new ProcessBuilder(jdk.quickJava("-cp", scratch + File.pathSeparator + mod, "net.minecraft.client.Minecraft"))
+            .redirectError(fixtureLog.toFile()).start();
         try {
-            Thread.sleep(500);
+            awaitReady(process, fixtureLog);
             String pid = Long.toString(process.pid());
             Path first = scratch.resolve("first");
             Files.createDirectories(first);
@@ -195,15 +196,14 @@ public final class PerfTest {
         System.out.println(checks + " performance checks passed (synthetic JVM fixture; no Minecraft claims)");
     }
     /**
-     * The game thread allocates 3 GB before the capture, then a mod allocates about 20 MB/s and has a cheap method under a
-     * timing probe. JFR's first allocation sample on that thread carries the 3 GB, and the probe's own bookkeeping allocates
-     * inside the mod's method: neither is the mod's.
+     * The game thread allocates 768 MiB before the capture, then a mod allocates about 20 MB/s and has a cheap method
+     * under a timing probe. Charging the warmup to the two-second capture alone would exceed the test's 200 MB/s ceiling.
      */
     static void allocationCharges(Path scratch, Runtimes.Jdk jdk, Path agent) throws Exception {
         Path classes = scratch.resolve("allocation"), mod = scratch.resolve("allocation-mod");
         List<Path> sources = List.of(
             fixture(classes, "net/minecraft/server/Warm.java", "package net.minecraft.server; public class Warm { static volatile Object sink; "
-                + "public static void fill() { for (int i = 0; i < 3000; i++) sink = new byte[1 << 20]; } "
+                + "public static void fill() { for (int i = 0; i < 768; i++) sink = new byte[1 << 20]; } "
                 + "public static void main(String[] args) throws Exception { Thread server = new Thread(() -> { fill(); System.out.println(\"READY\"); long sum = 0; "
                 + "while (true) { com.example.alloc.Spawner.tick(); com.example.alloc.Keeper.keep(); for (int i = 0; i < 2000; i++) sum += com.example.alloc.Spawner.tiny(i); "
                 + "try { Thread.sleep(12); } catch (InterruptedException stop) { return; } } }, \"Server thread\"); server.start(); server.join(); } }"),
@@ -214,22 +214,15 @@ public final class PerfTest {
             // about twice a second, and a capture that sampled none of it had no site to charge the copying to.
             fixture(classes, "com/example/alloc/Keeper.java", "package com.example.alloc; public class Keeper { static final int[][] RING = new int[60][]; static int next, tick; "
                 + "public static void keep() { if (tick++ % 4 != 0) return; RING[next] = new int[64 * 1024]; next = (next + 1) % RING.length; } }"));
-        List<String> javac = jdk.javac("--release", "17", "-d", classes.toString());
-        for (Path file : sources) javac.add(file.toString());
-        Run.Result compilation = Run.command(javac, classes, Map.of(), classes.resolve("compile.log"), 30);
-        check(compilation.exit() == 0, "allocation fixture compilation: " + Run.tail(compilation.log()));
+        compileFixture(classes, sources);
         Files.createDirectories(mod.resolve("com/example"));
         Files.move(classes.resolve("com/example/alloc"), mod.resolve("com/example/alloc"));
         Files.writeString(mod.resolve("fabric.mod.json"), "{\"schemaVersion\":1,\"id\":\"allocmod\",\"name\":\"Alloc Mod\",\"version\":\"1\"}");
         Path log = scratch.resolve("allocation.log");
-        Process process = new ProcessBuilder(jdk.java().toString(), "-Xmx256m", "-XX:+UseG1GC", "-Xmn16m",
-            "-cp", classes + File.pathSeparator + mod, "net.minecraft.server.Warm").redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        Process process = new ProcessBuilder(jdk.quickJava("-Xmx256m", "-XX:+UseG1GC", "-Xmn16m",
+            "-cp", classes + File.pathSeparator + mod, "net.minecraft.server.Warm")).redirectError(log.toFile()).start();
         try {
-            long deadline = System.nanoTime() + 60_000_000_000L;
-            while (!Files.readString(log).contains("READY")) {
-                check(process.isAlive() && System.nanoTime() < deadline, "allocation fixture starts: " + Files.readString(log));
-                Thread.sleep(100);
-            }
+            awaitReady(process, log);
             Path out = scratch.resolve("allocation-capture");
             Files.createDirectories(out);
             Path request = Performance.request(out, 2, 0, false);
@@ -244,7 +237,7 @@ public final class PerfTest {
                 .filter(m -> m.get("id").equals("allocmod")).findFirst().orElseThrow(() -> new AssertionError("allocation fixture mod identified"));
             double modRate = ((Number) charged.get("allocationBytesPerSecond")).doubleValue();
             check(modRate > 1e6 && modRate < 200e6,
-                "a mod is charged what it allocates in the capture (about 20 MB/s), not the 3 GB its thread allocated before it: " + Math.round(modRate / 1e6) + " MB/s");
+                "a mod is charged what it allocates in the capture (about 20 MB/s), excluding the warmup: " + Math.round(modRate / 1e6) + " MB/s");
             double profilerRate = ((Number) Json.object(attribution.get("profilerOverhead")).get("allocationBytesPerSecond")).doubleValue();
             check(profilerRate > 1e6, "a timing probe's own allocation is profiler overhead, not the mod's: " + Math.round(profilerRate / 1e6) + " MB/s");
             Map<String, Object> report = Json.read(out.resolve("report.json"));
@@ -275,33 +268,39 @@ public final class PerfTest {
     public static final class Toggled {
         public static boolean FAST, WRONG;
         static long[] work() {
-            long n = 300_000_000L, sum = FAST ? n * (n - 1) / 2 : 0;
+            long n = 3_000_000L;
+            long sum = FAST ? n * (n - 1) / 2 : 0;
             for (long i = 0; !FAST && i < n; i++) sum += i;
             return new long[]{sum, WRONG ? 1 : 0};
         }
     }
 
-    static void toggleRounds(Path home, Path scratch) throws Exception {
-        Path classes = Files.createDirectories(scratch.resolve("console"));
-        check(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", classes.toString(), home.resolve("tools/agent/Console.java").toString()) == 0, "eval's Console compiles");
-        Class<?> console = Class.forName("Console", true, new java.net.URLClassLoader(new java.net.URL[]{classes.toUri().toURL()}, PerfTest.class.getClassLoader()));
-        java.lang.reflect.Method compile = console.getDeclaredMethod("compile", String.class, ClassLoader.class);
-        compile.setAccessible(true);
-        java.lang.reflect.Field vars = console.getDeclaredField("vars");
-        vars.setAccessible(true);
-        Json.object(vars.get(null)).put(PerfToggle.WORK, (java.util.function.Supplier<Object>) Toggled::work);
+    static void toggleRounds() throws Exception {
+        Console.vars.put(PerfToggle.WORK, (java.util.function.Supplier<Object>) Toggled::work);
         for (List<String> switches : List.of(List.of("PerfTest$Toggled.FAST"), List.of("PerfTest$Toggled.FAST", "PerfTest$Toggled.WRONG"))) {
             List<List<Map<String, Object>>> rounds = new ArrayList<>();
             for (int round = 0; round < 4; round++) {
-                Object snippet = compile.invoke(null, PerfToggle.snippet(switches, round, 1), PerfTest.class.getClassLoader());
-                java.lang.reflect.Method run = snippet.getClass().getDeclaredMethod("run");
-                run.setAccessible(true);
-                rounds.add(PerfToggle.settings(Json.map("ok", true, "result", run.invoke(snippet))));
+                Console.Snippet snippet = Console.compile(PerfToggle.snippet(switches, round, 1), PerfTest.class.getClassLoader());
+                rounds.add(PerfToggle.settings(Json.map("ok", true, "result", snippet.run())));
             }
             Map<String, Object> result = PerfToggle.summarize(switches, rounds), faster = Json.object(Json.array(result.get("settings")).get(1));
             double fast = ((Number) Json.object(faster.get("cpuSpeedup")).get("geometricMean")).doubleValue();
             check(fast > 5 && !Toggled.FAST && !Toggled.WRONG, "perf-toggle times the faster setting faster (" + fast + ") and restores the switches");
             check(Boolean.TRUE.equals(result.get("ok")) == (switches.size() == 1), "perf-toggle fails exactly when a setting changes the result: " + result.get("differingRounds"));
+        }
+        Console.vars.remove(PerfToggle.WORK);
+    }
+
+    static void compileFixture(Path classes, List<Path> sources) {
+        List<String> args = new ArrayList<>(List.of("--release", "17", "-encoding", "UTF-8", "-d", classes.toString()));
+        sources.forEach(path -> args.add(path.toString()));
+        check(javax.tools.ToolProvider.getSystemJavaCompiler().run(null, System.out, System.err, args.toArray(String[]::new)) == 0,
+            "perf fixture compilation: " + classes);
+    }
+
+    static void awaitReady(Process process, Path log) throws IOException {
+        try (var output = process.inputReader()) {
+            check("READY".equals(output.readLine()), "perf fixture starts: " + Run.tail(log));
         }
     }
 
@@ -359,6 +358,7 @@ public final class PerfTest {
             "gate", Json.map("name", "g"), "provenIn", Json.map("mod", "Façade", "version", "1", "scope", "näive"));
         Json.save(home.resolve("knowledge/perf-patterns.json"), Json.map("schema", 1, "patterns", List.of(pattern)));
         List<String> command = PerfOptimize.childJava(home);
+        command.add(1, Runtimes.QUICK);
         command.addAll(List.of("perf-report", "--file", capture.toString(), "--out", scratch.resolve("pattern-report").toString(), "--json"));
         Path stdout = scratch.resolve("pattern-report.json"), stderr = scratch.resolve("pattern-report.log");
         ProcessBuilder builder = new ProcessBuilder(command).redirectOutput(stdout.toFile()).redirectError(stderr.toFile());
@@ -797,12 +797,9 @@ public final class PerfTest {
     /** mmt run with its output redirected (no -Dstdout.encoding) writes UTF-8, whatever the platform charset. */
     static void redirectedOutputIsUtf8() throws Exception {
         Path scratch = Files.createTempDirectory("perf-utf8-");
-        Path source = scratch.resolve("Utf8Probe.java");
-        Files.writeString(source, "public class Utf8Probe { public static void main(String[] args) { Mmt.utf8WhenRedirected(); "
-            + "System.out.print(\"95% 9.94\\u201311.33; 3.97 \\u2192 0.38\"); System.out.flush(); } }");
         Path out = scratch.resolve("out.txt");
-        String classes = Path.of(Mmt.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
-        Process process = new ProcessBuilder(ProcessHandle.current().info().command().orElse("java"), "-cp", classes, source.toString())
+        Process process = new ProcessBuilder(ProcessHandle.current().info().command().orElse("java"), Runtimes.QUICK,
+            "-cp", System.getProperty("java.class.path"), Utf8Probe.class.getName())
             .redirectErrorStream(true).redirectOutput(out.toFile()).start();
         boolean done = process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
         String text = new String(Files.readAllBytes(out), java.nio.charset.StandardCharsets.UTF_8);
@@ -811,4 +808,11 @@ public final class PerfTest {
         Files.walk(scratch).sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
     }
 
+    public static final class Utf8Probe {
+        public static void main(String[] args) {
+            Mmt.utf8WhenRedirected();
+            System.out.print("95% 9.94\u201311.33; 3.97 \u2192 0.38");
+            System.out.flush();
+        }
+    }
 }
