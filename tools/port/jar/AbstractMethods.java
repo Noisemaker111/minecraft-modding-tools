@@ -136,13 +136,20 @@ final class AbstractMethods {
         }
         int access = n.flags & (Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED);
         String[] was = port.overrides.takeover(k.name, n);
+        boolean hooked = false;
+        if (was == null) {
+            // Or the old method's new form is final and hands its call to n (FinalOverrides.hookedBy): 1.21.2's
+            // hurtServer, which Entity's final hurt calls, for an entity that relied on Entity.hurt as it was.
+            was = port.finalOverrides.hookedBy(k, n);
+            hooked = was != null;
+        }
         if (was != null) {
             for (GameDiff.RawCls c = rc; c != null; c = c.sup == null ? null : mod.classes.get(c.sup)) {
                 if (c.methods.containsKey(was[0] + was[1])) {
                     return null;
                 }
             }
-            FinalOverrides.Copy old = port.finalOverrides.defaultBody(k.name, was[0], was[1], n.name, n.desc, rc.name);
+            FinalOverrides.Copy old = port.finalOverrides.defaultBody(k.name, was[0], was[1], n.name, n.desc, rc.name, hooked);
             if (old == null) {
                 JarPort.why(rc.name + "." + n.name + n.desc, "D the game moved " + was[0] + was[1] + " into it, and its default became no one body");
                 return null;

@@ -24,9 +24,12 @@ final class MovedBodies {
     boolean given(int opcode, String owner, String desc, List<String[]> candidates) {
         Type[] args = Type.getArgumentTypes(desc);
         Integer[] src = sites.moved.track.sources(args);
-        if (src == null || Arrays.stream(src).allMatch(Objects::isNull)) {
+        if (src == null) {
             return false;
         }
+        // A call none of whose arguments is an old parameter is given only a new one no old one came from
+        // (super.spawnAtLocation(item) inside spawnAtLocation(ServerLevel, ItemLike) gets the level).
+        boolean unrelated = Arrays.stream(src).allMatch(Objects::isNull);
         Type[] mine = Type.getArgumentTypes(sites.moved.br.desc());
         int[] from = sites.moved.br.from();
         Type[] argsNew = Arrays.stream(args).map(t -> Type.getType(sites.port.desc(t.getDescriptor()))).toArray(Type[]::new);
@@ -84,6 +87,9 @@ final class MovedBodies {
             for (int k = 0; k < args.length && ok; k++) {
                 ok = used[k] || src[k] != null && (from[src[k]] < 0 || passed.contains(from[src[k]]));
             }
+            if (unrelated && passed.isEmpty()) {
+                continue;
+            }
             Type was = Type.getType(sites.port.desc(Type.getReturnType(desc).getDescriptor())), now = Type.getReturnType(c[2]);
             if (!ok || !(was.equals(now) || was.getSort() == Type.VOID || sites.port.links.usable(now, was))) {
                 continue;
@@ -101,7 +107,8 @@ final class MovedBodies {
             boolean itf = own ? sites.mod.classes.get(c[0]) != null && (sites.mod.classes.get(c[0]).flags & Opcodes.ACC_INTERFACE) != 0
                 : holder != null && (holder.flags & Opcodes.ACC_INTERFACE) != 0;
             int op = opcode == Opcodes.INVOKESPECIAL ? opcode : cStatic ? Opcodes.INVOKESTATIC : itf ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL;
-            String site = opcode == Opcodes.INVOKESPECIAL ? owner : own ? c[0] : sites.port.inverse.getOrDefault(c[0], c[0]);
+            // The mod's own method is called where it is (a super call to the class's own copy of a game default too).
+            String site = own ? c[0] : opcode == Opcodes.INVOKESPECIAL ? owner : sites.port.inverse.getOrDefault(c[0], c[0]);
             sites.emitMethodInsn(op, site, c[1], sites.port.oldDesc(c[2]), itf);
             if (was.getSort() == Type.VOID && now.getSort() != Type.VOID) {
                 sites.emitInsn(now.getSize() == 2 ? Opcodes.POP2 : Opcodes.POP);

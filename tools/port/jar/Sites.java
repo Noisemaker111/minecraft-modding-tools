@@ -139,6 +139,15 @@ final class Sites extends MethodVisitor {
             ? mod.superHook.get(mod.self + "." + name + desc) : null;
         if (hookCall != null) {
             // A moved override's super call to the method the update made final: to the hook it calls instead.
+            if (hookCall.startsWith("given:")) {
+                // A hook taking more than the old method (FinalOverrides.routedHook): only a body moved under the hook
+                // has those values; anywhere else the call stays, reported, as the final method would call back here.
+                if (moved == null || !movedBodies.given(opcode, owner, desc, List.<String[]>of(hookCall.substring(6).split(" ", -1)))) {
+                    mod.unlinked.add("call: " + Exposure.dotted(port.links.declaringOld(mod, owner, 'm', name, desc).owner()) + "." + name + desc);
+                    super.visitMethodInsn(opcode, owner, name, desc, itf);
+                }
+                return;
+            }
             if (hookCall.startsWith("copy:")) {
                 super.visitMethodInsn(Opcodes.INVOKESPECIAL, mod.self, hookCall.substring(5), desc, false);
             } else if (hookCall.startsWith("own:")) {

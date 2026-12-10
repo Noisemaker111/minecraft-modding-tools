@@ -51,6 +51,8 @@ final class Shift extends MethodVisitor {
             if (f == MixinRetargets.THIS) {
                 mv.visitVarInsn(Opcodes.ALOAD, 0);
                 port.conversions.steps(mv, br.via()[i]);
+            } else if (f == Overrides.SUPPLIED) {
+                port.overrides.supply(mv, was[i]);
             } else if (f < 0) {
                 Conversions.pushDefault(mv, was[i]);
             } else {
