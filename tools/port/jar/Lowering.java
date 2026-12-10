@@ -45,7 +45,22 @@ final class Lowering {
             case FixExpr.Cast c -> cast(c, out);
             case FixExpr.Ref r -> throw new RuleCode.Refused("a method reference is taken only as an argument");
             case FixExpr.Sum a -> sum(a, out);
+            case FixExpr.Then t -> then(t, out);
         };
+    }
+
+    /** x..m(args): x kept under the call made on it, whose result is dropped. */
+    Type then(FixExpr.Then t, RuleCode.Code out) {
+        Type recv = lower(t.target(), out);
+        if (recv.getSort() != Type.OBJECT || recv == RuleCode.NULL) {
+            throw new RuleCode.Refused("no method " + t.name() + " on " + recv);
+        }
+        out.add(1, mv -> mv.visitInsn(Opcodes.DUP));
+        Type ret = invoke(new FixExpr.Invoke(new FixExpr.Arg(-1), t.name(), t.args()), out, recv);
+        if (ret.getSize() > 0) {
+            out.add(-ret.getSize(), mv -> mv.visitInsn(ret.getSize() == 2 ? Opcodes.POP2 : Opcodes.POP));
+        }
+        return recv;
     }
 
     Type sum(FixExpr.Sum a, RuleCode.Code out) {
@@ -212,13 +227,18 @@ final class Lowering {
     }
 
     Type invoke(FixExpr.Invoke i, RuleCode.Code out) {
+        return invoke(i, out, null);
+    }
+
+    /** With on, the receiver is already on the stack (of that type) and i's target is not written. */
+    Type invoke(FixExpr.Invoke i, RuleCode.Code out, Type on) {
         RuleCode.Code target = new RuleCode.Code();
         String owner;
-        boolean isStatic = i.target() instanceof FixExpr.Path p && known(p.dotted().replace('.', '/'));
+        boolean isStatic = on == null && i.target() instanceof FixExpr.Path p && known(p.dotted().replace('.', '/'));
         if (isStatic) {
             owner = ((FixExpr.Path) i.target()).dotted().replace('.', '/');
         } else {
-            Type recv = lower(i.target(), target);
+            Type recv = on != null ? on : lower(i.target(), target);
             if (recv.getSort() != Type.OBJECT || recv == RuleCode.NULL) {
                 throw new RuleCode.Refused("no method " + i.name() + " on " + recv);
             }

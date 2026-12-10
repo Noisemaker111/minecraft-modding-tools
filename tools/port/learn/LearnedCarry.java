@@ -158,6 +158,21 @@ final class LearnedCarry {
                 }
                 yield invoke(owner, i.name(), isStatic, recv, args);
             }
+            case FixExpr.Then t -> {
+                // The call made on the value, carried as any call is; one this step rewrote into something else is not a
+                // call on that value any more.
+                Typed on = e(t.target(), types);
+                List<Typed> args = new ArrayList<>();
+                for (FixExpr.Node a : t.args()) {
+                    args.add(e(a, types));
+                }
+                String hole = "$" + types.length;
+                Typed call = invoke(objectType(on), t.name(), false, hole, args);
+                if (!call.text().startsWith(hole + ".")) {
+                    throw new Stuck("a call made on the value was rewritten: " + call.text());
+                }
+                yield new Typed(LearnReading.receiver(on.text()) + ".." + call.text().substring(hole.length() + 1), on.type());
+            }
             case FixExpr.New w -> {
                 String owner = w.type().replace('.', '/');
                 List<Typed> args = new ArrayList<>();
@@ -516,6 +531,11 @@ final class LearnedCarry {
             case FixExpr.Cast c -> "(" + c.type() + ") " + print(c.expr(), ops);
             case FixExpr.Ref r -> r.type() + "::" + r.name();
             case FixExpr.Sum a -> "(" + print(a.left(), ops) + " " + a.op() + " " + print(a.right(), ops) + ")";
+            case FixExpr.Then t -> {
+                StringJoiner args = new StringJoiner(", ");
+                t.args().forEach(a -> args.add(print(a, ops)));
+                yield LearnReading.receiver(print(t.target(), ops)) + ".." + t.name() + "(" + args + ")";
+            }
         };
     }
 

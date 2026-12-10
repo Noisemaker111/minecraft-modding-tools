@@ -62,6 +62,7 @@ final class LearnPairing {
                     budget = 20_000;
                     if (match(sa, y.statements.get(j), holes)) {
                         learner.weak = !strong;
+                        holes.values().forEach(m -> learner.learnReading.madeIn.putIfAbsent(m, y));
                         holes.forEach(learner.learnReading::read);
                         learner.weak = false;
                         lambdas(sa, y.statements.get(j), lambdas);

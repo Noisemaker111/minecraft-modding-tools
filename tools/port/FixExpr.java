@@ -9,15 +9,15 @@ import java.util.*;
  *   "net.minecraft.client.gui.GuiGraphics.setColor": "com.mojang.blaze3d.systems.RenderSystem.setShaderColor($1, $2, $3, $4)"
  *
  * The expression is a small part of Java: static and instance calls, field reads, new, casts, literals, sums and
- * differences of whole numbers ($5 - $4), and static method references (a.b.C::m) passed where a functional interface
- * is wanted. A name in the member may be a regex;
+ * differences of whole numbers ($5 - $4), static method references (a.b.C::m) passed where a functional interface
+ * is wanted, and x..m(args): x's value after the call m(args) is made on it (its result, if any, dropped). A name in the member may be a regex;
  * {1} in the expression is its first group, and {^1} that group in UPPER_SNAKE case (getPositionTexShader matched by
  * get(\w+)Shader gives CoreShaders.{^1} = CoreShaders.POSITION_TEX). This class only parses; JarPort resolves each
  * name against the new release, so a replacement that does not link there is never written.
  */
 final class FixExpr {
 
-    sealed interface Node permits Arg, Lit, Path, Get, Invoke, New, Cast, Ref, Sum {}
+    sealed interface Node permits Arg, Lit, Path, Get, Invoke, New, Cast, Ref, Sum, Then {}
 
     /** $N: the receiver (0) or an argument of the old call. */
     record Arg(int index) implements Node {}
@@ -42,6 +42,12 @@ final class FixExpr {
 
     /** left + right or left - right (op '+' or '-'), over ints or longs. */
     record Sum(Node left, char op, Node right) implements Node {}
+
+    /**
+     * target..name(args): target's value, after name(args) is called on it, its result dropped (1.21's
+     * tesselator.begin(mode, format) is 1.20.6's tesselator.getBuilder()..begin(mode, format)).
+     */
+    record Then(Node target, String name, List<Node> args) implements Node {}
 
     static Node parse(String text) {
         FixExpr p = new FixExpr(text);
@@ -84,6 +90,10 @@ final class FixExpr {
                     todo.push(i.target());
                     i.args().forEach(todo::push);
                 }
+                case Then t -> {
+                    todo.push(t.target());
+                    t.args().forEach(todo::push);
+                }
                 case New w -> w.args().forEach(todo::push);
                 case Cast c -> todo.push(c.expr());
                 case Sum a -> {
@@ -95,6 +105,43 @@ final class FixExpr {
             }
         }
         return out;
+    }
+
+    /**
+     * Whether an expression makes a call for what it does (x..m(args)), which is no Java expression: a jar port lowers
+     * it, a source port cannot write it. False for one that does not parse.
+     */
+    static boolean cascades(String expr) {
+        if (!expr.contains("..")) {
+            return false;
+        }
+        Deque<Node> todo = new ArrayDeque<>();
+        try {
+            todo.push(parse(expr));
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+        while (!todo.isEmpty()) {
+            switch (todo.pop()) {
+                case Then t -> {
+                    return true;
+                }
+                case Get g -> todo.push(g.target());
+                case Invoke i -> {
+                    todo.push(i.target());
+                    i.args().forEach(todo::push);
+                }
+                case New w -> w.args().forEach(todo::push);
+                case Cast c -> todo.push(c.expr());
+                case Sum a -> {
+                    todo.push(a.left());
+                    todo.push(a.right());
+                }
+                default -> {
+                }
+            }
+        }
+        return false;
     }
 
     static final Set<String> PRIMITIVES = Set.of("boolean", "byte", "char", "short", "int", "long", "float", "double");
@@ -283,14 +330,20 @@ final class FixExpr {
         return null;
     }
 
-    /** Calls and field reads on n: n.a().b. */
+    /** Calls and field reads on n: n.a().b, and calls made on it for what they do: n..a(). */
     Node postfix(Node n) {
-        while (eat(".")) {
+        while (true) {
+            if (eat("..")) {
+                n = new Then(n, ident(), args());
+                continue;
+            }
+            if (!eat(".")) {
+                return n;
+            }
             String name = ident();
             space();
             n = at < text.length() && text.charAt(at) == '(' ? new Invoke(n, name, args()) : new Get(n, name);
         }
-        return n;
     }
 
     Node number() {

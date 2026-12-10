@@ -1991,14 +1991,23 @@ public final class JarPort {
      * between the releases ported from and to, and the loader is the one ported for.
      */
     boolean covers(String jump, String loader) {
-        if (!loader.isEmpty() && !loader.equals(this.loader)) {
-            return false;
-        }
+        return (loader.isEmpty() || loader.equals(this.loader)) && covers(jump, a.version, b.version);
+    }
+
+    /**
+     * Whether an update "A -> B" is crossed by a port from from to to, the same way: a port back to an older release
+     * crosses the route map's updates back (1.21 -> 1.20.6), and only those; a port forward only forward ones.
+     */
+    static boolean covers(String jump, String from, String to) {
         String[] range = jump.replaceAll("\\(.*", "").trim().split("\\s*->\\s*");
         if (range.length != 2) {
             return true;
         }
-        return compareVersions(a.version, range[1]) < 0 && compareVersions(b.version, range[0]) > 0;
+        int step = compareVersions(range[0], range[1]);
+        if (compareVersions(from, to) > 0) {
+            return step > 0 && compareVersions(from, range[1]) > 0 && compareVersions(to, range[0]) < 0;
+        }
+        return step <= 0 && compareVersions(from, range[1]) < 0 && compareVersions(to, range[0]) > 0;
     }
 
     /** Releases in order: 1.21.1 < 1.21.2 < 1.21.10 < 26.1. */
