@@ -214,6 +214,11 @@ final class Linking {
                 }
                 if (own.sup != null) {
                     queue.add(port.cls(own.sup));
+                    // What the class extends after the port: an extendable stand-in writes the old members it inherits.
+                    String now = successor(own.sup);
+                    if (now != null && now.startsWith(StandinClasses.STANDIN)) {
+                        queue.add(now);
+                    }
                 }
                 for (String i : own.ifaces) {
                     queue.add(port.cls(i));
