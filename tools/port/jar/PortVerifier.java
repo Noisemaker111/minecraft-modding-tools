@@ -15,6 +15,7 @@ final class PortVerifier {
     // ---- Verifying: the ported classes as the JVM's verifier sees them on the new release.
 
     final Set<String> unfit = new TreeSet<>(); // removed classes (old names) whose route made a class of the jar being ported fail the verifier
+    boolean fittingCanRetry; // true while fitting() will discard a round if unfit is non-empty
 
     /**
      * Ports a jar, and again without each route the verifier found unfit for it (verify), until none is. A route moves a
@@ -32,49 +33,55 @@ final class PortVerifier {
         JarEntries.Unpacked kept = null;
         List<Map<String, Object>> keptResults = null;
         Set<String> keptDropped = null, keptAnswered = null;
-        for (int round = 0; ; round++) {
-            int before = results.size();
-            unfit.clear();
-            JarEntries.Unpacked out = without(dropped, () -> port.port(jar, name, results, null));
-            List<Map<String, Object>> made = new ArrayList<>(results.subList(before, results.size()));
-            if (kept != null && unlinked(made) >= unlinked(keptResults)) {
-                // The stand-in answered no more than the route did: the port with the route stands.
-                results.subList(before, results.size()).clear();
-                results.addAll(keptResults);
-                out = kept;
-                made = keptResults;
-                dropped = keptDropped;
-                answered = keptAnswered;
+        boolean prevRetry = fittingCanRetry;
+        try {
+            for (int round = 0; ; round++) {
+                int before = results.size();
                 unfit.clear();
-            }
-            kept = null;
-            Set<String> standIn = round == 4 ? new TreeSet<>() : unanswered(made, dropped);
-            standIn.removeAll(tried);
-            if ((dropped.containsAll(unfit) && standIn.isEmpty()) || round == 4) {
-                if (!dropped.isEmpty() && !made.isEmpty()) {
-                    @SuppressWarnings("unchecked") Map<String, Integer> changed = (Map<String, Integer>) made.get(made.size() - 1).get("changed");
-                    for (String old : dropped) {
-                        changed.merge((answered.contains(old) ? "class route left out, its stand-in answers the mod's uses: " : "class route left out, the verifier refuses it: ")
-                            + Exposure.dotted(old) + " -> " + Exposure.dotted(port.cls(old)), 1, Integer::sum);
-                    }
+                fittingCanRetry = round < 4;
+                JarEntries.Unpacked out = without(dropped, () -> port.port(jar, name, results, null));
+                List<Map<String, Object>> made = new ArrayList<>(results.subList(before, results.size()));
+                if (kept != null && unlinked(made) >= unlinked(keptResults)) {
+                    // The stand-in answered no more than the route did: the port with the route stands.
+                    results.subList(before, results.size()).clear();
+                    results.addAll(keptResults);
+                    out = kept;
+                    made = keptResults;
+                    dropped = keptDropped;
+                    answered = keptAnswered;
+                    unfit.clear();
                 }
-                return out;
+                kept = null;
+                Set<String> standIn = round == 4 ? new TreeSet<>() : unanswered(made, dropped);
+                standIn.removeAll(tried);
+                if ((dropped.containsAll(unfit) && standIn.isEmpty()) || round == 4) {
+                    if (!dropped.isEmpty() && !made.isEmpty()) {
+                        @SuppressWarnings("unchecked") Map<String, Integer> changed = (Map<String, Integer>) made.get(made.size() - 1).get("changed");
+                        for (String old : dropped) {
+                            changed.merge((answered.contains(old) ? "class route left out, its stand-in answers the mod's uses: " : "class route left out, the verifier refuses it: ")
+                                + Exposure.dotted(old) + " -> " + Exposure.dotted(port.cls(old)), 1, Integer::sum);
+                        }
+                    }
+                    return out;
+                }
+                boolean settled = dropped.containsAll(unfit);
+                dropped = new TreeSet<>(dropped);
+                if (settled) {
+                    // The verifier is content: try the stand-ins, keeping this port to fall back on.
+                    kept = out;
+                    keptResults = made;
+                    keptDropped = new TreeSet<>(dropped);
+                    keptAnswered = new TreeSet<>(answered);
+                    tried.addAll(standIn);
+                    answered = new TreeSet<>(answered);
+                    answered.addAll(standIn);
+                    dropped.addAll(standIn);
+                }
+                dropped.addAll(unfit);
+                results.subList(before, results.size()).clear();
             }
-            boolean settled = dropped.containsAll(unfit);
-            dropped = new TreeSet<>(dropped);
-            if (settled) {
-                // The verifier is content: try the stand-ins, keeping this port to fall back on.
-                kept = out;
-                keptResults = made;
-                keptDropped = new TreeSet<>(dropped);
-                keptAnswered = new TreeSet<>(answered);
-                tried.addAll(standIn);
-                answered = new TreeSet<>(answered);
-                answered.addAll(standIn);
-                dropped.addAll(standIn);
-            }
-            dropped.addAll(unfit);
-            results.subList(before, results.size()).clear();
+        } finally {
+            fittingCanRetry = prevRetry;
         }
     }
 

@@ -72,10 +72,12 @@ final class GameCode {
         String[] mapDl = GameDiff.download(vj, "client_mappings");
         Path clientJar = GameDiff.verified(clientDl, "client-" + version + ".jar");
         Path mapFile = mapDl == null ? null : GameDiff.verified(mapDl, "client-" + version + ".txt");
-        // Read client JAR entries by entry name (zero ClassReader) in parallel with ProGuard mappings parsing.
+        String cSha = clientDl != null && clientDl[1] != null ? clientDl[1].substring(0, Math.min(12, clientDl[1].length())) : "nojar";
+        String mSha = mapDl != null && mapDl[1] != null ? mapDl[1].substring(0, Math.min(12, mapDl[1].length())) : "nomap";
+        // Read client JAR entries by entry name (zero ClassReader) in parallel with binary-cached ProGuard mappings.
         var pgFut = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
-                return mapFile == null ? null : VersionMap.Proguard.read(mapFile);
+                return mapFile == null ? null : readProguardCached(version, mapFile, mSha);
             } catch (Exception e) {
                 throw new java.util.concurrent.CompletionException(e);
             }
@@ -97,10 +99,107 @@ final class GameCode {
         } catch (java.util.concurrent.CompletionException e) {
             throw e.getCause() instanceof Exception ex ? ex : e;
         }
-        String cSha = clientDl != null && clientDl[1] != null ? clientDl[1].substring(0, Math.min(12, clientDl[1].length())) : "nojar";
-        String mSha = mapDl != null && mapDl[1] != null ? mapDl[1].substring(0, Math.min(12, mapDl[1].length())) : "nomap";
         Path idx = Exposure.HOME.resolve("snaps").resolve("code-" + version + "-" + cSha + "-" + mSha + ".bin");
         return new Object[] { all, pg, idx };
+    }
+
+    private static final int PG_MAGIC = 0x4D504743; // "MPGC"
+    private static final int PG_SCHEMA = 1;
+
+    private static VersionMap.Proguard readProguardCached(String version, Path mapFile, String mSha) throws Exception {
+        VersionMap.Proguard inMem = VersionMap.Proguard.READ.get(mapFile);
+        if (inMem != null) {
+            return inMem;
+        }
+        Path pgFile = Exposure.HOME.resolve("snaps").resolve("pg-" + version + "-" + mSha + ".bin");
+        VersionMap.Proguard loaded = tryLoadProguard(pgFile);
+        if (loaded != null) {
+            VersionMap.Proguard prev = VersionMap.Proguard.READ.putIfAbsent(mapFile, loaded);
+            return prev != null ? prev : loaded;
+        }
+        VersionMap.Proguard parsed = VersionMap.Proguard.read(mapFile);
+        saveProguard(pgFile, parsed);
+        return parsed;
+    }
+
+    private static VersionMap.Proguard tryLoadProguard(Path pgFile) {
+        if (!Files.isRegularFile(pgFile)) {
+            return null;
+        }
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(pgFile), 65536))) {
+            if (in.readInt() != PG_MAGIC || in.readInt() != PG_SCHEMA) {
+                return null;
+            }
+            String[] pool = VersionMap.SnapIO.readPool(in);
+            VersionMap.Proguard pg = new VersionMap.Proguard();
+            int cn = in.readInt();
+            for (int i = 0; i < cn; i++) {
+                pg.classes.put(pool[in.readInt()], pool[in.readInt()]);
+            }
+            int fn = in.readInt();
+            for (int i = 0; i < fn; i++) {
+                pg.fields.put(pool[in.readInt()] + "." + pool[in.readInt()], pool[in.readInt()]);
+            }
+            int mn = in.readInt();
+            for (int i = 0; i < mn; i++) {
+                pg.methods.put(pool[in.readInt()] + "." + pool[in.readInt()] + pool[in.readInt()], pool[in.readInt()]);
+            }
+            return pg;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void saveProguard(Path pgFile, VersionMap.Proguard pg) {
+        try {
+            VersionMap.SnapIO.Pool pool = new VersionMap.SnapIO.Pool(pg.classes.size() * 4);
+            pg.classes.forEach((k, v) -> {
+                pool.id(k);
+                pool.id(v);
+            });
+            pg.fields.forEach((k, v) -> {
+                int dot = k.indexOf('.');
+                pool.id(k.substring(0, dot));
+                pool.id(k.substring(dot + 1));
+                pool.id(v);
+            });
+            pg.methods.forEach((k, v) -> {
+                int dot = k.indexOf('.');
+                int paren = k.indexOf('(', dot + 1);
+                pool.id(k.substring(0, dot));
+                pool.id(k.substring(dot + 1, paren));
+                pool.id(k.substring(paren));
+                pool.id(v);
+            });
+            VersionMap.SnapIO.writeAtomic(pgFile, out -> {
+                out.writeInt(PG_MAGIC);
+                out.writeInt(PG_SCHEMA);
+                pool.write(out);
+                out.writeInt(pg.classes.size());
+                for (var e : pg.classes.entrySet()) {
+                    out.writeInt(pool.id(e.getKey()));
+                    out.writeInt(pool.id(e.getValue()));
+                }
+                out.writeInt(pg.fields.size());
+                for (var e : pg.fields.entrySet()) {
+                    int dot = e.getKey().indexOf('.');
+                    out.writeInt(pool.id(e.getKey().substring(0, dot)));
+                    out.writeInt(pool.id(e.getKey().substring(dot + 1)));
+                    out.writeInt(pool.id(e.getValue()));
+                }
+                out.writeInt(pg.methods.size());
+                for (var e : pg.methods.entrySet()) {
+                    int dot = e.getKey().indexOf('.');
+                    int paren = e.getKey().indexOf('(', dot + 1);
+                    out.writeInt(pool.id(e.getKey().substring(0, dot)));
+                    out.writeInt(pool.id(e.getKey().substring(dot + 1, paren)));
+                    out.writeInt(pool.id(e.getKey().substring(paren)));
+                    out.writeInt(pool.id(e.getValue()));
+                }
+            });
+        } catch (Throwable ignored) {
+            // Non-fatal: next run will parse the text mappings.
+        }
     }
 
     /** A box's primitive and the call that unboxes it. */

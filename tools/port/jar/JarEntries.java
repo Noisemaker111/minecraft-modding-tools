@@ -447,6 +447,107 @@ final class JarEntries {
         }
     }
 
+    /**
+     * Fast constant-pool check for LambdaMetafactory: returns true only if at least one CONSTANT_InvokeDynamic
+     * descriptor in b returns a reference type L<iface>; contained in targetIfaces. Conservative (returns true) on
+     * malformed constant pools.
+     */
+    static boolean invokeDynamicReturnsAny(byte[] b, ByteNameSet targetIfaces) {
+        if (targetIfaces == null || targetIfaces.empty) {
+            return false;
+        }
+        if (b == null || b.length < 16 || b[0] != (byte) 0xCA || b[1] != (byte) 0xFE || b[2] != (byte) 0xBA || b[3] != (byte) 0xBE) {
+            return true;
+        }
+        int end = b.length;
+        int cpCount = ((b[8] & 0xFF) << 8) | (b[9] & 0xFF);
+        int[] utfOff = new int[cpCount];
+        int[] utfLen = new int[cpCount];
+        int[] natDesc = new int[cpCount];
+        int[] indyNat = null;
+        int indyCount = 0;
+        int pos = 10;
+        for (int i = 1; i < cpCount; i++) {
+            if (pos >= end) {
+                return true;
+            }
+            int tag = b[pos++] & 0xFF;
+            switch (tag) {
+                case 1 -> {
+                    if (pos + 2 > end) {
+                        return true;
+                    }
+                    int len = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                    pos += 2;
+                    if (pos + len > end) {
+                        return true;
+                    }
+                    utfOff[i] = pos;
+                    utfLen[i] = len;
+                    pos += len;
+                }
+                case 12 -> {
+                    if (pos + 4 > end) {
+                        return true;
+                    }
+                    natDesc[i] = ((b[pos + 2] & 0xFF) << 8) | (b[pos + 3] & 0xFF);
+                    pos += 4;
+                }
+                case 18 -> {
+                    if (pos + 4 > end) {
+                        return true;
+                    }
+                    int natIdx = ((b[pos + 2] & 0xFF) << 8) | (b[pos + 3] & 0xFF);
+                    pos += 4;
+                    if (indyNat == null) {
+                        indyNat = new int[Math.min(cpCount, 32)];
+                    } else if (indyCount == indyNat.length) {
+                        indyNat = Arrays.copyOf(indyNat, indyNat.length * 2);
+                    }
+                    indyNat[indyCount++] = natIdx;
+                }
+                case 3, 4, 9, 10, 11, 17 -> pos += 4;
+                case 5, 6 -> {
+                    pos += 8;
+                    i++;
+                }
+                case 7, 8, 16, 19, 20 -> pos += 2;
+                case 15 -> pos += 3;
+                default -> {
+                    return true;
+                }
+            }
+        }
+        for (int k = 0; k < indyCount; k++) {
+            int natIdx = indyNat[k];
+            if (natIdx <= 0 || natIdx >= cpCount) {
+                continue;
+            }
+            int dIdx = natDesc[natIdx];
+            if (dIdx <= 0 || dIdx >= cpCount || utfOff[dIdx] == 0) {
+                continue;
+            }
+            int off = utfOff[dIdx];
+            int len = utfLen[dIdx];
+            int lim = off + len;
+            if (len < 4 || b[lim - 1] != ';') {
+                continue;
+            }
+            int rp = lim - 2;
+            while (rp >= off && b[rp] != ')') {
+                rp--;
+            }
+            if (rp >= off && rp + 2 < lim - 1 && b[rp + 1] == 'L') {
+                int start = rp + 2;
+                int clen = (lim - 1) - start;
+                if (targetIfaces.contains(b, start, clen)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Zero-allocation constant-pool type scan against one or two ByteNameSets. */
     static boolean referencesAny(byte[] b, ByteNameSet first, ByteNameSet second) {
         if ((first == null || first.empty) && (second == null || second.empty)) {
@@ -772,38 +873,130 @@ final class JarEntries {
         redigest(files, was, after, null);
     }
 
-    static void redigest(Map<String, byte[]> files, Map<String, byte[]> was, Map<String, byte[]> after, java.util.concurrent.ForkJoinPool pool) {
-        Map<String, String> moved = new HashMap<>();
-        boolean[] firstHex = new boolean[256];
-        for (var e : after.entrySet()) {
-            byte[] before = was.get(e.getKey());
-            if (before == null || Arrays.equals(before, e.getValue())) {
+    /** Bitmask of digest hex run lengths (bit 0 = 32 MD5, bit 1 = 40 SHA-1, bit 2 = 64 SHA-256) present in raw. */
+    private static int hexRunMask(byte[] raw) {
+        int mask = 0;
+        int len = raw.length;
+        int i = 0;
+        while (i < len) {
+            if (!HEX_BYTE[raw[i] & 0xFF]) {
+                i++;
                 continue;
             }
-            for (String algorithm : List.of("MD5", "SHA-1", "SHA-256")) {
-                try {
-                    var digest = java.security.MessageDigest.getInstance(algorithm);
-                    String fromHex = HexFormat.of().formatHex(digest.digest(before));
-                    String toHex = HexFormat.of().formatHex(digest.digest(e.getValue()));
-                    moved.put(fromHex, toHex);
-                    char c0 = fromHex.charAt(0);
-                    firstHex[c0] = true;
-                    firstHex[Character.toUpperCase(c0)] = true;
-                } catch (java.security.NoSuchAlgorithmException missing) {
-                    throw new IllegalStateException(missing);
-                }
+            int start = i;
+            while (i < len && HEX_BYTE[raw[i] & 0xFF]) {
+                i++;
+            }
+            int run = i - start;
+            if (run == 32) {
+                mask |= 1;
+            } else if (run == 40) {
+                mask |= 2;
+            } else if (run == 64) {
+                mask |= 4;
+            }
+            if (mask == 7) {
+                return 7;
             }
         }
-        if (moved.isEmpty()) {
+        return mask;
+    }
+
+    private static void digestPair(byte[][] pair, String algorithm, String[] fromHexArr, String[] toHexArr, int j) {
+        try {
+            var digest = java.security.MessageDigest.getInstance(algorithm);
+            fromHexArr[j] = HexFormat.of().formatHex(digest.digest(pair[0]));
+            toHexArr[j] = HexFormat.of().formatHex(digest.digest(pair[1]));
+        } catch (java.security.NoSuchAlgorithmException missing) {
+            throw new IllegalStateException(missing);
+        }
+    }
+
+    static void redigest(Map<String, byte[]> files, Map<String, byte[]> was, Map<String, byte[]> after, java.util.concurrent.ForkJoinPool pool) {
+        List<byte[][]> changedJars = null;
+        for (var e : after.entrySet()) {
+            byte[] before = was.get(e.getKey());
+            byte[] now = e.getValue();
+            if (before != null && !Arrays.equals(before, now)) {
+                if (changedJars == null) {
+                    changedJars = new ArrayList<>();
+                }
+                changedJars.add(new byte[][] { before, now });
+            }
+        }
+        if (changedJars == null) {
             return;
         }
-        List<Map.Entry<String, byte[]>> targets = new ArrayList<>();
+        List<Map.Entry<String, byte[]>> candidates = new ArrayList<>();
         for (var e : files.entrySet()) {
             String n = e.getKey();
             byte[] raw = e.getValue();
             if (!n.endsWith(".class") && !n.endsWith(".jar") && raw.length >= 32 && raw.length <= 1 << 20) {
-                targets.add(e);
+                candidates.add(e);
             }
+        }
+        if (candidates.isEmpty()) {
+            return;
+        }
+        // Scan candidate files FIRST for 32/40/64-char hex runs so we never compute MD5/SHA-1/SHA-256 of large nested
+        // jars when no file in the jar even contains a hex digest of that length.
+        int cn = candidates.size();
+        int[] masks = new int[cn];
+        if (pool != null && cn >= 128) {
+            runChunks(pool, cn, 64, (lo, hi) -> {
+                for (int idx = lo; idx < hi; idx++) {
+                    masks[idx] = hexRunMask(candidates.get(idx).getValue());
+                }
+            });
+        } else {
+            for (int idx = 0; idx < cn; idx++) {
+                masks[idx] = hexRunMask(candidates.get(idx).getValue());
+            }
+        }
+        int neededMask = 0;
+        List<Map.Entry<String, byte[]>> targets = new ArrayList<>();
+        for (int idx = 0; idx < cn; idx++) {
+            if (masks[idx] != 0) {
+                neededMask |= masks[idx];
+                targets.add(candidates.get(idx));
+            }
+        }
+        if (neededMask == 0) {
+            return;
+        }
+        List<String> algos = new ArrayList<>(3);
+        if ((neededMask & 1) != 0) {
+            algos.add("MD5");
+        }
+        if ((neededMask & 2) != 0) {
+            algos.add("SHA-1");
+        }
+        if ((neededMask & 4) != 0) {
+            algos.add("SHA-256");
+        }
+        int jobs = changedJars.size() * algos.size();
+        String[] fromHexArr = new String[jobs];
+        String[] toHexArr = new String[jobs];
+        List<byte[][]> finalChanged = changedJars;
+        if (pool != null && jobs >= 2) {
+            runChunks(pool, jobs, 1, (lo, hi) -> {
+                for (int j = lo; j < hi; j++) {
+                    digestPair(finalChanged.get(j / algos.size()), algos.get(j % algos.size()), fromHexArr, toHexArr, j);
+                }
+            });
+        } else {
+            for (int j = 0; j < jobs; j++) {
+                digestPair(finalChanged.get(j / algos.size()), algos.get(j % algos.size()), fromHexArr, toHexArr, j);
+            }
+        }
+        Map<String, String> moved = new HashMap<>(jobs * 2);
+        boolean[] firstHex = new boolean[256];
+        for (int j = 0; j < jobs; j++) {
+            String fromHex = fromHexArr[j];
+            moved.put(fromHex, toHexArr[j]);
+            char c0 = fromHex.charAt(0);
+            firstHex[c0] = true;
+            firstHex[Character.toUpperCase(c0)] = true;
         }
         int n = targets.size();
         if (pool != null && n >= 128) {
@@ -1014,8 +1207,12 @@ final class JarEntries {
 
         /** The jar: each file after the folders it is in, which take their times from times, as do the files. */
         byte[] zip(int level) throws IOException {
+            return zip(level, null);
+        }
+
+        byte[] zip(int level, java.util.concurrent.ForkJoinPool pool) throws IOException {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            zipTo(buffer, level);
+            zipTo(buffer, level, pool);
             return buffer.toByteArray();
         }
 

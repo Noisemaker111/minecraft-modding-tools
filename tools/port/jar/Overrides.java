@@ -153,7 +153,7 @@ final class Overrides {
         if (bytes == null || bytes.length < 8 || (((bytes[6] & 0xFF) << 8) | (bytes[7] & 0xFF)) < Opcodes.V1_8 || LAMBDA_NEEDLE.indexIn(bytes) < 0) {
             return List.of();
         }
-        if (changedInterfaces != null && (changedInterfaces.empty || !JarEntries.referencesAny(bytes, changedInterfaces, null))) {
+        if (changedInterfaces != null && (changedInterfaces.empty || !JarEntries.invokeDynamicReturnsAny(bytes, changedInterfaces))) {
             return List.of();
         }
         List<Object[]> made = new ArrayList<>(); // {interface, method, sam descriptor, impl handle, captured descriptor, made2 descriptor}
