@@ -35,7 +35,7 @@ final class JarPortDroppedArgumentTest {
         String calls = superCall(JarPortTest.entries(out).get("n15/MyPlate.class"));
         JarPortTest.expect(calls.equals("w3/Plate(I)V"), "the subclass calls the older constructor without the value: " + calls);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("jar-port: dropped constructor arguments checked");
     }

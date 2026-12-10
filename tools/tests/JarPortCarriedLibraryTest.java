@@ -51,7 +51,7 @@ final class JarPortCarriedLibraryTest {
         JarPortTest.expect(copies == 1 && againMeta.indexOf(nested) == againMeta.lastIndexOf(nested),
             "a port across a further update keeps the one carried jar it has: " + copies + " " + againMeta);
         if (JarPortTest.failures > 0) {
-            System.exit(1);
+            throw new AssertionError(JarPortTest.failures + " check(s) failed");
         }
         System.out.println("jar-port: carried libraries checked");
     }
