@@ -4,17 +4,19 @@ The Project Lead's ground truth across compactions: where the project stands and
 stops being true; what a change did belongs in its PR, how something works next to its code. Numbers here are dated
 and point at the record that holds them, so a reader re-reads the record instead of trusting the copy.
 
-Last checked: 2026-12-09 9:07 PM EST, main at `44f9b855` + direct trunk-based commits enabled.
+Last checked: 2026-12-09 10:07 PM EST, main at `33cb002d` (0 open PRs; trunk-based direct commits active; all post-push CI green).
 
 ## Active board (2026-12-09)
 
-- **Landed today on `main`:** #259 (4th Wall MMT rules migrated into `AGENTS.md`), #260 (`mmt why` root-cause output in `bench/run-tests.ts` + VPS JDK PATH fallback + `!tools/cli/Why.java` in `integration.yml`), #226 (`t3/maven-artifact-cache`), #261 (retired `install-mmt.ps1`, `mmt.ps1`, `Lab*.java`, -7,629 lines), #262 (salvaged Mixin signature retargeting + cascade call templates, -132 broken refs, 0 regressions), #263 (bounded `run-tests.ts` concurrency cutting 4-core `self-test` ~2x, `Why.java` Windows `--jq` fix, `PackageAcceptanceTest` temp-dir isolation), #264 (forward `copyOlder` in `NewerCode.java`, -275 broken refs across 105 mods, 0 regressions). Closed superseded #218 and deleted all 15 superseded local branches + 4 stale worktrees.
-- **In progress now:**
-  1. PR #227 (`t3/smallest-first`, Bun+TS canary workflows, live 2-slice cloud proof `48439598337` passed): final CI run after rebasing onto bounded `run-tests.ts` (last queued PR before direct-commit workflow).
-  2. `lead/salvage-fabric-1192-backport` (`rescue/c4373fe3`: `CarriedLibraries.java` + `Constructors.java` + 1.19.2 backport) — will land directly on `main` once proven.
-  3. `lead/fabric-1204-1205-standins` (pruning 26 hand stand-ins on top of `forward copyOlder`) — will land directly on `main` once proven.
-- **Next unblocked:**
-  - Salvage `t3/neoforge-backport-1204` (`Overrides.java` + `StandinClasses.java` + 1.20.4 backport), then top mod-unblocking semantic redesigns (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`) + `B1`–`B3` bridge mirrors/layers + migrating `bench/exposure.py` to Bun + TS.
+- **Landed today on `main`:**
+  - Tooling & workflow: #259 (4th Wall MMT rules migrated into `AGENTS.md`), #260 (`mmt why` root-cause output in `bench/run-tests.ts` + VPS JDK PATH fallback + `!tools/cli/Why.java` in `integration.yml`), #226 (`t3/maven-artifact-cache`), #261 (retired `install-mmt.ps1`, `mmt.ps1`, `Lab*.java`, -7,629 lines), #263 (bounded `run-tests.ts` concurrency cutting 4-core `self-test` ~2x, `Why.java` Windows `--jq` fix, `PackageAcceptanceTest` temp-dir isolation), `b70daf83` (trunk-based direct commits to `main` + ruleset `27330521` admin bypass + post-push CI), #227 (`t3/smallest-first` Bun+TS canary workflows, live cloud proof `48439598337`), `33cb002d` (`bench/portboard/porter.py` VPS `jdk-25*` auto-detection). Closed #218 and pruned 15 superseded local branches + 4 stale worktrees.
+  - Porting: #262 (Mixin signature retargets + cascade call templates, -132 broken refs, 0 regressions), #264 (forward `copyOlder` in `NewerCode.java`, -275 broken refs across 105 mods, 0 regressions), `99edd7bc` (Fabric 1.20.4 -> 1.20.5 stand-ins pruned against `copyOlder`: +10 Fabric mods linking, 8/10 `start-check`, +1 NeoForge mod, -592 broken uses, 0 regressions), `40ccaf11` (`CarriedLibraries`/`Constructors`/`JarEntries` + Fabric 1.20.1 -> 1.19.2 backport: +9 Fabric mods linking, 7/9 `start-check`, -1,340 broken refs, 0 regressions).
+- **In progress now (revived after 10:04 PM EST server restart; both ~1–2 min from finish):**
+  1. `lead/1212-semantic-redesigns` (Neon high): `1.21.1 -> 1.21.2` shared semantic stand-ins (~+8 Fabric / +3 NeoForge mods linking, -554 NeoForge broken uses, `jar-port` 55/55 + `start-check` already run) — finishing final `exposure.py jars` check & push.
+  2. `lead/neoforge-backport-1204` (Opus 5.5 high): last unmerged Nov 28 porting branch (`t3/neoforge-backport-1204`, +11 newly linked NeoForge 1.20.4 mods + `start-check` missing-assets-folder fix `33fef758`) — finishing final `start-check` & push.
+- **Next unblocked (after landing those 2 directly onto `main`):**
+  - Build `bun bench/exposure-ab.ts --base origin/main --only <pair>` (4th Wall fleet audit handoff — replaces 32 manual detached worktree A/B runs + fixes `exposure.py compare` crashing on `jars` summaries) and continue migrating remaining Python runners (`bench/exposure.py`) to Bun + TS.
+  - Next porting push: `B1`–`B3` bridge mirrors/layers + next top mod-unblocking semantic redesigns (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`).
 - **Parked for Jon's scope check:**
   - `atm9-performance` (PR #105: Goal 5 `pack-run --players N`, `MmtCrowd`, Forge 1.20.1 SRG agent, per-mod lag attribution, 3 ATM9 perf runs) — kept untouched aside until Jon reviews whether it fits scope.
 
