@@ -1,5 +1,6 @@
 package mmt.standin.net.minecraft.client.renderer;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,7 +28,7 @@ import net.minecraft.resources.ResourceLocation;
  * cutoutMipped, cutout, translucent, tripwire, crosshair(t) a memoized type on CROSSHAIR with texture t, mojangLogo() one on
  * MOJANG_LOGO with LoadingOverlay's logo. 1.21.6 keeps the pipelines, the shards, RenderType.create and
  * solid/cutoutMipped/cutout/tripwire; texture shards lost their blur flag (now the sampler's), so the same types are made
- * without it.
+ * without it. 1.21.5's getRenderPipeline returned the pipeline field in CompositeRenderType, which 1.21.6 still holds.
  *
  * Agrees with the same primer: "RenderTypes used for defining how a block or fluid should render are now replaced with
  * ChunkSectionLayers ... certain RenderTypes are removed, like TRANSLUCENT", "chunkBufferLayers is removed", "crosshair is removed", "mojangLogo is removed".
@@ -60,6 +61,10 @@ public final class RenderType {
 
     public static net.minecraft.client.renderer.RenderType translucent() {
         return TRANSLUCENT;
+    }
+
+    public static RenderPipeline getRenderPipeline(net.minecraft.client.renderer.RenderType self) {
+        return ((net.minecraft.client.renderer.RenderType.CompositeRenderType) self).renderPipeline;
     }
 
     public static List chunkBufferLayers() {
