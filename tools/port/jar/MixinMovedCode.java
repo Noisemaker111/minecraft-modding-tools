@@ -47,7 +47,7 @@ final class MixinMovedCode {
         return Math.max(a.length, b.length) == 0 ? 0 : (double) common / Math.max(a.length, b.length);
     }
 
-    final Map<String, Optional<GameDiff.Meth>> movedCode = new HashMap<>();
+    final Map<String, Optional<GameDiff.Meth>> movedCode = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * Where the code of a method the update dropped from its class (old names) went: the one method of the new class whose

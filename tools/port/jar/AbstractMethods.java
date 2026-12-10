@@ -213,7 +213,7 @@ final class AbstractMethods {
     /** A method body that only returns, as GameCode.bodies writes it. */
     static final String EMPTY = Opcodes.RETURN + "\n";
 
-    final Map<String, Optional<String>> tookWork = new HashMap<>();
+    final Map<String, Optional<String>> tookWork = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * A game method (class.name+desc, new names) that calls k's method n, was in the old release too (as it is, or

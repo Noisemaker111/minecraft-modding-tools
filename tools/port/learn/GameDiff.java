@@ -204,7 +204,7 @@ public final class GameDiff {
         final String desc;
         int flags; // widened by the loader's access transformer (Exposure.loaderAccess)
         String ops = ""; // null, as refs is, until its class's code is read in a release read without it (references)
-        Ref[] refs = new Ref[0];
+        volatile Ref[] refs = new Ref[0];
         boolean hasCode;
         String id;
         int[] bigrams;
@@ -228,6 +228,10 @@ public final class GameDiff {
          * release. What is read then is what a whole read gives each method of the class.
          */
         Ref[] references() {
+            Ref[] existing = refs;
+            if (existing != null) {
+                return existing;
+            }
             synchronized (owner) {
                 if (refs == null) {
                     if (owner.origin == null && owner.snap != null) {
