@@ -268,7 +268,8 @@ public final class PerfTest {
     public static final class Toggled {
         public static boolean FAST, WRONG;
         static long[] work() {
-            long n = 3_000_000L;
+            // Long enough to cross multiple Windows 15.6 ms GetThreadTimes ticks even under JIT, unlike 3M.
+            long n = 60_000_000L;
             long sum = FAST ? n * (n - 1) / 2 : 0;
             for (long i = 0; !FAST && i < n; i++) sum += i;
             return new long[]{sum, WRONG ? 1 : 0};

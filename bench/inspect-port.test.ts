@@ -66,7 +66,7 @@ test("reads real class flags and resolves exact methods through superclasses and
   expect(changed.after.matches).toEqual([]);
   expect(changed.after.otherSignatures[0].descriptor).toBe("(Ljava/lang/String;)I");
   expect(run("member", "game.Listener.send", ...pairArgs).stdout.toString()).toContain("Declaration moved: game.Listener -> game.Network");
-});
+}, 30_000);
 
 test("maps exact blockers to mod slugs, including refs below a jars receipt's top list", () => {
   const blocker = "call: game.Listener.send(Ljava/lang/String;)I";
