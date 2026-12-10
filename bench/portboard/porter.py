@@ -15,10 +15,13 @@ from portboard import cachekeys, gamereleases, javalevels, settings
 
 def java():
     jdk = Path(os.path.expanduser("~")) / ".mmt" / "jdks"
-    for candidate in sorted(jdk.glob("temurin-25*"), reverse=True) + sorted(jdk.glob("temurin-2[5-9]*"), reverse=True):
-        exe = candidate / "bin" / ("java.exe" if os.name == "nt" else "java")
-        if exe.is_file():
-            return str(exe)
+    name = "java.exe" if os.name == "nt" else "java"
+    cname = "javac.exe" if os.name == "nt" else "javac"
+    for pattern in ("temurin-25*", "jdk-25*", "temurin-2[5-9]*", "jdk-2[5-9]*"):
+        for candidate in sorted(jdk.glob(pattern), reverse=True):
+            exe = candidate / "bin" / name
+            if exe.is_file() and (candidate / "bin" / cname).is_file():
+                return str(exe)
     return "java"
 
 
