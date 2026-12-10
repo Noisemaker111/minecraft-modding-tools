@@ -122,9 +122,11 @@ final class Copier {
     }
 
     /**
-     * Whether b has a's method owner.name+desc: under its own name, or where the route moves it with arguments the old
-     * call's still fit (a rename the port follows, as Linking.target does, which the copy would only shadow). A route to
-     * a method taking other types (1.21's enchant(Holder, int), 1.20.6's enchant(Enchantment, int)) links nothing.
+     * Whether b has a's method owner.name+desc where a call to it links, as Linking.target and Sites find it: under its
+     * own name, or where the route moves it with arguments the old call's still fit (a rename the port follows, which the
+     * copy would only shadow), reached through the call's own class, or, a static method, where it moved. A route to a
+     * method taking other types (1.21's enchant(Holder, int), 1.20.6's enchant(Enchantment, int)), or one moved to a
+     * class the call's is not (1.21's Entity.getRandom(), on 1.20.6's LivingEntity), links nothing.
      */
     boolean inB(String owner, String name, String desc) {
         String mapped = port.desc(desc);
@@ -132,7 +134,14 @@ final class Copier {
             return true;
         }
         String[] moved = port.route.method(owner, name, desc);
-        return (moved[2].equals(mapped) || port.links.widens(mapped, moved[2])) && Exposure.declaring(port.b, moved[0], 'm', moved[1], moved[2]) != null;
+        if (!moved[2].equals(mapped) && !port.links.widens(mapped, moved[2])) {
+            return false;
+        }
+        if (Exposure.declaring(port.b, port.cls(owner), 'm', moved[1], moved[2]) != null) {
+            return true;
+        }
+        GameDiff.Cls was = Exposure.declaring(port.a, owner, 'm', name, desc);
+        return was != null && was.methods.get(name + desc).isStatic() && Exposure.declaring(port.b, moved[0], 'm', moved[1], moved[2]) != null;
     }
 
     /**
@@ -243,7 +252,7 @@ final class Copier {
 
     /**
      * Whether a's method decl.name+desc (a's names) can be copied: it has code; on a port forward, no other class of a's
-     * overrides it (overriddenInGame) and the newer release has not replaced it (replaced); its receiver's class is in
+     * overrides it (overriddenInGame), the newer release has not replaced it (replaced) and its receiver's class is in
      * b; and every class, field and method it uses is in b, is answered by the port (a route, rule or stand-in, which
      * ports the copy as the jar's code), or is another method of a that can be copied. Each copyable method gets its
      * copy's place in copies.
@@ -383,8 +392,8 @@ final class Copier {
                 };
             }
         }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        // A copy takes an instance method's receiver as its first parameter, of a class b must have.
-        boolean all = ok[0] && (!instance[0] || present(Type.getObjectType(decl)));
+        // On a port forward a copy takes an instance method's receiver as its first parameter, of a class b must have.
+        boolean all = ok[0] && (only == null || !instance[0] || present(Type.getObjectType(decl)));
         for (String[] c : calls) {
             all = all && port.a.classes.containsKey(c[0]) && !port.a.classes.get(c[0]).library && copyable(c[0], c[1], c[2], closure);
         }
