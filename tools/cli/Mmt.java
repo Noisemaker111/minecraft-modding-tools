@@ -81,7 +81,60 @@ public final class Mmt {
                 directory.resolve("result.json").toString()
             );
             Json.save(directory.resolve("result.json"), result);
+            emitPerf(total);
             return result;
+        }
+
+        private void emitPerf(double totalSeconds) {
+            try {
+                String env = System.getenv("MMT_PERF_LOG");
+                Path log = env != null && !env.isBlank() ? Path.of(env) : Path.of(".runs", "perf", "stages.jsonl");
+                if (env == null && !Files.isDirectory(Path.of(".runs"))) return;
+                Files.createDirectories(log.toAbsolutePath().getParent());
+                double cpuS = 0.0;
+                var os = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+                if (os instanceof com.sun.management.OperatingSystemMXBean sun && sun.getProcessCpuTime() >= 0) {
+                    cpuS = Math.round((sun.getProcessCpuTime() / 1e9) * 1000.0) / 1000.0;
+                }
+                long peakBytes = 0;
+                for (var pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
+                    var u = pool.getPeakUsage();
+                    if (u != null && u.getUsed() > 0) peakBytes += u.getUsed();
+                }
+                double peakMb = Math.round((peakBytes / (1024.0 * 1024.0)) * 10.0) / 10.0;
+                String ts = Instant.now().toString();
+                StringBuilder sb = new StringBuilder();
+                for (Object s : stages) {
+                    var m = Json.object(s);
+                    double ms = m.get("seconds") instanceof Number n ? Math.round(n.doubleValue() * 10000.0) / 10.0 : 0.0;
+                    sb.append(Json.write(Json.map(
+                        "run", command + "-" + id,
+                        "cmd", command,
+                        "stage", String.valueOf(m.getOrDefault("name", "stage")),
+                        "parent", "total",
+                        "ms", ms,
+                        "bytes_in", 0,
+                        "bytes_out", 0,
+                        "items", 1,
+                        "cpu_s", 0.0,
+                        "peak_mb", peakMb,
+                        "ts", ts
+                    ))).append('\n');
+                }
+                sb.append(Json.write(Json.map(
+                    "run", command + "-" + id,
+                    "cmd", command,
+                    "stage", "total",
+                    "ms", Math.round(totalSeconds * 10000.0) / 10.0,
+                    "bytes_in", 0,
+                    "bytes_out", 0,
+                    "items", stages.size(),
+                    "cpu_s", cpuS,
+                    "peak_mb", peakMb,
+                    "ts", ts
+                ))).append('\n');
+                Files.writeString(log, sb.toString(), java.nio.charset.StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (Throwable ignored) {}
         }
     }
 

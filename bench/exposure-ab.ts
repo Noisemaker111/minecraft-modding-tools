@@ -22,6 +22,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { emitStage } from "./perf.ts";
 
 export const ROOT = resolve(import.meta.dir, "..");
 const WINDOWS = process.platform === "win32";
@@ -1262,8 +1263,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       process.on("SIGTERM", onSignal);
 
       try {
+        const perfRunId = `ab-${Date.now().toString(36)}-${process.pid}`;
+        const tPrep = performance.now();
         const baseCo = receipt ? null : prepareCheckout(opts.base, "base", opts.root, runDir, log);
-        if (baseCo) cleanups.push(baseCo.cleanup);
+        if (baseCo) {
+          cleanups.push(baseCo.cleanup);
+          emitStage({ run: perfRunId, cmd: "exposure-ab", stage: "prepare_base", parent: "total", ms: performance.now() - tPrep, bytes_in: 0, bytes_out: 0, items: 1, cpu_s: 0, peak_mb: Math.round(process.memoryUsage().rss / 1e6 * 10) / 10 });
+        }
         const baseSha = baseCo?.sha ?? receipt?.base.sha;
         if (receipt) log(`base from receipt ${receipt.source}${baseSha ? ` (${baseSha.slice(0, 8)})` : ""}: not run`);
 
@@ -1295,12 +1301,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             baseOut = receipt.files[pairKey(pair)];
           } else {
             baseOut = join(runDir, `base-${i}.json`);
+            const tBase = performance.now();
             baseSecs = await runJarsExposure(baseCo!.dir, pair, baseOut, filter, `${prefix} base`, log);
+            emitStage({ run: perfRunId, cmd: "exposure-ab", stage: `base:${pairKey(pair)}`, parent: "total", ms: performance.now() - tBase, bytes_in: 0, bytes_out: existsSync(baseOut) ? statSync(baseOut).size : 0, items: 1, cpu_s: 0, peak_mb: Math.round(process.memoryUsage().rss / 1e6 * 10) / 10 });
             baseRuns.push({ pair, file: baseOut });
           }
+          const tHead = performance.now();
           const headSecs = await runJarsExposure(headDir, pair, headOut, { ...filter, affected: opts.affected }, `${prefix} head`, log);
+          emitStage({ run: perfRunId, cmd: "exposure-ab", stage: `head:${pairKey(pair)}`, parent: "total", ms: performance.now() - tHead, bytes_in: 0, bytes_out: existsSync(headOut) ? statSync(headOut).size : 0, items: 1, cpu_s: 0, peak_mb: Math.round(process.memoryUsage().rss / 1e6 * 10) / 10 });
           comparisons.push(diffJarsSummaries(readJarsSummary(baseOut), readJarsSummary(headOut), { base: baseSecs, head: headSecs }));
         }
+        const abCpu = process.cpuUsage();
+        emitStage({ run: perfRunId, cmd: "exposure-ab", stage: "total", ms: performance.now() - started, bytes_in: 0, bytes_out: 0, items: pairs.length, cpu_s: (abCpu.user + abCpu.system) / 1e6, peak_mb: Math.round(process.memoryUsage().rss / 1e6 * 10) / 10 });
         if (baseCo) {
           // The base kept, so the next A/B against this commit runs only its head (--base-receipt).
           const dir = resolve(opts.saveBase ?? join(opts.root, ".runs", "exposure-ab", "receipts", `${baseCo.sha.slice(0, 12)}-${filterTag(filter.mods, filter.type)}`));

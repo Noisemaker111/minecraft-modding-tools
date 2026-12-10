@@ -386,11 +386,100 @@ public final class JarPort {
         }
 
         static final Map<String, java.util.concurrent.atomic.LongAdder> COUNTS = new java.util.concurrent.ConcurrentHashMap<>();
+        static final Map<String, java.util.concurrent.atomic.LongAdder> BYTES_IN = new java.util.concurrent.ConcurrentHashMap<>();
+        static final Map<String, java.util.concurrent.atomic.LongAdder> BYTES_OUT = new java.util.concurrent.ConcurrentHashMap<>();
+        static final Map<String, java.util.concurrent.atomic.LongAdder> ITEMS = new java.util.concurrent.ConcurrentHashMap<>();
         static final Map<String, Double> JARS = new java.util.concurrent.ConcurrentHashMap<>();
+        static final String RUN_ID = "jarport-" + Long.toString(System.currentTimeMillis(), 36) + "-" + ProcessHandle.current().pid();
 
         /** Counts one more of what (a second port kept, a verifier round ...). */
         static void count(String what) {
             COUNTS.computeIfAbsent(what, k -> new java.util.concurrent.atomic.LongAdder()).increment();
+        }
+
+        static void bytes(String stage, long in, long out, long items) {
+            if (in > 0) {
+                BYTES_IN.computeIfAbsent(stage, k -> new java.util.concurrent.atomic.LongAdder()).add(in);
+            }
+            if (out > 0) {
+                BYTES_OUT.computeIfAbsent(stage, k -> new java.util.concurrent.atomic.LongAdder()).add(out);
+            }
+            if (items > 0) {
+                ITEMS.computeIfAbsent(stage, k -> new java.util.concurrent.atomic.LongAdder()).add(items);
+            }
+        }
+
+        static double processCpuSeconds() {
+            var os = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+            if (os instanceof com.sun.management.OperatingSystemMXBean sun) {
+                long ns = sun.getProcessCpuTime();
+                if (ns >= 0) {
+                    return ns / 1e9;
+                }
+            }
+            return 0.0;
+        }
+
+        static double peakMb() {
+            long peak = 0;
+            for (var pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
+                var u = pool.getPeakUsage();
+                if (u != null && u.getUsed() > 0) {
+                    peak += u.getUsed();
+                }
+            }
+            return peak / (1024.0 * 1024.0);
+        }
+
+        /** Emits permanent JSONL stage records to $MMT_PERF_LOG or .runs/perf/stages.jsonl (never throws). */
+        static void flushJsonl(String cmd, long totalBytesIn, long totalBytesOut, int totalItems) {
+            try {
+                String env = System.getenv("MMT_PERF_LOG");
+                Path log = env != null && !env.isBlank() ? Path.of(env) : Path.of(".runs", "perf", "stages.jsonl");
+                Files.createDirectories(log.toAbsolutePath().getParent());
+                double cpuS = Math.round(processCpuSeconds() * 1000.0) / 1000.0;
+                double peak = Math.round(peakMb() * 10.0) / 10.0;
+                String ts = java.time.Instant.now().toString();
+                StringBuilder sb = new StringBuilder();
+                List<String> keys = new ArrayList<>(NANOS.keySet());
+                Collections.sort(keys);
+                for (String k : keys) {
+                    String trimmed = k.trim();
+                    String parent = k.startsWith("  ") ? "jar port (all of it)" : "total";
+                    double ms = Math.round(NANOS.get(k).sum() / 1e5) / 10.0;
+                    long bi = BYTES_IN.containsKey(k) ? BYTES_IN.get(k).sum() : 0L;
+                    long bo = BYTES_OUT.containsKey(k) ? BYTES_OUT.get(k).sum() : 0L;
+                    long it = ITEMS.containsKey(k) ? ITEMS.get(k).sum() : 0L;
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("run", RUN_ID);
+                    row.put("cmd", cmd);
+                    row.put("stage", trimmed);
+                    row.put("parent", parent);
+                    row.put("ms", ms);
+                    row.put("bytes_in", bi);
+                    row.put("bytes_out", bo);
+                    row.put("items", it);
+                    row.put("cpu_s", Math.round((ms / 1000.0) * 1000.0) / 1000.0);
+                    row.put("peak_mb", peak);
+                    row.put("ts", ts);
+                    sb.append(Json.write(row)).append('\n');
+                }
+                Map<String, Object> total = new LinkedHashMap<>();
+                total.put("run", RUN_ID);
+                total.put("cmd", cmd);
+                total.put("stage", "total");
+                total.put("ms", Math.round((System.nanoTime() - STARTED) / 1e5) / 10.0);
+                total.put("bytes_in", totalBytesIn);
+                total.put("bytes_out", totalBytesOut);
+                total.put("items", totalItems);
+                total.put("cpu_s", cpuS);
+                total.put("peak_mb", peak);
+                total.put("ts", ts);
+                sb.append(Json.write(total)).append('\n');
+                Files.writeString(log, sb.toString(), StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (Throwable ignored) {
+                // Never fail a port on perf logging.
+            }
         }
 
         /** Adds the seconds since started to one jar's port, for the slowest jars. */
@@ -448,6 +537,13 @@ public final class JarPort {
             }
             List<String> changed = Arrays.stream(changedStandins.split(",")).filter(v -> !v.isBlank()).toList();
             System.out.println(Json.write(affected(from, to, maps.get(0), loader, book, changed, jars)));
+            long totalIn = 0;
+            for (Path j : jars) {
+                if (Files.isRegularFile(j)) {
+                    totalIn += Files.size(j);
+                }
+            }
+            Stages.flushJsonl("jarport-affected", totalIn, 0, jars.size());
             return;
         }
         if (hopsOnly) {
@@ -484,6 +580,13 @@ public final class JarPort {
             System.exit(2);
         }
         portAll(targets, jars, loader, runtime, book, originalsDir, dataFrom);
+        long totalIn = 0;
+        for (Path j : jars) {
+            if (Files.isRegularFile(j)) {
+                totalIn += Files.size(j);
+            }
+        }
+        Stages.flushJsonl("jarport", totalIn, Stages.BYTES_OUT.values().stream().mapToLong(java.util.concurrent.atomic.LongAdder::sum).sum(), jars.size());
     }
 
     /**
@@ -992,6 +1095,7 @@ public final class JarPort {
                         JarEntries.Unpacked in;
                         if (first) {
                             byte[] shipped = Files.readAllBytes(jar);
+                            Stages.bytes("jar read", shipped.length, 0, 1);
                             if (!state.originals.containsKey(jar)) {
                                 state.originals.put(jar, port.loaderNames.originals(shipped, name));
                             }
@@ -1010,9 +1114,11 @@ public final class JarPort {
                             long zipping = System.nanoTime();
                             byte[] ported = port.port(out, results, state.originals.get(jar));
                             Stages.add("jar zip and hand-back", zipping);
+                            Stages.bytes("jar zip and hand-back", 0, ported.length, 1);
                             long writing = System.nanoTime();
                             if (!REPORT_ONLY) {
                                 Files.write(dest.apply(jar), ported);
+                                Stages.bytes("jar write and hash", 0, ported.length, 1);
                             }
                             // What the port wrote, as a hash: a mod whose ported jar is the same as before needs no new proof in game.
                             state.ported.put(jar, HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(ported), 0, 8));
