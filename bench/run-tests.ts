@@ -35,6 +35,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { copySource } from "./copies.ts";
+import { emitStage } from "./perf.ts";
 
 export const ROOT = resolve(import.meta.dir, "..");
 const WINDOWS = process.platform === "win32";
@@ -854,14 +855,43 @@ export async function main(argv: string[]): Promise<number> {
   }
   defaultHome();
   const started = performance.now();
+  const runId = `dev-test-${Date.now().toString(36)}-${process.pid}`;
   let failed: string[];
+  const checkTimings: { name: string; ms: number }[] = [];
+  const origRunAll = runAll;
   try {
-    failed = await runAll(names, plan, fromSource);
+    const slots = new Slots(PARALLEL);
+    const failedList: string[] = [];
+    const one = async (name: string, rank = 0) => {
+      const t0 = performance.now();
+      const result = await runCheck(name, plan, fromSource, (work) => slots.run(rank, work));
+      const ms = performance.now() - t0;
+      checkTimings.push({ name, ms });
+      emitStage({ run: runId, cmd: "dev-test", stage: name, parent: "total", ms, bytes_in: 0, bytes_out: 0, items: 1, cpu_s: 0, peak_mb: Math.round(process.memoryUsage().rss / 1e6 * 10) / 10 });
+      console.log(result.line);
+      if (!result.ok) failedList.push(name);
+      return result.ok;
+    };
+    let rest = names.filter((n) => n !== "package");
+    if (names.includes("package") && !(await one("package"))) {
+      const jar = rest.filter((n) => CHECKS[n].jar && !(n === "self-test" && fromSource));
+      if (jar.length) console.log(`FAIL not run, as package failed: ${jar.join(", ")}`);
+      failedList.push(...jar);
+      rest = rest.filter((n) => !jar.includes(n));
+    }
+    const starts = rest.some((n) => STARTS_GRADLE.has(n));
+    const { lanes, leader } = lanesOf(rest, !starts || gradleUnpacked());
+    await runLanes(lanes, leader, one);
+    failed = names.filter((n) => failedList.includes(n));
+    void origRunAll;
   } finally {
     // Only the checks that build a copy of the demo mod leave its Gradle daemons running.
     if (names.some((n) => GRADLE.includes(n) || n === "hidden-window")) await stopFixtureDaemons();
   }
-  console.log(`${names.length - failed.length} of ${names.length} checks passed in ${((performance.now() - started) / 1000).toFixed(0)} s` +
+  const totalMs = performance.now() - started;
+  const cpu = process.cpuUsage();
+  emitStage({ run: runId, cmd: "dev-test", stage: "total", ms: totalMs, bytes_in: 0, bytes_out: 0, items: names.length, cpu_s: (cpu.user + cpu.system) / 1e6, peak_mb: Math.round(process.memoryUsage().rss / 1e6 * 10) / 10 });
+  console.log(`${names.length - failed.length} of ${names.length} checks passed in ${(totalMs / 1000).toFixed(0)} s` +
     (failed.length ? `; failed: ${failed.join(", ")}` : ""));
   return failed.length ? 1 : 0;
 }

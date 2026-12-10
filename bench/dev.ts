@@ -14,6 +14,7 @@ const aliases = {
   inspect: { "-p": "--pair", "-c": "--bytecode", "-k": "--blocker", "-j": "--json" },
   start: { "-p": "--pair", "-m": "--mods", "-o": "--out", "-j": "--json" },
   board: { "-p": "--pair", "-n": "--top", "-j": "--json" },
+  perf: { "-c": "--cmd", "-l": "--list", "-j": "--json" },
   cloud: {},
   rules: {},
 };
@@ -39,6 +40,7 @@ Porting
 Coverage and sweeps
   mmt dev board -n 5                Show the most blocked hops from main's scoreboard
       -p/--pair PAIR  -n/--top N  -j/--json
+  mmt dev perf [-c NAME] [-l] [-j]  Show latest stage timings and diff vs previous run
   mmt dev cloud ports -f cases=ID   Run exposure|packs|ports|convert|load on GitHub
 
 Use mmt dev <action> --help for more options. PAIR is LOADER:FROM:TO.`;
@@ -201,6 +203,7 @@ const scripts = {
   copies: [BUN, "bench/copies.ts"],
   ab: [BUN, "bench/exposure-ab.ts"],
   inspect: [BUN, "bench/inspect-port.ts"],
+  perf: [BUN, "bench/perf.ts"],
   cloud: [BUN, "tools/cloud-run.ts"],
   rules: [PYTHON, "bench/rule_test.py"],
 };
