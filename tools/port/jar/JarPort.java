@@ -1768,6 +1768,9 @@ public final class JarPort {
         GameCode.SHARED.remove(version);
         Object[] gone = GameCode.READ.remove(version);
         if (gone != null) {
+            if (gone[0] instanceof GameCode.LazyJar lj) {
+                lj.close();
+            }
             synchronized (GameCode.CALLERS) {
                 GameCode.CALLERS.remove(gone[0]);
             }
@@ -1829,13 +1832,12 @@ public final class JarPort {
         } catch (java.util.concurrent.CompletionException e) {
             throw e.getCause() instanceof Exception ex ? ex : e;
         }
-        template.releaseVerifierResolverA();
-        template.releaseVerifierResolverB();
         template.retype.shared = template.retype;
         if (order.size() > 1) {
             // Pre-warm shared step indices in parallel across workers for multi-jar runs; single-mod runs compute lazily on demand.
             List<Runnable> warms = new ArrayList<>();
             warms.add(() -> {
+                template.releaseVerifierResolverB();
                 template.modMetadata.packFormats();
                 template.modMetadata.languageRange();
             });

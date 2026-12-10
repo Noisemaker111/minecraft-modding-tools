@@ -202,6 +202,13 @@ final class DataIds {
         return known.orElse(null);
     }
 
+    private static final int DATA_CACHE_MAGIC = 0x4D444341; // "MDCA"
+    private static final int DATA_CACHE_SCHEMA = 1;
+
+    private static Path snapPath(String name) {
+        return Exposure.HOME.resolve("snaps").resolve(name);
+    }
+
     static Map<String, Set<String>> readOrMake(String version) throws Exception {
         Path cache = CACHE.resolve(version + ".json");
         if (!Files.isRegularFile(cache)) {
@@ -209,6 +216,28 @@ final class DataIds {
         }
         if (!Files.isRegularFile(cache)) {
             return null;
+        }
+        long size = Files.size(cache);
+        long mtime = Files.getLastModifiedTime(cache).toMillis();
+        Path bin = snapPath("reg-" + version + "-" + size + "-" + mtime + ".bin");
+        if (Files.isRegularFile(bin)) {
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(bin), 65536))) {
+                if (in.readInt() == DATA_CACHE_MAGIC && in.readInt() == DATA_CACHE_SCHEMA) {
+                    int n = in.readInt();
+                    Map<String, Set<String>> out = new HashMap<>(n * 2);
+                    for (int i = 0; i < n; i++) {
+                        String reg = in.readUTF();
+                        int k = in.readInt();
+                        Set<String> ids = new HashSet<>(k * 2);
+                        for (int j = 0; j < k; j++) {
+                            ids.add(in.readUTF());
+                        }
+                        out.put(reg, ids);
+                    }
+                    return out;
+                }
+            } catch (Throwable ignored) {
+            }
         }
         Map<String, Set<String>> out = new HashMap<>();
         for (var e : Json.object(Json.parse(Files.readString(cache, StandardCharsets.UTF_8))).entrySet()) {
@@ -218,6 +247,18 @@ final class DataIds {
             }
             out.put(e.getKey(), ids);
         }
+        VersionMap.SnapIO.writeAtomic(bin, dos -> {
+            dos.writeInt(DATA_CACHE_MAGIC);
+            dos.writeInt(DATA_CACHE_SCHEMA);
+            dos.writeInt(out.size());
+            for (var e : out.entrySet()) {
+                dos.writeUTF(e.getKey());
+                dos.writeInt(e.getValue().size());
+                for (String id : e.getValue()) {
+                    dos.writeUTF(id);
+                }
+            }
+        });
         return out;
     }
 
@@ -275,13 +316,38 @@ final class DataIds {
     static Set<String> folders(String version) {
         Set<String> known = FOLDERS.computeIfAbsent(version, v -> {
             Set<String> out = new TreeSet<>();
-            try (ZipFile z = new ZipFile(clientJar(v).toFile())) {
-                for (var e = z.entries(); e.hasMoreElements(); ) {
-                    String[] parts = e.nextElement().getName().split("/");
-                    if (parts.length > 3 && parts[0].equals("data") && parts[1].equals("minecraft")) {
-                        out.add(parts[2].equals("tags") && parts.length > 4 ? "tags/" + parts[3] : parts[2]);
+            try {
+                Path jar = clientJar(v);
+                Path bin = snapPath("folders-" + v + "-" + Files.size(jar) + ".bin");
+                if (Files.isRegularFile(bin)) {
+                    try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(bin), 8192))) {
+                        if (in.readInt() == DATA_CACHE_MAGIC && in.readInt() == DATA_CACHE_SCHEMA) {
+                            int n = in.readInt();
+                            for (int i = 0; i < n; i++) {
+                                out.add(in.readUTF());
+                            }
+                            return out;
+                        }
+                    } catch (Throwable ignored) {
+                        out.clear();
                     }
                 }
+                try (ZipFile z = new ZipFile(jar.toFile())) {
+                    for (var e = z.entries(); e.hasMoreElements(); ) {
+                        String[] parts = e.nextElement().getName().split("/");
+                        if (parts.length > 3 && parts[0].equals("data") && parts[1].equals("minecraft")) {
+                            out.add(parts[2].equals("tags") && parts.length > 4 ? "tags/" + parts[3] : parts[2]);
+                        }
+                    }
+                }
+                VersionMap.SnapIO.writeAtomic(bin, dos -> {
+                    dos.writeInt(DATA_CACHE_MAGIC);
+                    dos.writeInt(DATA_CACHE_SCHEMA);
+                    dos.writeInt(out.size());
+                    for (String f : out) {
+                        dos.writeUTF(f);
+                    }
+                });
             } catch (Exception unreadable) {
                 out.add("");
             }
@@ -313,6 +379,25 @@ final class DataIds {
             try {
                 String json = GameDiff.versionJson(v);
                 Path jar = clientJar(v);
+                Path bin = snapPath("fixers-" + v + "-" + Files.size(jar) + ".bin");
+                if (Files.isRegularFile(bin)) {
+                    try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(bin), 16384))) {
+                        if (in.readInt() == DATA_CACHE_MAGIC && in.readInt() == DATA_CACHE_SCHEMA) {
+                            int pn = in.readInt();
+                            Set<List<String>> pairs = new HashSet<>(pn * 2);
+                            for (int i = 0; i < pn; i++) {
+                                pairs.add(List.of(in.readUTF(), in.readUTF()));
+                            }
+                            int prn = in.readInt();
+                            Set<String> prefixes = new HashSet<>(prn * 2);
+                            for (int i = 0; i < prn; i++) {
+                                prefixes.add(in.readUTF());
+                            }
+                            return new Fixers(pairs, prefixes);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
                 String[] mappings = GameDiff.download(json, "client_mappings");
                 // Obfuscated releases: the data fixer classes by their names in the jar, from Mojang's mappings.
                 Set<String> named = null;
@@ -329,13 +414,25 @@ final class DataIds {
                     for (var e = z.entries(); e.hasMoreElements(); ) {
                         ZipEntry ze = e.nextElement();
                         if (named == null ? ze.getName().startsWith("net/minecraft/util/datafix/") && ze.getName().endsWith(".class") : named.contains(ze.getName())) {
-                            try (InputStream in = z.getInputStream(ze)) {
-                                classes.add(in.readAllBytes());
-                            }
+                            classes.add(JarEntries.readSizedEntry(z, ze));
                         }
                     }
                 }
-                return read(classes);
+                Fixers built = read(classes);
+                VersionMap.SnapIO.writeAtomic(bin, dos -> {
+                    dos.writeInt(DATA_CACHE_MAGIC);
+                    dos.writeInt(DATA_CACHE_SCHEMA);
+                    dos.writeInt(built.pairs().size());
+                    for (List<String> p : built.pairs()) {
+                        dos.writeUTF(p.get(0));
+                        dos.writeUTF(p.get(1));
+                    }
+                    dos.writeInt(built.prefixes().size());
+                    for (String p : built.prefixes()) {
+                        dos.writeUTF(p);
+                    }
+                });
+                return built;
             } catch (Exception unreadable) {
                 return new Fixers(Set.of(), Set.of());
             }

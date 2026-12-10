@@ -189,40 +189,80 @@ final class PortVerifier {
     void verify(JarPort.Mod mod, Map<String, byte[]> ported, Map<String, byte[]> read, Set<String> onlyKeys) {
         // A failure in a jar that already has a reference that does not link is mostly that reference, left as written.
         boolean report = mod.unlinked.isEmpty();
-        Map<String, GameDiff.Cls> now = headers(mod, ported, read, true);
-        Set<String> baseChanged = port.hierarchyChanged();
-        JarEntries.ByteNameSet baseChangedBytes = port.hierarchyChangedBytes();
-        // Track mod classes whose header (isInterface/sup) changed, were newly added, or whose superclass is in hierarchyChanged (downward-closed).
-        // Method-body edits do not alter a class's verifier hierarchy info; modified classes themselves are still verified directly below (bytes != before).
-        Set<String> jarChanged = new HashSet<>();
-        Map<String, List<String>> nowChildren = new HashMap<>();
-        for (var e : now.entrySet()) {
-            String clsName = e.getKey();
-            GameDiff.Cls c = e.getValue();
-            GameDiff.RawCls beforeCls = mod.classes.get(clsName);
-            if (beforeCls == null || ((beforeCls.flags & Opcodes.ACC_INTERFACE) != (c.flags & Opcodes.ACC_INTERFACE)) || !Objects.equals(beforeCls.sup, c.sup)) {
-                jarChanged.add(clsName);
+        boolean unfitOnly = !report && !Sites.WHERE;
+        Map<String, Set<String>> preRoutedTo = null;
+        if (unfitOnly) {
+            preRoutedTo = new HashMap<>();
+            for (var re : port.classMap.entrySet()) {
+                if (port.a.classes.containsKey(re.getKey()) && !port.b.classes.containsKey(re.getKey()) && !re.getValue().startsWith(StandinClasses.STANDIN)) {
+                    preRoutedTo.computeIfAbsent(re.getValue(), k -> new TreeSet<>()).add(re.getKey());
+                }
             }
-            if (c.sup != null) {
-                nowChildren.computeIfAbsent(c.sup, k -> new ArrayList<>()).add(clsName);
-                if (baseChanged.contains(c.sup)) {
+            if (preRoutedTo.isEmpty()) {
+                return;
+            }
+        }
+        Map<String, GameDiff.Cls> now = headers(mod, ported, read, true);
+        JarEntries.ByteNameSet filterA;
+        JarEntries.ByteNameSet filterB;
+        if (unfitOnly) {
+            // When report is false, the only consumer of verifier failures is blamed(x, routedTo, was), which can only
+            // match classes in routedTo.keySet() or subclasses of routed classes. Skip verifying classes referencing none.
+            Set<String> routedTargets = new HashSet<>(preRoutedTo.keySet());
+            Map<String, List<String>> nowChildren = new HashMap<>();
+            for (var e : now.entrySet()) {
+                String clsName = e.getKey();
+                String sup = e.getValue().sup;
+                if (sup != null) {
+                    nowChildren.computeIfAbsent(sup, k -> new ArrayList<>()).add(clsName);
+                }
+            }
+            Deque<String> rq = new ArrayDeque<>(routedTargets);
+            while (!rq.isEmpty()) {
+                String cur = rq.poll();
+                for (String child : nowChildren.getOrDefault(cur, List.of())) {
+                    if (routedTargets.add(child)) {
+                        rq.add(child);
+                    }
+                }
+            }
+            filterA = new JarEntries.ByteNameSet(routedTargets);
+            filterB = JarEntries.ByteNameSet.EMPTY;
+        } else {
+            Set<String> baseChanged = port.hierarchyChanged();
+            filterA = port.hierarchyChangedBytes();
+            // Track mod classes whose header (isInterface/sup) changed, were newly added, or whose superclass is in hierarchyChanged (downward-closed).
+            // Method-body edits do not alter a class's verifier hierarchy info; modified classes themselves are still verified directly below (bytes != before).
+            Set<String> jarChanged = new HashSet<>();
+            Map<String, List<String>> nowChildren = new HashMap<>();
+            for (var e : now.entrySet()) {
+                String clsName = e.getKey();
+                GameDiff.Cls c = e.getValue();
+                GameDiff.RawCls beforeCls = mod.classes.get(clsName);
+                if (beforeCls == null || ((beforeCls.flags & Opcodes.ACC_INTERFACE) != (c.flags & Opcodes.ACC_INTERFACE)) || !Objects.equals(beforeCls.sup, c.sup)) {
+                    jarChanged.add(clsName);
+                }
+                if (c.sup != null) {
+                    nowChildren.computeIfAbsent(c.sup, k -> new ArrayList<>()).add(clsName);
+                    if (baseChanged.contains(c.sup)) {
+                        jarChanged.add(clsName);
+                    }
+                }
+                if (mod.mixinTargets.containsKey(clsName)) {
                     jarChanged.add(clsName);
                 }
             }
-            if (mod.mixinTargets.containsKey(clsName)) {
-                jarChanged.add(clsName);
-            }
-        }
-        Deque<String> q = new ArrayDeque<>(jarChanged);
-        while (!q.isEmpty()) {
-            String cur = q.poll();
-            for (String child : nowChildren.getOrDefault(cur, List.of())) {
-                if (jarChanged.add(child)) {
-                    q.add(child);
+            Deque<String> q = new ArrayDeque<>(jarChanged);
+            while (!q.isEmpty()) {
+                String cur = q.poll();
+                for (String child : nowChildren.getOrDefault(cur, List.of())) {
+                    if (jarChanged.add(child)) {
+                        q.add(child);
+                    }
                 }
             }
+            filterB = jarChanged.isEmpty() ? JarEntries.ByteNameSet.EMPTY : new JarEntries.ByteNameSet(jarChanged);
         }
-        JarEntries.ByteNameSet jarChangedBytes = jarChanged.isEmpty() ? JarEntries.ByteNameSet.EMPTY : new JarEntries.ByteNameSet(jarChanged);
         // Only verify classes that either changed bytes or reference a type whose hierarchy changed between a and b.
         List<Map.Entry<String, byte[]>> candidates = new ArrayList<>(ported.size());
         for (var e : ported.entrySet()) {
@@ -242,7 +282,7 @@ final class PortVerifier {
             boolean[] keep = new boolean[n];
             port.runChunks(n, 64, (lo, hi) -> {
                 for (int i = lo; i < hi; i++) {
-                    keep[i] = needsVerify(mod, read, candidates.get(i), baseChangedBytes, jarChangedBytes);
+                    keep[i] = needsVerify(mod, read, candidates.get(i), filterA, filterB, unfitOnly);
                 }
             });
             for (int i = 0; i < n; i++) {
@@ -252,7 +292,7 @@ final class PortVerifier {
             }
         } else {
             for (var e : candidates) {
-                if (needsVerify(mod, read, e, baseChangedBytes, jarChangedBytes)) {
+                if (needsVerify(mod, read, e, filterA, filterB, unfitOnly)) {
                     toVerify.add(e);
                 }
             }
@@ -281,7 +321,7 @@ final class PortVerifier {
         }
         Map<String, GameDiff.Cls> was = null;
         java.lang.classfile.ClassFile wasCf = null;
-        Map<String, Set<String>> routedTo = null;
+        Map<String, Set<String>> routedTo = preRoutedTo;
         for (int i = 0; i < toVerify.size(); i++) {
             List<String> errors = results[i];
             if (errors == null || errors.isEmpty()) {
@@ -290,10 +330,12 @@ final class PortVerifier {
             if (was == null) {
                 was = headers(mod, read, read, false);
                 wasCf = Exposure.verifier(was, port.releaseVerifierResolverA());
-                routedTo = new HashMap<>(); // a class of the new release -> removed classes routed to it
-                for (var re : port.classMap.entrySet()) {
-                    if (port.a.classes.containsKey(re.getKey()) && !port.b.classes.containsKey(re.getKey()) && !re.getValue().startsWith(StandinClasses.STANDIN)) {
-                        routedTo.computeIfAbsent(re.getValue(), k -> new TreeSet<>()).add(re.getKey());
+                if (routedTo == null) {
+                    routedTo = new HashMap<>(); // a class of the new release -> removed classes routed to it
+                    for (var re : port.classMap.entrySet()) {
+                        if (port.a.classes.containsKey(re.getKey()) && !port.b.classes.containsKey(re.getKey()) && !re.getValue().startsWith(StandinClasses.STANDIN)) {
+                            routedTo.computeIfAbsent(re.getValue(), k -> new TreeSet<>()).add(re.getKey());
+                        }
                     }
                 }
             }
@@ -320,11 +362,14 @@ final class PortVerifier {
     }
 
     private static boolean needsVerify(JarPort.Mod mod, Map<String, byte[]> read, Map.Entry<String, byte[]> e,
-                                       JarEntries.ByteNameSet baseChangedBytes, JarEntries.ByteNameSet jarChangedBytes) {
+                                       JarEntries.ByteNameSet filterA, JarEntries.ByteNameSet filterB, boolean unfitOnly) {
         byte[] bytes = e.getValue();
+        if (unfitOnly) {
+            return JarEntries.referencesAny(bytes, filterA, null);
+        }
         byte[] before = read.get(e.getKey());
         return before == null || (bytes != before && !mod.semanticallyUnchanged.contains(e.getKey()))
-            || JarEntries.referencesAny(before, baseChangedBytes, jarChangedBytes);
+            || JarEntries.referencesAny(before, filterA, filterB);
     }
 
     static final Pattern NOT_ASSIGNABLE = Pattern.compile("\\(([\\w/$]+) is not assignable from ([\\w/$]+)\\)");
