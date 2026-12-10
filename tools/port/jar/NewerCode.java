@@ -71,8 +71,9 @@ final class NewerCode {
 
     /**
      * Whether the port answers a's member owner.name+desc (a field: desc empty) on its own: a route, a rule or a stand-in.
-     * A rule counts only where it links on the release ported to: one that does not (a reading the game's code gave whose
-     * types differ there) answers nothing, and the newer release's own code is still copied for the member.
+     * A rule or a retyped call counts only where it links on the release ported to for the member's own operands: one that
+     * does not (a reading the game's code gave whose types differ there) answers nothing, and the newer release's own
+     * code is still copied for the member.
      */
     boolean handled(String owner, String name, String desc) {
         String key = owner + "." + name + desc;
@@ -81,12 +82,21 @@ final class NewerCode {
         }
         for (JarPort.Fix f : port.fixes.getOrDefault(owner, List.of())) {
             Matcher n = f.name().matcher(name);
-            if (n.matches() && (f.args() == null || desc.startsWith(f.args())) && links(f, n, owner, name, desc)) {
+            if (!n.matches() || f.args() != null && !desc.startsWith(f.args())) {
+                continue;
+            }
+            String expr;
+            try {
+                expr = FixExpr.fill(f.expr(), n);
+            } catch (RuntimeException unreadable) {
+                continue;
+            }
+            if (links(expr, owner, name, desc)) {
                 return true;
             }
         }
         for (JarPort.RetypedCall c : port.retypedCalls.getOrDefault(owner, List.of())) {
-            if (c.name().equals(name) && c.desc().equals(desc)) {
+            if (c.name().equals(name) && c.desc().equals(desc) && links(c.expr(), owner, name, desc)) {
                 return true;
             }
         }
@@ -95,8 +105,8 @@ final class NewerCode {
 
     final Map<String, Boolean> linking = new HashMap<>();
 
-    /** Whether rule f, matched by n, compiles on the release ported to for a use of a's owner.name+desc; true when that member is not read. */
-    boolean links(JarPort.Fix f, Matcher n, String owner, String name, String desc) {
+    /** Whether expr compiles on the release ported to for a use of a's owner.name+desc; true when that member is not read. */
+    boolean links(String expr, String owner, String name, String desc) {
         String opDesc;
         boolean receiver;
         if (desc.isEmpty()) {
@@ -113,12 +123,6 @@ final class NewerCode {
             }
             receiver = (m.flags & Opcodes.ACC_STATIC) == 0 && !name.equals("<init>");
             opDesc = name.equals("<init>") ? desc.substring(0, desc.indexOf(')') + 1) + "L" + owner + ";" : receiver ? "(L" + owner + ";" + desc.substring(1) : desc;
-        }
-        String expr;
-        try {
-            expr = FixExpr.fill(f.expr(), n);
-        } catch (RuntimeException unreadable) {
-            return false;
         }
         return linking.computeIfAbsent(expr + " " + opDesc + " " + receiver, k -> port.ruleCode.answerLinks(expr, opDesc, receiver));
     }

@@ -131,7 +131,10 @@ final class JarPortCascadeTest {
         JarPortTest.expect("$0.getBuilder()..begin($1)".equals(learned),
             "the learner reads the older release's builder with begin called on it, keeping the mode it would otherwise leave out: " + learned);
         Path learnedMap = scratch.resolve("route-learned.json");
-        Files.writeString(learnedMap, "{\"learned\": [" + String.join(",\n", lines) + "]}");
+        // And a retyped call for size() that does not link on 1.0 either: size() is still copied back.
+        String retyped = "{\"step\": \"2.0 -> 1.0\", \"owner\": \"net.minecraft.c8.Tess\", \"from\": \"size\", \"desc\": \"()I\", \"at\": 0, \"as\": \"I\", "
+            + "\"expr\": \"$0.nothing()\", \"votes\": 1, \"of\": 1}";
+        Files.writeString(learnedMap, "{\"learned\": [" + String.join(",\n", lines) + "], \"retyped\": [" + retyped + "]}");
         Ported fromGame = port(scratch, newer, older, mod, null, learnedMap);
         JarPortTest.expect(fromGame.unlinked.isEmpty() && run(older, fromGame).equals("7;7;3"),
             "and the learned update back ports the mod, which runs on 1.0: " + fromGame.unlinked);
