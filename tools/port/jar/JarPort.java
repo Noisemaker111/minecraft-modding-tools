@@ -75,6 +75,7 @@ public final class JarPort {
         final Map<String, List<FinalOverrides.Copy>> copies = new HashMap<>(); // class -> game code copied into it
         final Map<String, String> superHook = new HashMap<>(); // class.name+desc of a moved override -> what its super call to the game becomes: the hook's name, or "own:" + the class's renamed hook
         final Map<String, List<String>> mixinTargets = new HashMap<>(); // mixin class -> target classes (old names)
+        final Map<String, Map<String, String>> raised = new TreeMap<>(); // mixin class -> name+desc (new names) of a target method the update moved to a superclass -> that class (MixinMembers.movedUp)
         final Map<String, String[]> accessors = new HashMap<>(); // class.method+desc -> {Accessor|Invoker, value or null}
         final Set<String> shadowFields = new HashSet<>(); // mixin class.field annotated @Shadow; its other fields are its own
         final Map<String, String> shadowTargets = new HashMap<>(); // mixin class.field -> the target (old name) whose field the update broke
@@ -2205,11 +2206,36 @@ public final class JarPort {
                     mv.visitMaxs(m.code().max, m.locals());
                     mv.visitEnd();
                 }
+                for (var e : mod.raised.getOrDefault(self[0], Map.of()).entrySet()) {
+                    raisedOverride(super.visitMethod(Opcodes.ACC_PUBLIC, e.getKey().substring(0, e.getKey().indexOf('(')), oldDesc(e.getKey().substring(e.getKey().indexOf('('))), null, null),
+                        inverse.getOrDefault(e.getValue(), e.getValue()), e.getKey());
+                }
                 super.visitEnd();
             }
         };
         reader.accept(sites, 0);
         return writer.toByteArray();
+    }
+
+    /**
+     * A mixin's override of a target method the update moved to a superclass (MixinMembers.movedUp): its object and
+     * arguments passed to the superclass's method (owner, in the names the class is written in) and its result returned.
+     */
+    void raisedOverride(MethodVisitor mv, String owner, String nameDesc) {
+        String name = nameDesc.substring(0, nameDesc.indexOf('('));
+        String desc = oldDesc(nameDesc.substring(nameDesc.indexOf('(')));
+        mv.visitCode();
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        int slot = 1;
+        for (Type t : Type.getArgumentTypes(desc)) {
+            mv.visitVarInsn(t.getOpcode(Opcodes.ILOAD), slot);
+            slot += t.getSize();
+        }
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, owner, name, desc, false);
+        Type result = Type.getReturnType(desc);
+        mv.visitInsn(result.getOpcode(Opcodes.IRETURN));
+        mv.visitMaxs(Math.max(slot, result.getSize()), slot);
+        mv.visitEnd();
     }
 
     /** A class named as text ("a.b.C" or "a/b/C") in the new release's names, in the same spelling. */
