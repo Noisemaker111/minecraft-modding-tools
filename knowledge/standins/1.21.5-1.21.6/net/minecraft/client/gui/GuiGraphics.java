@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.Function;
+import mmt.standin.com.mojang.blaze3d.systems.RenderSystem.GuiTint;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -36,6 +37,8 @@ import org.joml.Quaternionfc;
  * The old sprite callback took the sprite's atlas texture location; pass that same location before entrusting the new
  * blitSprite overloads with clipping and scaling. The old integer z offsets on fills, gradients and items only affected
  * depth, so the new GUI submits those shapes and items through the matching flat overloads.
+ * The old texture draws used the current RenderSystem shader color together with the vertex tint. The new
+ * blit and blitSprite overloads capture an explicit ARGB value for each draw.
  *
  * Agrees with NeoForge's 1.21.5 -> 1.21.6 primer (https://github.com/neoforged/.github/blob/main/primers/1.21.6/index.md, CC BY 4.0): "pose now returns a Matrix3x2fStack", "flush is removed", "All methods no longer take in a RenderType, VertexConsumer, or Function<ResourceLocation, RenderType>, instead specifying a RenderPipeline", "drawString, drawStringWithBackdrop no longer returns anything", "draw*String methods must now pass in an ARGB value, where A cannot be 0".
  */
@@ -62,19 +65,19 @@ public final class GuiGraphics {
     }
 
     public static void blit(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, ResourceLocation texture, int x, int y, float u, float v, int width, int height, int textureWidth, int textureHeight, int color) {
-        self.blit(pipeline(renderTypeFor, texture), texture, x, y, u, v, width, height, textureWidth, textureHeight, color);
+        self.blit(pipeline(renderTypeFor, texture), texture, x, y, u, v, width, height, textureWidth, textureHeight, GuiTint.apply(color));
     }
 
     public static void blit(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, ResourceLocation texture, int x, int y, float u, float v, int width, int height, int textureWidth, int textureHeight) {
-        self.blit(pipeline(renderTypeFor, texture), texture, x, y, u, v, width, height, textureWidth, textureHeight);
+        blit(self, renderTypeFor, texture, x, y, u, v, width, height, textureWidth, textureHeight, -1);
     }
 
     public static void blit(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, ResourceLocation texture, int x, int y, float u, float v, int width, int height, int regionWidth, int regionHeight, int textureWidth, int textureHeight) {
-        self.blit(pipeline(renderTypeFor, texture), texture, x, y, u, v, width, height, regionWidth, regionHeight, textureWidth, textureHeight);
+        blit(self, renderTypeFor, texture, x, y, u, v, width, height, regionWidth, regionHeight, textureWidth, textureHeight, -1);
     }
 
     public static void blit(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, ResourceLocation texture, int x, int y, float u, float v, int width, int height, int regionWidth, int regionHeight, int textureWidth, int textureHeight, int color) {
-        self.blit(pipeline(renderTypeFor, texture), texture, x, y, u, v, width, height, regionWidth, regionHeight, textureWidth, textureHeight, color);
+        self.blit(pipeline(renderTypeFor, texture), texture, x, y, u, v, width, height, regionWidth, regionHeight, textureWidth, textureHeight, GuiTint.apply(color));
     }
 
     private static RenderPipeline spritePipeline(Function renderTypeFor, ResourceLocation sprite) {
@@ -83,15 +86,15 @@ public final class GuiGraphics {
     }
 
     public static void blitSprite(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, ResourceLocation sprite, int x, int y, int width, int height) {
-        self.blitSprite(spritePipeline(renderTypeFor, sprite), sprite, x, y, width, height);
+        blitSprite(self, renderTypeFor, sprite, x, y, width, height, -1);
     }
 
     public static void blitSprite(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, ResourceLocation sprite, int x, int y, int width, int height, int color) {
-        self.blitSprite(spritePipeline(renderTypeFor, sprite), sprite, x, y, width, height, color);
+        self.blitSprite(spritePipeline(renderTypeFor, sprite), sprite, x, y, width, height, GuiTint.apply(color));
     }
 
     public static void blitSprite(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, ResourceLocation sprite, int regionWidth, int regionHeight, int u, int v, int x, int y, int width, int height) {
-        self.blitSprite(spritePipeline(renderTypeFor, sprite), sprite, regionWidth, regionHeight, u, v, x, y, width, height);
+        self.blitSprite(spritePipeline(renderTypeFor, sprite), sprite, regionWidth, regionHeight, u, v, x, y, width, height, GuiTint.apply(-1));
     }
 
     public static void blitSprite(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, TextureAtlasSprite sprite, int x, int y, int width, int height) {
@@ -100,16 +103,16 @@ public final class GuiGraphics {
 
     public static void blitSprite(net.minecraft.client.gui.GuiGraphics self, Function renderTypeFor, TextureAtlasSprite sprite, int x, int y, int width, int height, int color) {
         if (width != 0 && height != 0) {
-            self.blitSprite(pipeline(renderTypeFor, sprite.atlasLocation()), sprite, x, y, width, height, color);
+            self.blitSprite(pipeline(renderTypeFor, sprite.atlasLocation()), sprite, x, y, width, height, GuiTint.apply(color));
         }
     }
 
     public static void fill(net.minecraft.client.gui.GuiGraphics self, int x1, int y1, int x2, int y2, int z, int color) {
-        self.fill(x1, y1, x2, y2, color);
+        self.fill(x1, y1, x2, y2, GuiTint.apply(color));
     }
 
     public static void fillGradient(net.minecraft.client.gui.GuiGraphics self, int x1, int y1, int x2, int y2, int z, int startColor, int endColor) {
-        self.fillGradient(x1, y1, x2, y2, startColor, endColor);
+        self.fillGradient(x1, y1, x2, y2, GuiTint.apply(startColor), GuiTint.apply(endColor));
     }
 
     public static void renderItem(net.minecraft.client.gui.GuiGraphics self, ItemStack item, int x, int y, int seed, int z) {
