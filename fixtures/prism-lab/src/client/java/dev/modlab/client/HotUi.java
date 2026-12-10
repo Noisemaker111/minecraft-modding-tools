@@ -21,7 +21,7 @@ import javax.tools.ToolProvider;
 /**
  * Recompiles the mod's own sources and gets the new code into the running client.
  *
- * <p>Main classes are redefined in place through {@link LabAgent}; client classes are
+ * <p>Main classes are redefined in place through a hot-swap agent on {@code prismlab.agent.port}; client classes are
  * loaded fresh from a scratch directory. Nothing outside the mod is touched.
  */
 final class HotUi {
@@ -141,7 +141,7 @@ final class HotUi {
 
 	/**
 	 * Source folders this node's build leaves out (another loader's package in a Stonecutter repo),
-	 * as `labClasspath` writes them to .mmt/excludes.txt. Compiling them here fails on classes
+	 * as listed in .mmt/excludes.txt. Compiling them here fails on classes
 	 * this client does not have, so they are skipped the same way the build skips them.
 	 */
 	private static List<String> excludes(Path root) throws Exception {

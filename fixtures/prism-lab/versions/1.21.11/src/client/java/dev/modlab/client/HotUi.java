@@ -26,7 +26,7 @@ import javax.tools.ToolProvider;
  * with an override winning at the same relative path, exactly as {@code build.gradle}'s
  * {@code layeredSources} does for the Gradle build.
  *
- * <p>Main classes are redefined in place through {@link LabAgent}; client classes are
+ * <p>Main classes are redefined in place through a hot-swap agent on {@code prismlab.agent.port}; client classes are
  * loaded fresh from a scratch directory. Nothing outside the mod is touched.
  */
 final class HotUi {

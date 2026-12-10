@@ -31,8 +31,7 @@ One JVM property, appended to the node's existing dev launch command:
 -Dfml.modFolders="prismlab%%<node>\build\classes\java\main;prismlab%%<node>\build\resources\main;modlabbridge%%<repo>\bench\bridge\build\libs\modlabbridge-1.0.0.jar"
 ```
 
-In a `.bat`/`.cmd` every literal `%` must be doubled, so `%%` becomes `%%%%` (this is
-exactly what `mmt.ps1` already does for `prismlab`).
+In a `.bat`/`.cmd` every literal `%` must be doubled, so `%%` becomes `%%%%`.
 
 Supporting properties, all optional:
 

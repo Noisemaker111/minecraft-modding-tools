@@ -17,7 +17,7 @@ Last checked: 2026-12-09 6:52 PM EST, main at `a5a2d025` (#255–#258 all merged
   - Porting next push (per generator audit below): ~1 week on highest-ROI deterministic eliminations (forward `copyOlder` in `NewerCode.java`, `S1` learner gaps, `B1`–`B3` bridge mirrors/layers), then top mod-unblocking semantic redesigns (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`).
 - **Waiting on Jon (one-way doors):**
   - Lost PR #105 (`atm9-performance`): salvage onto `main` vs discard.
-  - Deletions: 14 superseded local branches/worktrees + unused `install-mmt.ps1` + legacy `mmt.ps1`/`Lab*.java` lane.
+  - Deletions: 14 superseded local branches/worktrees.
   - Nov 23 draft PRs: close `#218` (superseded); rebase & finish vs close `#226` (maven artifact cache) and `#227` (smallest-first cloud runs).
   - 5 real unmerged local porting branches (`rescue/5c31395a`, `rescue/c4373fe3`, `rescue/b550e532`, `t3/fabric-1204-1205-standins`, `t3/neoforge-backport-1204`): salvage first vs after the new porting push.
 
@@ -46,7 +46,7 @@ Last checked: 2026-12-09 6:52 PM EST, main at `a5a2d025` (#255–#258 all merged
 - Goal 2, porting: 12 steps ready in `next` (porter learning for mixins/stand-ins/constructors/older Java, backports, any-version count); prioritize high-ROI deterministic eliminations (~1 week) then top mod-unblocking semantic redesigns per the generator audit above.
 - Goal 3, modpacks: `next` on detect/repair in game and any pack as input (Sismeel's pack step 30 marked done).
 - Next up by status: goal 1 (bot on a modded server, older Paper), goal 4 (bridge needs of top mods, Forge to NeoForge on DragonMine Z), goal 5 (say what causes lag in under a minute).
-- Legacy scripts waiting on Jon's go to delete: `install-mmt.ps1` (unused, release asset URL does not exist) and the old PowerShell/`Lab*.java` lane behind `mmt.cmd ui|node|suite|...`.
+- Retired 2026-12-09 on Jon's go: `install-mmt.ps1` and the old PowerShell lane (`mmt.ps1`, `install.ps1`, `tools/*.ps1` except `bootstrap-jre.ps1`, `tools/{LabAgent,LabDaemon,ApiDiff,SymbolDiff}.java`, the version nodes' `warm.ps1`). Its verbs now print the portable command that replaced them (`Mmt.RETIRED`). The internal `legacy-agent` command and its check in `bench/run-tests.ts` still stand; nothing outside that check calls it now.
 
 ## Open work nobody has landed
 
@@ -93,11 +93,10 @@ Last checked: 2026-12-09 6:52 PM EST, main at `a5a2d025` (#255–#258 all merged
 
 ## Follow-ups (not done here)
 
-- The legacy PowerShell lane (`mmt.ps1` verbs ui/node/suite/world/look/mp/scenario/status/stop/restart/lint/bench,
-  `tools/mp.ps1`, `tools/capture-launch.ps1`, `bench/bridge/run-bridge.ps1`, `bench/forgebridge/run-host.ps1`) holds
-  the repo's 12 remaining sleep-poll waits. `AGENTS.md` keeps that lane and forbids extending it, and every one of
-  those waits drives a real game, which cannot be proven without starting Minecraft. The root fix is moving those
-  verbs onto the Java CLI's own waits and retiring the scripts, as its own roadmap step.
+- The PowerShell lane is retired (2026-12-09). Its last sleep-poll waits are in the two standalone bridge helpers,
+  `bench/bridge/run-bridge.ps1` and `bench/forgebridge/run-host.ps1`. Those bridge mods (`bench/bridge`,
+  `bench/forgebridge`) were fed to games by the retired `install.ps1`/`mmt.ps1`; nothing in the portable CLI uses them,
+  so whether to delete them or move them onto `ui-check` is Jon's call.
 - One-off parsing of exposure output (499 scripts): the summaries are JSON already; a `jars --json` view, or naming
   the fields agents read most in `bench/README.md`, would cut it. Measure which fields first (wait-audit
   `--examples`).

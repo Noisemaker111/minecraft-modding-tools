@@ -48,7 +48,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
  *
  * <p>Hot recompile/redefine goes through this node's own {@code HotUi}, which compiles the
  * parent's {@code ..\..\src} tree plus this node's overrides: main class bodies are redefined
- * in the running client through {@code LabAgent}, client classes are loaded fresh.
+ * in the running client through the hot-swap agent, client classes are loaded fresh.
  */
 public final class LabControl {
 	private static final int SHOT_WIDTH = 854;

@@ -195,6 +195,14 @@ public final class ErrorMessageTests {
             "a typed command slip gets the real one"
         );
         require(!Mmt.unknownCommand("xyzzy").contains("Did you mean"), "no guess for nonsense");
+        require(
+            Mmt.unknownCommand("ui").contains("mmt ui-check") && Mmt.unknownCommand("stop").contains("mmt game-stop"),
+            "a retired PowerShell-lane verb names its portable command"
+        );
+        for (String retired : Mmt.RETIRED.values()) require(
+            Mmt.COMMANDS.contains(retired),
+            "retired verbs point at a real command: " + retired
+        );
         // Gradle's message for --project :26.4, as Diorama's build printed it.
         String noProject = Mmt.plainError(
             new java.io.IOException(

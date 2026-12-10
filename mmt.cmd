@@ -1,10 +1,6 @@
 @echo off
 rem Windows launcher for mmt: finds a JDK, then runs the packaged jar or compiles this source checkout.
 setlocal
-rem The older game-control verbs retain their existing Windows implementation.
-for %%V in (ui node suite world look mp scenario status stop restart lint bench) do if /I "%~1"=="%%V" goto legacy
-set "_MMT_ARG=%~2"
-if /I "%~1"=="port" if defined _MMT_ARG if not "%_MMT_ARG:~0,2%"=="--" goto legacy
 set "_MMT_JAVA="
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\javac.exe" set "_MMT_JAVA=%JAVA_HOME%\bin\java.exe"
 if exist "%~dp0mmt.jar" if not defined _MMT_JAVA if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" set "_MMT_JAVA=%JAVA_HOME%\bin\java.exe"
@@ -77,10 +73,3 @@ if "%_MMT_NEED%"=="javac" (
 )
 echo mmt requires Java 17 or newer. Install Java 17+, or set JAVA_HOME to its installation directory. 1>&2
 exit /b 2
-:legacy
-if not exist "%~dp0mmt.ps1" (
-  echo This older command is available only in a source checkout. Use portable commands such as port --from VERSION --to VERSION --fix, ui-check, world-check, mp-check, or game-status. 1>&2
-  exit /b 2
-)
-pwsh -NoProfile -File "%~dp0mmt.ps1" %*
-exit /b %errorlevel%

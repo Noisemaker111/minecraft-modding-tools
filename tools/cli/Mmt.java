@@ -722,8 +722,31 @@ public final class Mmt {
     }
 
     /** An exception as a sentence: file-system errors whose message is only a path get their meaning back. */
+    /** Verbs of the retired Windows PowerShell lane (mmt.ps1), and the portable command that does that job now. */
+    static final Map<String, String> RETIRED = Map.ofEntries(
+        Map.entry("ui", "ui-check"),
+        Map.entry("look", "ui-check"),
+        Map.entry("node", "world-check"),
+        Map.entry("world", "world-check"),
+        Map.entry("scenario", "world-check"),
+        Map.entry("suite", "world-check"),
+        Map.entry("mp", "mp-check"),
+        Map.entry("status", "game-status"),
+        Map.entry("stop", "game-stop"),
+        Map.entry("restart", "reload"),
+        Map.entry("lint", "mixin-check"),
+        Map.entry("bench", "perf")
+    );
+
     /** An unknown command, with the nearest real one when it is a slip of the keyboard. */
     static String unknownCommand(String command) {
+        String retired = RETIRED.get(command.toLowerCase(Locale.ROOT));
+        if (retired != null) return (
+            command +
+            " belonged to the old Windows PowerShell lane, which is gone. Use mmt " +
+            retired +
+            " instead; mmt help lists every command."
+        );
         String nearest = null;
         int best = Integer.MAX_VALUE;
         for (String known : new TreeSet<>(COMMANDS)) {
