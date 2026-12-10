@@ -44,7 +44,7 @@ import net.minecraft.world.level.levelgen.presets.WorldPresets;
  *
  * <p>The Fabric tick callback is gone: {@code ClientTickEvent.Post} on the NeoForge game
  * bus calls {@link #clientTick()}. {@code HotUi} recompiles the mod's sources and asks
- * {@code LabAgent} to redefine the loaded bodies, so a screen edit lands without a restart.
+ * the hot-swap agent to redefine the loaded bodies, so a screen edit lands without a restart.
  */
 public final class LabControl {
 	private static final int SHOT_WIDTH = 854;

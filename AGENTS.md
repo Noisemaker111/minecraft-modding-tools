@@ -43,4 +43,4 @@ Use mmt for builds and game launches, never raw Gradle or `--no-daemon`: launche
 - Builds, MockBukkit and loading prove no behaviour: assert mod state in a real client, or a plugin on real Paper.
 - Keep JBR's `-XX:TieredStopAtLevel=1` (C2 with hot redefinition crashes). Registry and mixin edits need a restart.
 - The pack probe is written in Mojang names; each ART pass needs `--lib` in its input's names.
-- Java: one statement per line. `mmt.ps1` and `tools/Lab*.java` are the old Windows lane behind `mmt.cmd ui|node|suite|...`; don't extend it.
+- Java: one statement per line.

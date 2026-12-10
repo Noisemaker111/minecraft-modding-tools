@@ -168,16 +168,6 @@ publishing {
 	}
 }
 
-// Classpath export for the retained tools/LabDaemon.java lane.
-// The portable CLI's FastLane reads the evaluated model from tools/cli/gradle.init.gradle instead.
-tasks.register("labClasspath") {
-	def out = layout.projectDirectory.file(".mmt/classpath.txt")
-	def cp = sourceSets["test"].runtimeClasspath.asPath
-	doLast {
-		out.asFile.parentFile.mkdirs()
-		out.asFile.text = cp
-	}
-}
 
 
 

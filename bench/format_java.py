@@ -10,7 +10,7 @@ as one program; every other file is tried alone against it. A file is written ba
 identical, so a formatting run cannot change what the code does.
 
 Files that do not compile here are left alone: the code that runs inside the game or a server (it needs the
-game's jars), the eval snippets under tools/tests/*/ (they are not whole classes), and the older Windows lane.
+game's jars), the eval snippets under tools/tests/*/ (they are not whole classes).
 """
 import argparse
 import filecmp
@@ -24,7 +24,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NODE = ROOT / ".runs" / "format"
 PRETTIER, PLUGIN = "prettier@3.3.3", "prettier-plugin-java@2.6.5"
-LEGACY = {"LabAgent.java", "LabDaemon.java", "ApiDiff.java", "SymbolDiff.java"}   # the older Windows lane: don't add to it, don't reformat it
 
 
 def sh(cmd, cwd=None):
@@ -66,7 +65,7 @@ def plan(work):
     orig, fmt = work / "orig", work / "fmt"
     shutil.copytree(ROOT / "tools", orig / "tools")
     shutil.copytree(ROOT / "tools", fmt / "tools")
-    targets = sorted(p for p in (fmt / "tools").rglob("*.java") if p.name not in LEGACY and "stubs" not in p.parts)
+    targets = sorted(p for p in (fmt / "tools").rglob("*.java") if "stubs" not in p.parts)
     # prettier-java does not always settle in one pass, so format until nothing changes (PackCheck.java took three).
     cmd = formatter()
     for _ in range(6):

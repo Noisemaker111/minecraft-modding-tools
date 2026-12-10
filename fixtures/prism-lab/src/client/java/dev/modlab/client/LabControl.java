@@ -638,7 +638,7 @@ public final class LabControl {
 		 * Opens the configured screen, or keeps the one already showing when there is no name
 		 * to open, so {@code ui} still captures instead of failing.
 		 *
-		 * <p>install.ps1 writes an empty {@code -Dmodlab.screen=} into a repo that has no custom
+		 * <p>A launch can pass an empty {@code -Dmodlab.screen=} for a repo that has no custom
 		 * screen, and loading "" threw {@code ClassNotFoundException} with an empty message. A
 		 * class name that cannot be found falls back the same way.
 		 */
