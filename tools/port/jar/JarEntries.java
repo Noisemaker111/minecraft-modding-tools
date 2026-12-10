@@ -1,5 +1,12 @@
 import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.time.*;
 import java.util.*;
 import java.util.regex.*;
 import java.util.zip.*;
@@ -276,46 +283,625 @@ final class JarEntries {
      * registrations), which a jar without the folder's entry does not have: nothing is found, and nothing registered.
      */
     /**
-     * A jar as its files, in order, and the times of its files and folders: what a port hands from one step (or one try)
-     * to the next, which reads it as it would read the jar zipped. Zipping a whole jar to read it straight back was the
-     * port's largest use of memory (a big mod's jar held as the step's input, the try kept and the zip being written,
-     * beside the same files unpacked) and work; a port never writes into a file's bytes, so the steps share them.
+     * Raw ZIP metadata for an untouched passive entry in the source jar, allowing zero-inflate / zero-deflate raw copy
+     * into the ported jar (or directly into SHA-256 on --report-only).
      */
-    record Unpacked(Map<String, byte[]> files, Map<String, Long> times) {
+    record RawEntry(String name, int method, int dosTime, int dosDate, long crc, long compSize, long uncompSize, long localOffset) {
+    }
+
+    /** Passive untouched entries backed by the source jar file on disk, plus the source's original entry order. */
+    record Passive(Path sourceFile, Map<String, RawEntry> entries, List<String> order) {
+    }
+
+    private static final Set<String> PASSIVE_BINARY_EXT = Set.of(
+        ".png", ".ogg", ".wav", ".mp3", ".flac", ".jpg", ".jpeg", ".webp", ".gif", ".bmp",
+        ".ico", ".tga", ".dds", ".ktx", ".so", ".dylib", ".dll", ".ttf", ".otf", ".nbt",
+        ".gz", ".xz", ".dat", ".bin", ".bbmodel"
+    );
+
+    private static final Set<String> ALREADY_COMPRESSED_EXT = Set.of(
+        ".jar", ".zip", ".gz", ".xz", ".png", ".ogg", ".jpg", ".jpeg", ".webp", ".mp3",
+        ".flac", ".gif", ".ktx", ".woff2"
+    );
+
+    private static String lowerExt(String name) {
+        int slash = name.lastIndexOf('/');
+        int dot = name.lastIndexOf('.');
+        if (dot <= slash || dot < 0) {
+            return "";
+        }
+        return name.substring(dot).toLowerCase(Locale.ROOT);
+    }
+
+    /** Whether an entry is strictly untouched by porting (never class/jar/data/metadata/config), safe to keep lazy. */
+    static boolean isPassive(String name) {
+        if (name.endsWith(".class") || name.endsWith(".jar") || name.endsWith(".accesswidener")
+            || name.endsWith(".classtweaker") || name.endsWith(".cfg") || name.endsWith(".toml")
+            || name.startsWith("data/") || name.startsWith("META-INF/")
+            || name.equals("fabric.mod.json") || name.equals("pack.mcmeta")) {
+            return false;
+        }
+        if (name.startsWith("assets/")) {
+            return true;
+        }
+        return PASSIVE_BINARY_EXT.contains(lowerExt(name));
+    }
+
+    /** Whether an entry's payload is already compressed, so storing it (method 0) avoids burning DEFLATE CPU for ~0% gain. */
+    static boolean isAlreadyCompressed(String name) {
+        return ALREADY_COMPRESSED_EXT.contains(lowerExt(name));
+    }
+
+    /**
+     * A jar as its active files (in order), its file/folder times, and optional lazy passive entries backed by the
+     * source jar on disk. Keeping passive assets (PNG/OGG/asset JSON/native libs — ~60% of corpus bytes) lazy avoids
+     * inflating them into heap, copying them between steps, and re-deflating them at write/hash time.
+     */
+    record Unpacked(Map<String, byte[]> files, Map<String, Long> times, Passive passive) {
+        Unpacked(Map<String, byte[]> files, Map<String, Long> times) {
+            this(files, times, null);
+        }
+
         static Unpacked of(byte[] jar, String name) throws IOException {
             Map<String, Long> times = new HashMap<>();
-            return new Unpacked(entries(jar, name, times), times);
+            return new Unpacked(entries(jar, name, times), times, null);
+        }
+
+        /**
+         * Reads a jar from disk via its ZIP central directory: active entries are inflated once into files, while
+         * untouched passive entries stay as lightweight RawEntry slices into the source jar. Falls back to eager read
+         * on ZIP64 or non-standard archives.
+         */
+        static Unpacked of(Path jar, String name) throws IOException {
+            Unpacked fast = readFast(jar, name);
+            if (fast != null) {
+                return fast;
+            }
+            return of(Files.readAllBytes(jar), name);
         }
 
         /** Files written with these times, keeping only the times of what the jar holds: a folder all of whose files went keeps none. */
         static Unpacked written(Map<String, byte[]> files, Map<String, Long> times) {
+            return written(files, times, null);
+        }
+
+        static Unpacked written(Map<String, byte[]> files, Map<String, Long> times, Passive passive) {
             Map<String, Long> held = new HashMap<>();
             for (String file : files.keySet()) {
-                for (int slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1)) {
-                    String folder = file.substring(0, slash + 1);
-                    held.put(folder, times.getOrDefault(folder, 0L));
-                }
-                held.put(file, times.getOrDefault(file, 0L));
+                keepTimes(file, times, held);
             }
-            return new Unpacked(files, held);
+            if (passive != null) {
+                for (String file : passive.entries().keySet()) {
+                    if (!files.containsKey(file)) {
+                        keepTimes(file, times, held);
+                    }
+                }
+            }
+            return new Unpacked(files, held, passive);
+        }
+
+        private static void keepTimes(String file, Map<String, Long> times, Map<String, Long> held) {
+            for (int slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1)) {
+                String folder = file.substring(0, slash + 1);
+                held.put(folder, times.getOrDefault(folder, 0L));
+            }
+            held.put(file, times.getOrDefault(file, 0L));
         }
 
         /** The jar: each file after the folders it is in, which take their times from times, as do the files. */
         byte[] zip(int level) throws IOException {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            try (ZipOutputStream out = new ZipOutputStream(buffer)) {
-                out.setLevel(level);
-                Set<String> folders = new HashSet<>();
-                for (var e : files.entrySet()) {
-                    folders(out, folders, e.getKey(), times);
-                    ZipEntry entry = new ZipEntry(e.getKey());
-                    entry.setTime(times.getOrDefault(e.getKey(), 0L));
-                    out.putNextEntry(entry);
-                    out.write(e.getValue());
-                    out.closeEntry();
+            zipTo(buffer, level);
+            return buffer.toByteArray();
+        }
+
+        /** Streams the exact ported jar bytes directly into SHA-256 (zero heap buffer allocation for --report-only). */
+        String sha256Hex(int level, long[] byteCount) throws IOException {
+            try {
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                CountingOutputStream counter = new CountingOutputStream(OutputStream.nullOutputStream());
+                try (DigestOutputStream digest = new DigestOutputStream(counter, md)) {
+                    zipTo(digest, level);
+                }
+                if (byteCount != null && byteCount.length > 0) {
+                    byteCount[0] = counter.count;
+                }
+                return HexFormat.of().formatHex(md.digest(), 0, 8);
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
+
+        /** Writes the ported jar to dest while computing its exact SHA-256 in a single streaming pass. */
+        String writeAndSha256Hex(Path dest, int level, long[] byteCount) throws IOException {
+            try {
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                try (
+                    OutputStream fileOut = new BufferedOutputStream(Files.newOutputStream(dest), 65536);
+                    CountingOutputStream counter = new CountingOutputStream(fileOut);
+                    DigestOutputStream digest = new DigestOutputStream(counter, md)
+                ) {
+                    zipTo(digest, level);
+                    digest.flush();
+                    if (byteCount != null && byteCount.length > 0) {
+                        byteCount[0] = counter.count;
+                    }
+                }
+                return HexFormat.of().formatHex(md.digest(), 0, 8);
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
+
+        /**
+         * Writes a deterministic standard ZIP to out. Active entries use STORED for already-compressed files or when
+         * level == NO_COMPRESSION, and BEST_SPEED when level == DEFAULT_COMPRESSION. Passive entries copy raw
+         * compressed bytes straight from passive.sourceFile without inflating or deflating.
+         */
+        void zipTo(OutputStream out, int level) throws IOException {
+            List<String> emitOrder = orderedEntries();
+            // Estimate worst-case entry count (files + folders); fall back to ZipOutputStream if near ZIP32 65535 limit.
+            if (emitOrder.size() >= 60000) {
+                zipFallback(out, level, emitOrder);
+                return;
+            }
+            int deflateLevel = level == Deflater.DEFAULT_COMPRESSION ? Deflater.BEST_SPEED : level;
+            FastZipWriter writer = new FastZipWriter(out, deflateLevel);
+            FileChannel rawChannel = passive != null && !passive.entries().isEmpty()
+                ? FileChannel.open(passive.sourceFile(), StandardOpenOption.READ)
+                : null;
+            try {
+                Set<String> writtenFolders = new HashSet<>();
+                byte[] copyBuf = rawChannel != null ? new byte[65536] : null;
+                ByteBuffer hdrBuf = rawChannel != null ? ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN) : null;
+                for (String key : emitOrder) {
+                    writeFolders(writer, writtenFolders, key, times);
+                    byte[] active = files.get(key);
+                    if (active != null) {
+                        long t = times.getOrDefault(key, 0L);
+                        boolean store = level == Deflater.NO_COMPRESSION || isAlreadyCompressed(key);
+                        writer.writeEntry(key, active, t, store);
+                    } else if (passive != null) {
+                        RawEntry raw = passive.entries().get(key);
+                        if (raw != null) {
+                            writer.writeRaw(raw, rawChannel, hdrBuf, copyBuf);
+                        }
+                    }
+                }
+                writer.finish();
+            } finally {
+                writer.close();
+                if (rawChannel != null) {
+                    rawChannel.close();
                 }
             }
-            return buffer.toByteArray();
+        }
+
+        private List<String> orderedEntries() {
+            if (passive == null || passive.order().isEmpty()) {
+                return new ArrayList<>(files.keySet());
+            }
+            List<String> out = new ArrayList<>(files.size() + passive.entries().size());
+            Set<String> emitted = new HashSet<>(files.size() + passive.entries().size());
+            for (String name : passive.order()) {
+                if ((files.containsKey(name) || passive.entries().containsKey(name)) && emitted.add(name)) {
+                    out.add(name);
+                }
+            }
+            for (String name : files.keySet()) {
+                if (emitted.add(name)) {
+                    out.add(name);
+                }
+            }
+            return out;
+        }
+
+        private void writeFolders(FastZipWriter writer, Set<String> written, String file, Map<String, Long> times) throws IOException {
+            for (int slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1)) {
+                String folder = file.substring(0, slash + 1);
+                if (written.add(folder)) {
+                    writer.writeDir(folder, times.getOrDefault(folder, 0L));
+                }
+            }
+        }
+
+        private void zipFallback(OutputStream out, int level, List<String> emitOrder) throws IOException {
+            int deflateLevel = level == Deflater.DEFAULT_COMPRESSION ? Deflater.BEST_SPEED : level;
+            ZipFile zf = passive != null && !passive.entries().isEmpty() ? new ZipFile(passive.sourceFile().toFile()) : null;
+            try (ZipOutputStream zos = new ZipOutputStream(out)) {
+                zos.setLevel(deflateLevel);
+                Set<String> folders = new HashSet<>();
+                for (String key : emitOrder) {
+                    folders(zos, folders, key, times);
+                    byte[] data = files.get(key);
+                    if (data == null && zf != null) {
+                        ZipEntry ze = zf.getEntry(key);
+                        if (ze != null) {
+                            try (InputStream in = zf.getInputStream(ze)) {
+                                data = in.readAllBytes();
+                            }
+                        }
+                    }
+                    if (data == null) {
+                        continue;
+                    }
+                    ZipEntry entry = new ZipEntry(key);
+                    entry.setTime(times.getOrDefault(key, 0L));
+                    if (level == Deflater.NO_COMPRESSION || isAlreadyCompressed(key)) {
+                        entry.setMethod(ZipEntry.STORED);
+                        entry.setSize(data.length);
+                        entry.setCompressedSize(data.length);
+                        CRC32 crc = new CRC32();
+                        crc.update(data);
+                        entry.setCrc(crc.getValue());
+                    }
+                    zos.putNextEntry(entry);
+                    zos.write(data);
+                    zos.closeEntry();
+                }
+            } finally {
+                if (zf != null) {
+                    zf.close();
+                }
+            }
+        }
+    }
+
+    private static Unpacked readFast(Path jar, String name) throws IOException {
+        try (FileChannel ch = FileChannel.open(jar, StandardOpenOption.READ)) {
+            long fileSize = ch.size();
+            if (fileSize < 22 || fileSize >= 0xFFFFFFFFL) {
+                return null;
+            }
+            int tailLen = (int) Math.min(fileSize, 65557L);
+            ByteBuffer tail = ByteBuffer.allocate(tailLen).order(ByteOrder.LITTLE_ENDIAN);
+            readFully(ch, tail, fileSize - tailLen);
+            int eocdPos = -1;
+            for (int i = tailLen - 22; i >= 0; i--) {
+                if (tail.getInt(i) == 0x06054b50) {
+                    int commentLen = tail.getShort(i + 20) & 0xFFFF;
+                    if (i + 22 + commentLen == tailLen) {
+                        eocdPos = i;
+                        break;
+                    }
+                }
+            }
+            if (eocdPos < 0) {
+                return null;
+            }
+            int cdCount = tail.getShort(eocdPos + 10) & 0xFFFF;
+            long cdSize = tail.getInt(eocdPos + 12) & 0xFFFFFFFFL;
+            long cdOffset = tail.getInt(eocdPos + 16) & 0xFFFFFFFFL;
+            if (cdCount == 0xFFFF || cdSize == 0xFFFFFFFFL || cdOffset == 0xFFFFFFFFL || cdOffset + cdSize > fileSize) {
+                return null;
+            }
+            ByteBuffer cd = ByteBuffer.allocate((int) cdSize).order(ByteOrder.LITTLE_ENDIAN);
+            readFully(ch, cd, cdOffset);
+            Map<String, byte[]> files = new LinkedHashMap<>();
+            Map<String, Long> times = new HashMap<>();
+            Map<String, RawEntry> passive = new LinkedHashMap<>();
+            List<String> order = new ArrayList<>(cdCount);
+            Inflater inflater = new Inflater(true);
+            ByteBuffer lfh = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN);
+            byte[] infBuf = new byte[16384];
+            try {
+                int pos = 0;
+                for (int i = 0; i < cdCount; i++) {
+                    if (pos + 46 > cdSize || cd.getInt(pos) != 0x02014b50) {
+                        return null;
+                    }
+                    int flags = cd.getShort(pos + 8) & 0xFFFF;
+                    int method = cd.getShort(pos + 10) & 0xFFFF;
+                    int dosTime = cd.getShort(pos + 12) & 0xFFFF;
+                    int dosDate = cd.getShort(pos + 14) & 0xFFFF;
+                    long crc = cd.getInt(pos + 16) & 0xFFFFFFFFL;
+                    long compSize = cd.getInt(pos + 20) & 0xFFFFFFFFL;
+                    long uncompSize = cd.getInt(pos + 24) & 0xFFFFFFFFL;
+                    int nameLen = cd.getShort(pos + 28) & 0xFFFF;
+                    int extraLen = cd.getShort(pos + 30) & 0xFFFF;
+                    int commentLen = cd.getShort(pos + 32) & 0xFFFF;
+                    long localOffset = cd.getInt(pos + 42) & 0xFFFFFFFFL;
+                    if (compSize == 0xFFFFFFFFL || uncompSize == 0xFFFFFFFFL || localOffset == 0xFFFFFFFFL
+                        || (method != 0 && method != 8) || (flags & 1) != 0 || pos + 46 + nameLen + extraLen + commentLen > cdSize) {
+                        return null;
+                    }
+                    String entryName = new String(cd.array(), pos + 46, nameLen, StandardCharsets.UTF_8);
+                    pos += 46 + nameLen + extraLen + commentLen;
+                    if (unsafe(entryName)) {
+                        throw new IOException(name + " has an entry that points outside the jar: " + entryName);
+                    }
+                    times.put(entryName, dosToJavaTime(dosTime, dosDate));
+                    if (entryName.endsWith("/")) {
+                        continue;
+                    }
+                    order.add(entryName);
+                    if (isPassive(entryName)) {
+                        passive.put(entryName, new RawEntry(entryName, method, dosTime, dosDate, crc, compSize, uncompSize, localOffset));
+                    } else {
+                        lfh.clear();
+                        readFully(ch, lfh, localOffset);
+                        if (lfh.getInt(0) != 0x04034b50) {
+                            return null;
+                        }
+                        int localNameLen = lfh.getShort(26) & 0xFFFF;
+                        int localExtraLen = lfh.getShort(28) & 0xFFFF;
+                        long dataOff = localOffset + 30L + localNameLen + localExtraLen;
+                        if (dataOff + compSize > fileSize) {
+                            return null;
+                        }
+                        byte[] comp = new byte[(int) compSize];
+                        readFully(ch, ByteBuffer.wrap(comp), dataOff);
+                        byte[] data;
+                        if (method == 0) {
+                            data = comp;
+                        } else {
+                            data = inflateBytes(inflater, comp, (int) uncompSize, infBuf);
+                            if (data == null) {
+                                return null;
+                            }
+                        }
+                        files.put(entryName, data);
+                    }
+                }
+            } finally {
+                inflater.end();
+            }
+            return new Unpacked(files, times, passive.isEmpty() ? null : new Passive(jar, passive, order));
+        }
+    }
+
+    private static byte[] inflateBytes(Inflater inflater, byte[] comp, int uncompSize, byte[] scratch) {
+        inflater.reset();
+        inflater.setInput(comp);
+        if (uncompSize == 0) {
+            return new byte[0];
+        }
+        byte[] out = new byte[uncompSize];
+        int off = 0;
+        try {
+            while (!inflater.finished()) {
+                if (off < out.length) {
+                    int n = inflater.inflate(out, off, out.length - off);
+                    if (n == 0) {
+                        if (inflater.needsInput() || inflater.needsDictionary()) {
+                            return null;
+                        }
+                    } else {
+                        off += n;
+                    }
+                } else {
+                    int n = inflater.inflate(scratch);
+                    if (n > 0) {
+                        out = Arrays.copyOf(out, off + n);
+                        System.arraycopy(scratch, 0, out, off, n);
+                        off += n;
+                    } else if (inflater.needsInput() || inflater.needsDictionary()) {
+                        break;
+                    }
+                }
+            }
+        } catch (DataFormatException bad) {
+            return null;
+        }
+        return off == out.length ? out : Arrays.copyOf(out, off);
+    }
+
+    private static void readFully(FileChannel ch, ByteBuffer buf, long offset) throws IOException {
+        long pos = offset;
+        while (buf.hasRemaining()) {
+            int n = ch.read(buf, pos);
+            if (n < 0) {
+                throw new EOFException("unexpected EOF in jar at " + pos);
+            }
+            pos += n;
+        }
+        buf.flip();
+    }
+
+    private static final ZoneId LOCAL_ZONE = ZoneId.systemDefault();
+
+    private static long dosToJavaTime(int dosTime, int dosDate) {
+        int year = ((dosDate >> 9) & 0x7F) + 1980;
+        int month = Math.max(1, Math.min(12, (dosDate >> 5) & 0x0F));
+        int day = Math.max(1, Math.min(31, dosDate & 0x1F));
+        int hour = Math.min(23, (dosTime >> 11) & 0x1F);
+        int minute = Math.min(59, (dosTime >> 5) & 0x3F);
+        int second = Math.min(59, (dosTime & 0x1F) << 1);
+        try {
+            return LocalDateTime.of(year, month, day, hour, minute, second).atZone(LOCAL_ZONE).toInstant().toEpochMilli();
+        } catch (DateTimeException invalid) {
+            return LocalDateTime.of(1980, 1, 1, 0, 0, 0).atZone(LOCAL_ZONE).toInstant().toEpochMilli();
+        }
+    }
+
+    private static int javaToDosTimeDate(long millis) {
+        LocalDateTime ldt = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), LOCAL_ZONE);
+        int year = ldt.getYear() - 1980;
+        if (year < 0) {
+            return (1 << 21) | (1 << 16); // 1980-01-01 00:00:00 (JDK DOSTIME_BEFORE_1980)
+        }
+        int dosDate = ((Math.min(year, 127) << 9) | (ldt.getMonthValue() << 5) | ldt.getDayOfMonth()) & 0xFFFF;
+        int dosTime = ((ldt.getHour() << 11) | (ldt.getMinute() << 5) | (ldt.getSecond() >> 1)) & 0xFFFF;
+        return (dosDate << 16) | dosTime;
+    }
+
+    private static final class CountingOutputStream extends FilterOutputStream {
+        long count;
+
+        CountingOutputStream(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            out.write(b);
+            count++;
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            out.write(b, off, len);
+            count += len;
+        }
+    }
+
+    /**
+     * Minimal, deterministic ZIP32 writer supporting raw compressed pass-through for passive entries and reusable
+     * Deflater + CRC32 for active entries. Every entry clears bit-3 data descriptor so local headers carry exact sizes.
+     */
+    private static final class FastZipWriter implements Closeable {
+        private final OutputStream out;
+        private final Deflater deflater;
+        private final CRC32 crc = new CRC32();
+        private final ByteArrayOutputStream cd = new ByteArrayOutputStream(8192);
+        private final byte[] hdr = new byte[46];
+        private final byte[] defOut = new byte[16384];
+        private final ByteArrayOutputStream defBuf = new ByteArrayOutputStream(16384);
+        private long offset;
+        private int count;
+
+        FastZipWriter(OutputStream out, int level) {
+            this.out = out;
+            this.deflater = new Deflater(level, true);
+        }
+
+        void writeDir(String name, long time) throws IOException {
+            int dos = javaToDosTimeDate(time);
+            writeRawBytes(name.getBytes(StandardCharsets.UTF_8), 0, dos & 0xFFFF, (dos >>> 16) & 0xFFFF, 0L, 0, 0, null, 0, 0);
+        }
+
+        void writeEntry(String name, byte[] data, long time, boolean store) throws IOException {
+            int dos = javaToDosTimeDate(time);
+            int dosTime = dos & 0xFFFF;
+            int dosDate = (dos >>> 16) & 0xFFFF;
+            byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+            crc.reset();
+            crc.update(data);
+            long crcVal = crc.getValue();
+            if (store || data.length == 0) {
+                writeRawBytes(nameBytes, 0, dosTime, dosDate, crcVal, data.length, data.length, data, 0, data.length);
+                return;
+            }
+            deflater.reset();
+            deflater.setInput(data);
+            deflater.finish();
+            defBuf.reset();
+            while (!deflater.finished()) {
+                int n = deflater.deflate(defOut);
+                if (n > 0) {
+                    defBuf.write(defOut, 0, n);
+                }
+            }
+            byte[] comp = defBuf.toByteArray();
+            writeRawBytes(nameBytes, 8, dosTime, dosDate, crcVal, comp.length, data.length, comp, 0, comp.length);
+        }
+
+        void writeRaw(RawEntry raw, FileChannel ch, ByteBuffer lfh, byte[] copyBuf) throws IOException {
+            lfh.clear();
+            readFully(ch, lfh, raw.localOffset());
+            int localNameLen = lfh.getShort(26) & 0xFFFF;
+            int localExtraLen = lfh.getShort(28) & 0xFFFF;
+            long dataOff = raw.localOffset() + 30L + localNameLen + localExtraLen;
+            byte[] nameBytes = raw.name().getBytes(StandardCharsets.UTF_8);
+            long localOff = offset;
+            writeLocalHeader(nameBytes, raw.method(), raw.dosTime(), raw.dosDate(), raw.crc(), raw.compSize(), raw.uncompSize());
+            long rem = raw.compSize();
+            long pos = dataOff;
+            while (rem > 0) {
+                int chunk = (int) Math.min(rem, copyBuf.length);
+                ByteBuffer bb = ByteBuffer.wrap(copyBuf, 0, chunk);
+                readFully(ch, bb, pos);
+                out.write(copyBuf, 0, chunk);
+                pos += chunk;
+                rem -= chunk;
+                offset += chunk;
+            }
+            appendCentralDir(nameBytes, raw.method(), raw.dosTime(), raw.dosDate(), raw.crc(), raw.compSize(), raw.uncompSize(), localOff);
+            count++;
+        }
+
+        private void writeRawBytes(byte[] nameBytes, int method, int dosTime, int dosDate, long crcVal, long compSize, long uncompSize, byte[] payload, int off, int len) throws IOException {
+            long localOff = offset;
+            writeLocalHeader(nameBytes, method, dosTime, dosDate, crcVal, compSize, uncompSize);
+            if (payload != null && len > 0) {
+                out.write(payload, off, len);
+                offset += len;
+            }
+            appendCentralDir(nameBytes, method, dosTime, dosDate, crcVal, compSize, uncompSize, localOff);
+            count++;
+        }
+
+        private void writeLocalHeader(byte[] nameBytes, int method, int dosTime, int dosDate, long crcVal, long compSize, long uncompSize) throws IOException {
+            putInt(hdr, 0, 0x04034b50);
+            putShort(hdr, 4, 20);
+            putShort(hdr, 6, 0x0800);
+            putShort(hdr, 8, method);
+            putShort(hdr, 10, dosTime);
+            putShort(hdr, 12, dosDate);
+            putInt(hdr, 14, (int) crcVal);
+            putInt(hdr, 18, (int) compSize);
+            putInt(hdr, 22, (int) uncompSize);
+            putShort(hdr, 26, nameBytes.length);
+            putShort(hdr, 28, 0);
+            out.write(hdr, 0, 30);
+            out.write(nameBytes);
+            offset += 30L + nameBytes.length;
+        }
+
+        private void appendCentralDir(byte[] nameBytes, int method, int dosTime, int dosDate, long crcVal, long compSize, long uncompSize, long localOff) throws IOException {
+            putInt(hdr, 0, 0x02014b50);
+            putShort(hdr, 4, 20);
+            putShort(hdr, 6, 20);
+            putShort(hdr, 8, 0x0800);
+            putShort(hdr, 10, method);
+            putShort(hdr, 12, dosTime);
+            putShort(hdr, 14, dosDate);
+            putInt(hdr, 16, (int) crcVal);
+            putInt(hdr, 20, (int) compSize);
+            putInt(hdr, 24, (int) uncompSize);
+            putShort(hdr, 28, nameBytes.length);
+            putShort(hdr, 30, 0);
+            putShort(hdr, 32, 0);
+            putShort(hdr, 34, 0);
+            putShort(hdr, 36, 0);
+            putInt(hdr, 38, 0);
+            putInt(hdr, 42, (int) localOff);
+            cd.write(hdr, 0, 46);
+            cd.write(nameBytes);
+        }
+
+        void finish() throws IOException {
+            long cdOffset = offset;
+            byte[] cdBytes = cd.toByteArray();
+            out.write(cdBytes);
+            offset += cdBytes.length;
+            putInt(hdr, 0, 0x06054b50);
+            putShort(hdr, 4, 0);
+            putShort(hdr, 6, 0);
+            putShort(hdr, 8, count);
+            putShort(hdr, 10, count);
+            putInt(hdr, 12, cdBytes.length);
+            putInt(hdr, 16, (int) cdOffset);
+            putShort(hdr, 20, 0);
+            out.write(hdr, 0, 22);
+            offset += 22;
+        }
+
+        @Override
+        public void close() {
+            deflater.end();
+        }
+
+        private static void putShort(byte[] b, int o, int v) {
+            b[o] = (byte) v;
+            b[o + 1] = (byte) (v >>> 8);
+        }
+
+        private static void putInt(byte[] b, int o, int v) {
+            b[o] = (byte) v;
+            b[o + 1] = (byte) (v >>> 8);
+            b[o + 2] = (byte) (v >>> 16);
+            b[o + 3] = (byte) (v >>> 24);
         }
     }
 
