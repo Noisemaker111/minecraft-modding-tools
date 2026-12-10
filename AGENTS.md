@@ -12,8 +12,9 @@ JDK 17+ for the CLI, JDK 25+ to compile the porter and benches, Bun and Python 3
 
 ```sh
 ./mmt help                            # every command
-bun bench/run-tests.ts                # the checks your changed files can affect, file by file (--all: every one)
-tools/cloud-run packs|ports|convert|load|exposure   # sweeps and port game proofs on GitHub's runners
+./mmt dev help                        # source checkout commands and short flags
+./mmt dev test                        # checks affected by changed files (-a: every check)
+./mmt dev cloud packs|ports|convert|load|exposure   # GitHub sweeps and port game proofs
 wait-audit --since YYYY-MM-DD          # audit agent waits
 ```
 
@@ -22,8 +23,8 @@ Use mmt for builds and game launches, never raw Gradle or `--no-daemon`: launche
 ## Rules
 
 - **Land proven commits directly on `main`.** Sub-threads work in isolated worktrees and push to a branch; once proven locally or on the VPS (`bun bench/run-tests.ts` + real-scope proof), the Lead fast-forwards or cherry-picks the verified commits straight onto `main` and pushes. `portable.yml` (`linux` + `windows`) and path-filtered `integration.yml`/`app.yml` verify every push to `main`. Use a PR only for outside contributors or large cross-cutting changes Jon wants to review first. Every commit's claims (tests pass, numbers) must match an actual run or receipt.
-- **Prove the smallest real scope, in-game when changing game behavior.** Ports start with `bun bench/exposure-ab.ts` for pinned A/B and `bun bench/inspect-port.ts` for signatures, blockers and receipts. Run `mmt start-check` on the changed jars ([exact loop](bench/README.md#porting-loop)). For game proof, `compute run --need cpu -- ./mmt <check> --focus <mod>` runs one mod plus dependencies. Run the branch Port check by hand with `gh workflow run port-check.yml --ref BRANCH`. Time A/B runs interleaved on one machine.
-- **Sweeps go to the cloud** (all packs, the whole port corpus, every convert, the jar scoreboard): `tools/cloud-run ...`; results land in `.runs/cloud/`. The scoreboard also runs with each release.
+- **Prove the smallest real scope, in-game when changing game behavior.** Use `mmt dev ab` for pinned A/B, `mmt dev inspect` for signatures, blockers and receipts, and `mmt dev start` on a pinned mod or `mmt start-check` on your changed jars ([exact loop](bench/README.md#porting-loop)). For game proof, `compute run --need cpu -- ./mmt <check> --focus <mod>` runs one mod plus dependencies. Run the branch Port check by hand with `gh workflow run port-check.yml --ref BRANCH`. Time A/B runs interleaved on one machine.
+- **Sweeps go to the cloud** (all packs, the whole port corpus, every convert, the jar scoreboard): `mmt dev cloud`; results land in `.runs/cloud/`. The scoreboard also runs with each release.
 - **A test proves something users depend on,** fails on a wrong answer (vary inputs; change cached inputs mid-run). Delete tests that can't fail. A new check is added to `bench/run-tests.ts`, nowhere else; repo runners and tools are Bun + TypeScript (no new `.py` glue).
 - **No runtime AI calls doing the agent's job; never learn from other mod creators' ports.**
 - **General handlers for a type of problem, never a rule naming one mod, file or customer.**
@@ -34,7 +35,7 @@ Use mmt for builds and game launches, never raw Gradle or `--no-daemon`: launche
 
 - Where each kind of thing goes, and what a new one needs: `ARCHITECTURE.md`. CLI: `tools/cli/Mmt.java` (entry and help), one class per command.
 - Game probes: `tools/{agent,datacheck,mixincheck,nogame,packcheck,plugincheck,servercheck}/`. Modpacks: `tools/cli/Pack*.java` (`tools/packcheck/CONTRIBUTING.md`).
-- Port rules: `knowledge/fixes.json`, each with a `test {error,before,after}` (`python3 bench/rule_test.py --help`); the game's change map `coverage/changes/`.
+- Port rules: `knowledge/fixes.json`, each with a `test {error,before,after}` (`mmt dev rules --help`); the game's change map `coverage/changes/`.
 - Perf: `perf`, `perf-optimize` (`PERFORMANCE.md`); kept runs `coverage/perf-runs.json`, patterns `knowledge/perf-patterns.json`.
 - Receipts: `coverage/{ledger,measures}.json` (`bench/README.md`). Desktop app: `app/` (Rust on Rune). The website, `ROADMAP.md` and main's jar scoreboard are on the `generated` branch (`bench/generated.py`).
 - CI on a ready PR: `portable.yml` (required: linux, windows), `integration.yml`, `app.yml`. By hand or at a release: `port-check.yml`, `cloud-*.yml`.

@@ -1,6 +1,7 @@
 @echo off
-rem Windows launcher for mmt: finds a JDK, then runs the packaged jar or compiles this source checkout.
+rem Windows launcher for mmt: dispatches repo dev commands, then hands other commands to Java.
 setlocal
+if "%~1"=="dev" goto dev
 set "_MMT_JAVA="
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\javac.exe" set "_MMT_JAVA=%JAVA_HOME%\bin\java.exe"
 if exist "%~dp0mmt.jar" if not defined _MMT_JAVA if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" set "_MMT_JAVA=%JAVA_HOME%\bin\java.exe"
@@ -33,6 +34,18 @@ if not exist "%~dp0mmt.jar" goto source
 exit /b %errorlevel%
 :source
 "%_MMT_JAVA%" "%~dp0tools\cli\Bootstrap.java" "%~dp0." %*
+exit /b %errorlevel%
+:dev
+if not exist "%~dp0bench\dev.ts" (
+  echo mmt dev is source-checkout-only. Run it from the Minecraft Modding Tools repository. 1>&2
+  exit /b 2
+)
+where bun >nul 2>nul
+if errorlevel 1 (
+  echo mmt dev requires Bun. Install it from https://bun.sh and add it to PATH. 1>&2
+  exit /b 2
+)
+bun "%~dp0bench\dev.ts" %*
 exit /b %errorlevel%
 :checkjava
 rem The first line of java -version reads like: openjdk version "21.0.2" ... or java version "1.8.0_392" ...
