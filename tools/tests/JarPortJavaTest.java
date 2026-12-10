@@ -269,7 +269,7 @@ final class JarPortJavaTest {
 
             static String timed(HttpClient client, String uri) throws Exception {
                 try {
-                    client.send(HttpRequest.newBuilder(URI.create(uri)).timeout(Duration.ofMillis(1000)).build(), HttpResponse.BodyHandlers.ofString());
+                    client.send(HttpRequest.newBuilder(URI.create(uri)).timeout(Duration.ofMillis(350)).build(), HttpResponse.BodyHandlers.ofString());
                     return "in time";
                 } catch (java.net.http.HttpTimeoutException e) {
                     return "timed out";
@@ -287,7 +287,7 @@ final class JarPortJavaTest {
                         HttpResponse.BodyHandlers.ofString()).body(),
                     () -> timed(client, base + "/slow-moved"),
                     () -> timed(client, System.getProperty("d8.trickle")),
-                    () -> client.send(HttpRequest.newBuilder(URI.create(base + "/slow-body")).timeout(Duration.ofMillis(1000)).build(), HttpResponse.BodyHandlers.ofString()).body(),
+                    () -> client.send(HttpRequest.newBuilder(URI.create(base + "/slow-body")).timeout(Duration.ofMillis(350)).build(), HttpResponse.BodyHandlers.ofString()).body(),
                     () -> {
                         try {
                             return "whole " + client.send(HttpRequest.newBuilder(URI.create(base + "/short")).build(), HttpResponse.BodyHandlers.ofString()).body().length();
@@ -493,7 +493,7 @@ final class JarPortJavaTest {
                     for (int i = 0; i < 12; i++) {
                         out.write('a');
                         out.flush();
-                        Thread.sleep(200);
+                        Thread.sleep(60);
                     }
                     out.write("\r\nContent-Length: 2\r\n\r\nok".getBytes(StandardCharsets.ISO_8859_1));
                     out.flush();
@@ -605,7 +605,7 @@ final class JarPortJavaTest {
             }
             case "/slow-moved", "/slow" -> {
                 // Each hop in less than the request's timeout, both together in more: the JDK times each hop.
-                Thread.sleep(700);
+                Thread.sleep(220);
                 if (path.equals("/slow-moved")) {
                     exchange.getResponseHeaders().add("Location", "/slow");
                     status = 302;
@@ -616,7 +616,7 @@ final class JarPortJavaTest {
                 // Headers at once, the body after longer than the request's timeout, which ends at the headers.
                 exchange.sendResponseHeaders(200, 0);
                 exchange.getResponseBody().flush();
-                Thread.sleep(1500);
+                Thread.sleep(500);
                 exchange.getResponseBody().write("late body".getBytes(StandardCharsets.UTF_8));
                 return;
             }

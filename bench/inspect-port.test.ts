@@ -11,10 +11,23 @@ const root = mkdtempSync(join(tmpdir(), "mmt-inspect-"));
 const game = join(root, "game cache");
 const versions = ["1.20.1", "1.20.2"];
 const pairArgs = ["--loader", "fabric", "--from", versions[0], "--to", versions[1]];
-function build(command: string, ...args: string[]) {
+async function build(command: string, ...args: string[]) {
   const exe = join(jdk(25), "bin", process.platform === "win32" ? command + ".exe" : command);
-  const result = Bun.spawnSync([exe, ...args]);
-  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  const proc = Bun.spawn([exe, "-J-XX:TieredStopAtLevel=1", ...args], { stdout: "pipe", stderr: "pipe" });
+  const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+  if (exitCode !== 0) throw new Error(stderr);
+}
+
+async function runAsync(...args: string[]) {
+  const proc = Bun.spawn([process.execPath, cli, ...args], { env: { ...process.env, MMT_GAME_CACHE: game }, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  return { stdout, stderr, exitCode };
+}
+
+async function jsonAsync(...args: string[]) {
+  const result = await runAsync(...args, "--json");
+  if (result.exitCode !== 0) throw new Error(result.stderr);
+  return JSON.parse(result.stdout);
 }
 
 function run(...args: string[]) {
@@ -33,8 +46,8 @@ function receipt(name: string, value: unknown) {
   return path;
 }
 
-beforeAll(() => {
-  for (const [index, version] of versions.entries()) {
+beforeAll(async () => {
+  await Promise.all(versions.map(async (version, index) => {
     const dir = join(game, version);
     mkdirSync(dir, { recursive: true });
     const send = "public int send(String packet) { return packet.length(); }";
@@ -42,30 +55,34 @@ beforeAll(() => {
     writeFileSync(sources[0], "package game; public interface Common { default void announce() {} }");
     writeFileSync(sources[1], "package game; public class Network implements Common { " + (index ? send : "") + " }");
     writeFileSync(sources[2], "package game; public class Listener extends Network { " + (index ? "" : send) + " public static long VERSION = 1; }");
-    build("javac", "-d", dir, ...sources);
-    build("jar", "--create", "--file", join(dir, `minecraft-${version}-named.jar`), "-C", dir, "game");
-  }
+    await build("javac", "-d", dir, ...sources);
+    await build("jar", "--create", "--file", join(dir, `minecraft-${version}-named.jar`), "-C", dir, "game");
+  }));
 });
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-test("reads real class flags and resolves exact methods through superclasses and interfaces", () => {
-  const cls = json("class", "game/Listener", ...pairArgs);
+test("reads real class flags and resolves exact methods through superclasses and interfaces", async () => {
+  const [cls, result, announce, changed, text] = await Promise.all([
+    jsonAsync("class", "game/Listener", ...pairArgs),
+    jsonAsync("member", "mixin target gone: game.Listener.send(Ljava/lang/String;)I (in addon.Mixin)", ...pairArgs, "--bytecode"),
+    jsonAsync("member", "game.Listener.announce", ...pairArgs),
+    jsonAsync("member", "game.Listener.send(I)I", ...pairArgs),
+    runAsync("member", "game.Listener.send", ...pairArgs),
+  ]);
   expect(cls.after.class).toMatchObject({ owner: "game.Listener", superclass: "game.Network", flags: ["ACC_PUBLIC", "ACC_SUPER"] });
   expect(cls.after.class.jar).toBe(join(game, versions[1], "minecraft-1.20.2-named.jar"));
   expect(cls.after.class.members.find((row: { name: string }) => row.name === "VERSION")).toMatchObject({
     descriptor: "J", flags: ["ACC_PUBLIC", "ACC_STATIC"],
   });
 
-  const result = json("member", "mixin target gone: game.Listener.send(Ljava/lang/String;)I (in addon.Mixin)", ...pairArgs, "--bytecode");
   expect(result.before.matches).toMatchObject([{ owner: "game.Listener", descriptor: "(Ljava/lang/String;)I", flags: ["ACC_PUBLIC"] }]);
   expect(result.after.matches).toMatchObject([{ owner: "game.Network", descriptor: "(Ljava/lang/String;)I", flags: ["ACC_PUBLIC"] }]);
   expect(result.after.matches[0].bytecode).toContain("java/lang/String.length:()I");
-  expect(json("member", "game.Listener.announce", ...pairArgs).after.matches[0].owner).toBe("game.Common");
-  const changed = json("member", "game.Listener.send(I)I", ...pairArgs);
+  expect(announce.after.matches[0].owner).toBe("game.Common");
   expect(changed.after.matches).toEqual([]);
   expect(changed.after.otherSignatures[0].descriptor).toBe("(Ljava/lang/String;)I");
-  expect(run("member", "game.Listener.send", ...pairArgs).stdout.toString()).toContain("Declaration moved: game.Listener -> game.Network");
+  expect(text.stdout).toContain("Declaration moved: game.Listener -> game.Network");
 }, 30_000);
 
 test("maps exact blockers to mod slugs, including refs below a jars receipt's top list", () => {

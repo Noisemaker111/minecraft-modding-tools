@@ -388,12 +388,7 @@ public final class JarPort {
         Map<String, List<String>> children = new HashMap<>();
         for (var e : a.classes.entrySet()) {
             GameDiff.Cls ac = e.getValue();
-            if (ac.sup != null) {
-                children.computeIfAbsent(ac.sup, k -> new ArrayList<>()).add(ac.name);
-            }
-            for (String iface : ac.ifaces) {
-                children.computeIfAbsent(iface, k -> new ArrayList<>()).add(ac.name);
-            }
+            indexSuper(children, ac.name, ac.sup, ac.ifaces);
             if (rel.contains(ac.name)) {
                 continue;
             }
@@ -424,17 +419,30 @@ public final class JarPort {
                 rel.add(ac.name);
             }
         }
-        Deque<String> q = new ArrayDeque<>(rel);
+        closeDownward(rel, children);
+        cachedRewriteRelevant = rel;
+        return rel;
+    }
+
+    private static void indexSuper(Map<String, List<String>> children, String name, String sup, List<String> ifaces) {
+        if (sup != null) {
+            children.computeIfAbsent(sup, k -> new ArrayList<>()).add(name);
+        }
+        for (String iface : ifaces) {
+            children.computeIfAbsent(iface, k -> new ArrayList<>()).add(name);
+        }
+    }
+
+    private static void closeDownward(Set<String> set, Map<String, List<String>> children) {
+        Deque<String> q = new ArrayDeque<>(set);
         while (!q.isEmpty()) {
             String cur = q.poll();
             for (String ch : children.getOrDefault(cur, List.of())) {
-                if (rel.add(ch)) {
+                if (set.add(ch)) {
                     q.add(ch);
                 }
             }
         }
-        cachedRewriteRelevant = rel;
-        return rel;
     }
 
     Set<String> ruleOwners() {
@@ -483,59 +491,24 @@ public final class JarPort {
         }
         Set<String> changed = new HashSet<>();
         Map<String, List<String>> children = new HashMap<>();
-        for (var e : a.classes.entrySet()) {
-            GameDiff.Cls ac = e.getValue();
-            if (ac.sup != null) {
-                children.computeIfAbsent(ac.sup, k -> new ArrayList<>()).add(ac.name);
-            }
-            GameDiff.Cls bc = b.classes.get(ac.name);
-            if (bc == null) {
-                bc = b.libraries.get(ac.name);
-            }
-            if (bc == null || ((ac.flags & 0x0200) != 0) != ((bc.flags & 0x0200) != 0) || !Objects.equals(ac.sup, bc.sup)) {
-                changed.add(ac.name);
-            }
-        }
-        for (var e : b.classes.entrySet()) {
-            GameDiff.Cls bc = e.getValue();
-            if (bc.sup != null) {
-                children.computeIfAbsent(bc.sup, k -> new ArrayList<>()).add(bc.name);
-            }
-            if (!a.classes.containsKey(bc.name) && !a.libraries.containsKey(bc.name)) {
-                changed.add(bc.name);
-            }
-        }
-        for (var e : a.libraries.entrySet()) {
-            GameDiff.Cls ac = e.getValue();
-            if (ac.sup != null) {
-                children.computeIfAbsent(ac.sup, k -> new ArrayList<>()).add(ac.name);
-            }
-            GameDiff.Cls bc = b.classes.get(ac.name);
-            if (bc == null) {
-                bc = b.libraries.get(ac.name);
-            }
-            if (bc == null || ((ac.flags & 0x0200) != 0) != ((bc.flags & 0x0200) != 0) || !Objects.equals(ac.sup, bc.sup)) {
-                changed.add(ac.name);
-            }
-        }
-        for (var e : b.libraries.entrySet()) {
-            GameDiff.Cls bc = e.getValue();
-            if (bc.sup != null) {
-                children.computeIfAbsent(bc.sup, k -> new ArrayList<>()).add(bc.name);
-            }
-            if (!a.classes.containsKey(bc.name) && !a.libraries.containsKey(bc.name)) {
-                changed.add(bc.name);
-            }
-        }
-        Deque<String> q = new ArrayDeque<>(changed);
-        while (!q.isEmpty()) {
-            String cur = q.poll();
-            for (String ch : children.getOrDefault(cur, List.of())) {
-                if (changed.add(ch)) {
-                    q.add(ch);
+        for (Map<String, GameDiff.Cls> map : List.of(a.classes, a.libraries)) {
+            for (GameDiff.Cls ac : map.values()) {
+                indexSuper(children, ac.name, ac.sup, List.of());
+                GameDiff.Cls bc = b.classes.getOrDefault(ac.name, b.libraries.get(ac.name));
+                if (bc == null || ((ac.flags & 0x0200) != 0) != ((bc.flags & 0x0200) != 0) || !Objects.equals(ac.sup, bc.sup)) {
+                    changed.add(ac.name);
                 }
             }
         }
+        for (Map<String, GameDiff.Cls> map : List.of(b.classes, b.libraries)) {
+            for (GameDiff.Cls bc : map.values()) {
+                indexSuper(children, bc.name, bc.sup, List.of());
+                if (!a.classes.containsKey(bc.name) && !a.libraries.containsKey(bc.name)) {
+                    changed.add(bc.name);
+                }
+            }
+        }
+        closeDownward(changed, children);
         cachedHierarchyChanged = changed;
         return changed;
     }
@@ -571,9 +544,7 @@ public final class JarPort {
             }
             params.append(desc, 1, desc.indexOf(')')).append(yDesc, 1, yDesc.indexOf(')')).append(')');
             String fake = from + "+" + yName + "+late", fakeDesc = params + desc.substring(desc.indexOf(')') + 1);
-            xc.methods.put(fake + fakeDesc, new GameDiff.Meth(xc, fake, fakeDesc, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC));
-            fixes.computeIfAbsent(owner, k -> new ArrayList<>()).add(new Fix("game chain " + Json.text(w, "step", ""), Pattern.compile(Pattern.quote(fake)),
-                params.toString(), Json.text(w, "expr", "")));
+            registerChainFix(xc, w, owner, fake, params.toString(), fakeDesc);
             pairs.add(new PortChains.Spec('m', xStatic, owner, from, desc, yOwner, yName, yDesc, false, -2, false, fake, fakeDesc,
                 (xc.flags & Opcodes.ACC_INTERFACE) != 0));
             return;
@@ -585,9 +556,7 @@ public final class JarPort {
             }
             params.append('L').append(yOwner).append(';').append(desc.substring(desc.indexOf(')') + 1)).append(yDesc, 1, yDesc.indexOf(')')).append(')');
             String fake = from + "+" + yName + "+r", fakeDesc = params + yDesc.substring(yDesc.indexOf(')') + 1);
-            xc.methods.put(fake + fakeDesc, new GameDiff.Meth(xc, fake, fakeDesc, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC));
-            fixes.computeIfAbsent(owner, k -> new ArrayList<>()).add(new Fix("game chain " + Json.text(w, "step", ""), Pattern.compile(Pattern.quote(fake)),
-                params.toString(), Json.text(w, "expr", "")));
+            registerChainFix(xc, w, owner, fake, params.toString(), fakeDesc);
             pairs.add(new PortChains.Spec('m', false, owner, from, desc, yOwner, yName, yDesc, false, -1, false, fake, fakeDesc,
                 (xc.flags & Opcodes.ACC_INTERFACE) != 0));
             return;
@@ -614,11 +583,15 @@ public final class JarPort {
         params.append(')');
         String result = first ? (field ? f.desc : desc.substring(desc.indexOf(')') + 1)) : yDesc.substring(yDesc.indexOf(')') + 1);
         String fake = from + "+" + yName + (at == 0 ? "" : "+" + at), fakeDesc = params + result;
-        xc.methods.put(fake + fakeDesc, new GameDiff.Meth(xc, fake, fakeDesc, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC));
-        fixes.computeIfAbsent(owner, k -> new ArrayList<>()).add(new Fix("game chain " + Json.text(w, "step", ""), Pattern.compile(Pattern.quote(fake)),
-            params.toString(), Json.text(w, "expr", "")));
+        registerChainFix(xc, w, owner, fake, params.toString(), fakeDesc);
         pairs.add(new PortChains.Spec(field ? 'f' : 'm', xStatic, owner, from, desc, yOwner, yName, yDesc, y.isStatic(), at, first, fake, fakeDesc,
             (xc.flags & Opcodes.ACC_INTERFACE) != 0));
+    }
+
+    private void registerChainFix(GameDiff.Cls xc, Map<String, Object> w, String owner, String fake, String params, String fakeDesc) {
+        xc.methods.put(fake + fakeDesc, new GameDiff.Meth(xc, fake, fakeDesc, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC));
+        fixes.computeIfAbsent(owner, k -> new ArrayList<>()).add(new Fix("game chain " + Json.text(w, "step", ""), Pattern.compile(Pattern.quote(fake)),
+            params, Json.text(w, "expr", "")));
     }
 
     /**
@@ -1763,14 +1736,8 @@ public final class JarPort {
         Set<String> nested = JarEntries.nested(entries);
         nested.removeAll(notLoaded.keySet());
         List<String> copied = preCopied != null ? preCopied.members() : newerCode.copy(entries, name, olderCopies);
-        boolean outermost = grants == null;
+        boolean outermost = initOutermost(grants == null, entries, name);
         if (outermost) {
-            standIn.usedComponents.clear();
-            libraries.used.clear();
-            olderJava.treeStandins.clear();
-            Map<String, List<byte[]>> all = new HashMap<>();
-            carried(entries, name, all);
-            tree = new Carried(all);
             grants = new HashSet<>();
             for (String text : accessFiles.accessTransformers(entries, name)) {
                 accessFiles.widen(grants, text);
@@ -1974,6 +1941,24 @@ public final class JarPort {
         long verifying = System.nanoTime();
         verifier.verify(mod, rewritten, entries);
         Stages.add("  verifier", verifying);
+        return finalizePort(jar, name, mod, entries, rewritten, times, outermost, judged, fmj, nested, results, grants, carryIn, carryOut);
+    }
+
+    private boolean initOutermost(boolean outermost, Map<String, byte[]> entries, String name) throws IOException {
+        if (outermost) {
+            standIn.usedComponents.clear();
+            libraries.used.clear();
+            olderJava.treeStandins.clear();
+            Map<String, List<byte[]>> all = new HashMap<>();
+            carried(entries, name, all);
+            tree = new Carried(all);
+        }
+        return outermost;
+    }
+
+    private JarEntries.Unpacked finalizePort(JarEntries.Unpacked jar, String name, Mod mod, Map<String, byte[]> entries, Map<String, byte[]> rewritten,
+                                             Map<String, Long> times, boolean outermost, boolean judged, byte[] fmj, Set<String> nested,
+                                             List<Map<String, Object>> results, Set<String> grants, NewerCode.FirstCarry carryIn, NewerCode.FirstCarry carryOut) throws IOException {
         standIn.bundle(mod, rewritten, entries, name);
         List<String> atFiles = AccessFiles.atFiles(entries);
         String widener = fmj == null ? null : ModMetadata.widenerFile(fmj);
@@ -2188,15 +2173,7 @@ public final class JarPort {
                 entries.put(dk, b);
             }
         }
-        boolean outermost = grants == null;
-        if (outermost) {
-            standIn.typesUsed = false;
-            libraries.used.clear();
-            olderJava.treeStandins.clear();
-            Map<String, List<byte[]>> all = new HashMap<>();
-            carried(entries, name, all);
-            tree = new Carried(all);
-        }
+        boolean outermost = initOutermost(grants == null, entries, name);
         Mod firstMod = carryIn.firstMod;
         Mod mod = new Mod();
         mod.classes.putAll(firstMod.classes);
@@ -2295,126 +2272,11 @@ public final class JarPort {
         } else {
             verifier.verify(mod, rewritten, entries, new HashSet<>(dirtyToRewrite));
         }
-        standIn.bundle(mod, rewritten, entries, name);
         byte[] fmj = entries.get("fabric.mod.json");
-        List<String> atFiles = AccessFiles.atFiles(entries);
-        String widener = fmj == null ? null : ModMetadata.widenerFile(fmj);
-        if (fmj != null && widener == null && !mod.grants.isEmpty()) {
-            widener = "mmt-port.accesswidener";
-            entries.put(widener, "accessWidener v2 named\n".getBytes(StandardCharsets.UTF_8));
-        }
-        if (fmj == null && !mod.grants.isEmpty()) {
-            entries.putIfAbsent(atFiles.get(0), new byte[0]);
-        }
         Map<String, String> notLoaded = bundledMods.notLoaded(entries, name);
         Set<String> nested = JarEntries.nested(entries);
         nested.removeAll(notLoaded.keySet());
-        Map<String, String> platformNested = new TreeMap<>();
-        boolean platformItself = fmj != null && modMetadata.platformId(fmj) != null;
-        for (var e : entries.entrySet()) {
-            if (!platformItself && nested.contains(e.getKey()) && modMetadata.platformModule(e.getValue()) instanceof String id) {
-                platformNested.put(e.getKey(), id);
-            }
-        }
-        Map<String, byte[]> portedNested = carryIn.portedNested;
-        results.addAll(carryIn.nestedResults);
-        carryIn.nestedChanges.forEach((k, v) -> mod.changed.merge(k, v, Integer::sum));
-        if (carryIn.nestedTypesUsed) {
-            standIn.typesUsed = true;
-        }
-        olderJava.treeStandins.putAll(carryIn.nestedTreeStandins);
-        libraries.used.putAll(carryIn.nestedLibsUsed);
-        JarEntries.redigest(entries, entries, portedNested);
-        if (outermost) {
-            olderJava.carryStandins(mod, entries);
-        }
-        String typesPath = null;
-        if (outermost && standIn.typesUsed) {
-            try {
-                typesPath = standIn.carryTypes(entries, fmj != null);
-                mod.change("stand-in types carried in " + typesPath);
-            } catch (RuntimeException unreadable) {
-                mod.unlinked.add("stand-in types not carried: the jar's metadata cannot be read (" + unreadable.getMessage() + ")");
-            }
-        }
-        Map<String, byte[]> written = new LinkedHashMap<>();
-        for (var e : entries.entrySet()) {
-            String n = e.getKey();
-            byte[] data = e.getValue();
-            if (n.matches("META-INF/[^/]+\\.(SF|RSA|DSA|EC)")) {
-                continue;
-            }
-            if (n.equals("META-INF/MANIFEST.MF")) {
-                data = JarEntries.unsigned(data);
-            } else if (n.equals(ModMetadata.NEW_TOML) || n.equals(ModMetadata.OLD_TOML)) {
-                data = modMetadata.metadata(mod, new String(data, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8);
-            } else if (n.equals("fabric.mod.json")) {
-                data = OlderJava.runsOn(modMetadata.fabricMetadata(data, widener, platformNested), mod.lowered);
-            } else if (n.equals("pack.mcmeta")) {
-                data = modMetadata.packMetadata(mod, data);
-            } else if (n.equals(widener)) {
-                String text = accessFiles.accessWidener(mod, new String(data, StandardCharsets.UTF_8));
-                if (!mod.grants.isEmpty()) {
-                    text += (text.endsWith("\n") ? "" : "\n") + "# Opened by mmt port: closed in " + to + ", used by this mod\n" + accessFiles.widenerLines(mod.grants);
-                    mod.change("members opened through the mod's access widener");
-                }
-                data = text.getBytes(StandardCharsets.UTF_8);
-            } else if (nested.contains(n) || n.startsWith("META-INF/jarjar/") && n.endsWith(".jar")) {
-                String nestedId = platformItself ? modMetadata.platformModule(data) : platformNested.get(n);
-                if (platformItself && nestedId != null) {
-                    mod.skipped.add(n + ": the platform's own module, in the platform itself: the release's own build runs instead");
-                } else if (nestedId != null) {
-                    mod.skipped.add(n + ": the platform's own module, left out: the release's own " + nestedId + " runs instead");
-                    continue;
-                } else {
-                    data = portedNested.get(n);
-                }
-            } else if (rewritten.containsKey(n)) {
-                data = rewritten.get(n);
-            } else if (atFiles.contains(n)) {
-                String text = accessFiles.accessTransformer(mod, new String(data, StandardCharsets.UTF_8));
-                if (fmj == null && n.equals(atFiles.get(0)) && !mod.grants.isEmpty()) {
-                    text += (text.isEmpty() || text.endsWith("\n") ? "" : "\n") + "# Opened by mmt port: closed in " + to + ", used by this mod\n" + String.join("\n", mod.grants) + "\n";
-                    mod.change("members opened through the mod's access transformer");
-                }
-                data = text.getBytes(StandardCharsets.UTF_8);
-            }
-            if (n.endsWith(".class")) {
-                libraries.scan(data);
-            }
-            written.put(n, data);
-        }
-        if (typesPath != null) {
-            if (written.containsKey(typesPath)) {
-                throw new ZipException("duplicate entry: " + typesPath);
-            }
-            byte[] types = standIn.typesJar();
-            libraries.scanJar(types, typesPath);
-            written.put(typesPath, types);
-            times.put(typesPath, 0L);
-        }
-        if (outermost) {
-            try {
-                libraries.nest(mod, written, times, fmj != null);
-            } catch (RuntimeException unreadable) {
-                mod.unlinked.add("library not carried: the jar's metadata cannot be read (" + unreadable.getMessage() + ")");
-            }
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("jar", name);
-        result.put("changed", mod.changed);
-        result.put("unlinked", new ArrayList<>(mod.unlinked));
-        result.put("silent", new ArrayList<>(mod.silent));
-        result.put("skipped", new ArrayList<>(mod.skipped));
-        result.put("refused", new ArrayList<>(mod.refused));
-        if (carryIn.judged) {
-            result.put("data", new ArrayList<>(mod.data));
-        }
-        results.add(result);
-        if (outermost) {
-            tree = new Carried(Map.of());
-        }
-        return JarEntries.Unpacked.written(written, times, jar.passive());
+        return finalizePort(jar, name, mod, entries, rewritten, times, outermost, carryIn.judged, fmj, nested, results, grants, carryIn, null);
     }
 
     /** The data pass (DataIds) on a jar's own entries; whether it judged the ids against the release ported to. */
@@ -2491,16 +2353,20 @@ public final class JarPort {
 
             @Override
             public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                GameDiff.RawMeth m = new GameDiff.RawMeth();
-                m.name = name;
-                m.desc = desc;
-                m.flags = access;
-                m.hasCode = (access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0;
-                rc.methods.put(name + desc, m);
+                addRawMeth(rc, access, name, desc);
                 return null;
             }
         }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         return rc;
+    }
+
+    private static void addRawMeth(GameDiff.RawCls rc, int access, String name, String desc) {
+        GameDiff.RawMeth m = new GameDiff.RawMeth();
+        m.name = name;
+        m.desc = desc;
+        m.flags = access;
+        m.hasCode = (access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0;
+        rc.methods.put(name + desc, m);
     }
 
     void read(Mod mod, byte[] bytes) {
@@ -2595,12 +2461,7 @@ public final class JarPort {
                 // @Accessor("field") / @Invoker("method"), or with no value the name Mixin infers from the method's own name.
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                    GameDiff.RawMeth m = new GameDiff.RawMeth();
-                    m.name = name;
-                    m.desc = desc;
-                    m.flags = access;
-                    m.hasCode = (access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0;
-                    rc.methods.put(name + desc, m);
+                    addRawMeth(rc, access, name, desc);
                     return new MethodVisitor(Opcodes.ASM9) {
                         @Override
                         public AnnotationVisitor visitAnnotation(String annotation, boolean visible) {
