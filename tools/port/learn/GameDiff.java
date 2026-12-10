@@ -230,8 +230,16 @@ public final class GameDiff {
         Ref[] references() {
             synchronized (owner) {
                 if (refs == null) {
+                    if (owner.origin == null && owner.snap != null) {
+                        owner.snap.ensureOrigins();
+                    }
                     Origin o = owner.origin;
-                    code(owner, parse(o.bytes(), true), o.raw(), o.fallback(), o.names(), o.resolved());
+                    if (o == null) {
+                        ops = "";
+                        refs = new Ref[0];
+                    } else {
+                        code(owner, parse(o.bytes(), true), o.raw(), o.fallback(), o.names(), o.resolved());
+                    }
                 }
                 return refs;
             }
@@ -320,6 +328,8 @@ public final class GameDiff {
         final List<Cls> children = new ArrayList<>();
         String id;
         boolean library; // read from one of the release's library jars (addLibraries)
+        boolean releaseClass; // true for game & loader classes read by GameDiff.read or loaded from a binary release snapshot
+        Snap snap; // owning snapshot for lazy origin hydration
         Origin origin; // the file it was read from, the game's or the loader's; null for a library's class or a stand-in
         String artifact; // that library's Maven group and name, its version left out (com/mojang/datafixerupper)
 
@@ -350,7 +360,7 @@ public final class GameDiff {
         final Classes classes = new Classes();
         boolean code = true; // false: read without the game's code (read), each class's read when it is asked for (Meth.references)
         final Set<String> fixPairs = new HashSet<>(); // "old\0new" ids from the game's own datafixes
-        final Map<String, Origin> origins = new HashMap<>(); // class -> its bytes, so Learner can read a body again
+        final Map<String, Origin> origins = new ConcurrentHashMap<>(); // class -> its bytes, so Learner can read a body again
         final Map<String, Cls> libraries = new HashMap<>(); // the release's library classes, declarations only: what the learner may write calls to
 
         /** A library member as the JVM resolves it from owner: declared there or in a supertype. */
@@ -378,12 +388,29 @@ public final class GameDiff {
             this.version = version;
         }
 
+        Runnable originHydrator;
+        private volatile boolean originsHydrated;
+
+        /** Populates Class/Origin bytecode maps on demand when loaded from a declaration-only binary snapshot. */
+        void ensureOrigins() {
+            if (originsHydrated || originHydrator == null) {
+                return;
+            }
+            synchronized (this) {
+                if (!originsHydrated && originHydrator != null) {
+                    originHydrator.run();
+                    originsHydrated = true;
+                }
+            }
+        }
+
         /**
          * The release's own classes (Classes.own), each with its code read, on every processor as a whole read reads it:
          * for a search over all of a release's code. A library's classes are declarations, and no method of theirs has
          * a reference.
          */
         List<Cls> coded() {
+            ensureOrigins();
             List<Cls> own = classes.own();
             synchronized (this) {
                 if (!coded) {
@@ -442,7 +469,7 @@ public final class GameDiff {
             if (first) {
                 // What own() rests on: a library is built without the game and its loader, so no class of one extends theirs.
                 for (String sup : supertypes(c)) {
-                    if (slots.get(sup) instanceof Cls game && game.origin != null) {
+                    if (slots.get(sup) instanceof Cls game && (game.origin != null || game.releaseClass)) {
                         throw new IllegalStateException("the library class " + c.name + " (" + u.jar.library.jar() + ") extends " + sup + ", a class of the release itself");
                     }
                 }
@@ -582,6 +609,14 @@ public final class GameDiff {
             };
         }
 
+        private final List<LibraryEntries> libraryIndex = new ArrayList<>();
+
+        record LibraryEntries(Library library, List<String> entries) {}
+
+        List<LibraryEntries> libraryIndex() {
+            return libraryIndex;
+        }
+
         /**
          * The classes of the libraries a release runs with, as the JVM resolves a mod's references against them:
          * declarations only, no code, marked as not the game's (as the loader's are). A class the release already has
@@ -590,10 +625,44 @@ public final class GameDiff {
         void libraries(List<Library> jars) throws IOException {
             for (Library lib : jars) {
                 LibraryJar jar = new LibraryJar(lib);
-                for (String entry : jar.classes()) {
+                List<String> entries = jar.classes();
+                libraryIndex.add(new LibraryEntries(lib, entries));
+                for (String entry : entries) {
                     slots.putIfAbsent(entry.substring(0, entry.length() - 6), new Unread(jar, entry));
                 }
             }
+        }
+
+        /** Restores lazy library slots from a binary snapshot without opening any library ZipFile on startup. */
+        void librariesFromIndex(List<LibraryEntries> indexed) {
+            for (LibraryEntries le : indexed) {
+                LibraryJar jar = new LibraryJar(le.library());
+                libraryIndex.add(le);
+                for (String entry : le.entries()) {
+                    slots.putIfAbsent(entry.substring(0, entry.length() - 6), new Unread(jar, entry));
+                }
+            }
+        }
+
+        /** True when both releases hold name as an Unread library class from the exact same jar file on disk. */
+        boolean sameLibraryJar(String name, Classes other) {
+            Object aSlot = slots.get(name);
+            Object bSlot = other.slots.get(name);
+            return aSlot instanceof Unread au && bSlot instanceof Unread bu && au.jar.library.jar().equals(bu.jar.library.jar());
+        }
+
+        /** Returns all non-own (Unread) class names in this map that do NOT share the exact same library jar in other. */
+        List<String> diffLibraryNames(Classes other) {
+            List<String> out = new ArrayList<>();
+            for (Map.Entry<String, Object> e : slots.entrySet()) {
+                if (e.getValue() instanceof Unread au) {
+                    Object bSlot = other.slots.get(e.getKey());
+                    if (!(bSlot instanceof Unread bu) || !au.jar.library.jar().equals(bu.jar.library.jar())) {
+                        out.add(e.getKey());
+                    }
+                }
+            }
+            return out;
         }
 
         /** Each library class with the library it is of (null for a stand-in written in a library's place), none of them read. */
@@ -1090,9 +1159,12 @@ public final class GameDiff {
             })
             .toList();
         for (int i = 0; i < made.size(); i++) {
-            made.get(i).origin = new Origin(keep.get(i).bytes, raw, fallback, names, resolved);
-            s.classes.put(made.get(i).name, made.get(i));
-            s.origins.put(made.get(i).name, made.get(i).origin);
+            Cls c = made.get(i);
+            c.releaseClass = true;
+            c.snap = s;
+            c.origin = new Origin(keep.get(i).bytes, raw, fallback, names, resolved);
+            s.classes.put(c.name, c);
+            s.origins.put(c.name, c.origin);
         }
     }
 
