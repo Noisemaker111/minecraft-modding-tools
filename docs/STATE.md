@@ -16,10 +16,10 @@ Last checked: 2026-12-09 10:15 PM EST, main at `2e886da0` (0 open PRs; trunk-bas
   2. `lead/exposure-ab-cli` (Neon high): build `bun bench/exposure-ab.ts` one-shot A/B porting comparator (4th Wall fleet audit handoff) and fix `bench/exposure.py compare` on `jars` summaries.
 - **Next unblocked:**
   - `B1`–`B3` bridge mirrors/layers + retiring remaining Python runners (`bench/exposure.py`) to Bun + TS + next semantic redesigns (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`).
-- **Parked for Jon's scope check:**
-  - `atm9-performance` (PR #105: Goal 5 `pack-run --players N`, `MmtCrowd`, Forge 1.20.1 SRG agent, per-mod lag attribution, 3 ATM9 perf runs) — kept untouched aside until Jon reviews whether it fits scope.
 
 ## Decisions (2026-12-08–09)
+
+- **Drop `atm9-performance` from active focus (2026-12-09):** Jon's call — not focusing on `atm9-performance` (PR #105) at all; keep it out of active scope and don't keep surfacing it (branch left untouched unless Jon asks to delete it).
 
 - **Trunk-based direct commits to `main` (2026-12-09):** Jon's call — MMT had way too many PRs (264 PRs, 7 in one hour) because GitHub ruleset `27330521` blocked direct admin pushes and `portable.yml` only ran on PRs. Learned from `ghostty-org/ghostty` (78% direct commits on `main`, post-push CI) and Jon's own repos (`4thwall`, `ark-render`, `robrun-offline`, `voltage`): ruleset `27330521` now allows Repo Admin bypass (keeping `deletion`, `non_fast_forward`, and PR required checks), and `portable.yml`/`integration.yml`/`app.yml` verify every push to `main` (`--base github.event.before` / path-filtered). Sub-threads prove work in worktrees; Lead lands verified commits straight onto `main`. PRs only for outside contributors or large reviewable changes.
 
@@ -47,35 +47,6 @@ Last checked: 2026-12-09 10:15 PM EST, main at `2e886da0` (0 open PRs; trunk-bas
 - Goal 3, modpacks: `next` on detect/repair in game and any pack as input (Sismeel's pack step 30 marked done).
 - Next up by status: goal 1 (bot on a modded server, older Paper), goal 4 (bridge needs of top mods, Forge to NeoForge on DragonMine Z), goal 5 (say what causes lag in under a minute).
 - Retired 2026-12-09 on Jon's go: `install-mmt.ps1` and the old PowerShell lane (`mmt.ps1`, `install.ps1`, `tools/*.ps1` except `bootstrap-jre.ps1`, `tools/{LabAgent,LabDaemon,ApiDiff,SymbolDiff}.java`, the version nodes' `warm.ps1`). Its verbs now print the portable command that replaced them (`Mmt.RETIRED`). The internal `legacy-agent` command and its check in `bench/run-tests.ts` still stand; nothing outside that check calls it now.
-
-## Open work nobody has landed
-
-- Draft PRs from 2026-11-23, untouched since (closing is Jon's call):
-  - #218 "Scoreboard answers each update sooner" (`t3/sooner-answers`, base closed #210): parts 1–3 already landed via
-    #219/#234/#239/#247; `tools/cloud-run.ts` now streams live job progress and prints failed-run errors via `mmt why`,
-    so #218 is largely superseded. Close (Jon's call).
-  - #226 "Cloud jobs keep the files they download" (`t3/maven-artifact-cache`, 9 files, `+346/-22`): unmerged, not
-    superseded (`VersionMap` still blames "no published intermediary" on network resets); needs rebase and cache-hit run.
-  - #227 "Wide cloud runs stop in minutes on setup bugs" (`t3/smallest-first`, 9 files, `+709/-60`): unmerged, not
-    superseded, never measured (proof runs cancelled in backlog); needs rebase against recent workflow edits.
-- Real unmerged branches (keep/salvage vs discard is Jon's call):
-  - `atm9-performance` (`9c63c766`, also on `origin`, 11 commits, 46 files, `+6,832/-58`): PR #105 merged into
-    `diorama-round5` two days after #98 had already squash-merged into `main`, so `pack-run --players N`,
-    `MmtCrowd.java`, SRG agent/eval, and ATM9 Lionfish/ModernFix/spark runs and patterns never reached `main`.
-  - `rescue/5c31395a` (local-only, 8 files, `+701/-36`, matches wt `t3-b67ee017`): multi-version Mixin selector
-    filtering, lambda target reading, synthesized `CallbackInfoReturnable` adapters, owner-less `@At`.
-  - `rescue/c4373fe3` (local-only, 32 files, `+2,028/-8`, matches wt `t3-2a77bd36` / `t3/backport-fabric-1193-1182`):
-    Fabric 1.20.1 backport to 1.19.2 with 25 stand-ins and JOML carried library nesting.
-  - `rescue/b550e532` (local-only, 8 files, `+121/-18`, matches wt `t3-c8066755`): `FixExpr.Then` cascade call template
-    and backward-jump `JarPort.covers` fix.
-  - `t3/fabric-1204-1205-standins` (`bd61bfa1`, local-only, 26 files, `+1,021/-3`) and `t3/neoforge-backport-1204`
-    (`c021ebee`, local-only, 24 files, `+969/-13`): unmerged stand-ins and porter fixes.
-- Local workspace hygiene (2026-12-08): 47 provably merged/clean worktrees (`62 -> 15`) and 151 provably merged local
-  branches (`179 -> 29`) pruned. Superseded local leftovers waiting on Jon's go to delete: `rescue/d15b19b6` +
-  `t3/any-version-port-measure` (superseded by #189/#219/#222), `m/210` (conflict wt of closed #210), `.runs/rev`
-  (pre-#94 scratch), plus 11 superseded local branches (`desktop-app-ci`, `desktop-app-full`, `ci/fast-ci`,
-  `feat/cloud-offload`, `diag/mac-perf-flake`, `pr94`, `sweep-on-ready-speed`, `t3/source-builds-run`,
-  `t3/smallest-first-broken`, `t3/one-home-per-job-tool`, `mm/218`).
 
 ## How the work runs, measured
 
