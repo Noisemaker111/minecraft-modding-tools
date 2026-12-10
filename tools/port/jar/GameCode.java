@@ -13,25 +13,109 @@ final class GameCode {
     final GameDiff.Names names;
     final Map<String, String> toJar = new HashMap<>();
     final Map<String, Optional<GameDiff.RawCls>> parsed = new java.util.concurrent.ConcurrentHashMap<>();
-    final Map<String, byte[]> all; // every class by its jar name, when the whole jar was read
+    final Map<String, byte[]> all; // every class by its jar name, when passed in memory
+    final LazyJar lazyJar; // on-demand client jar reader (avoids inflating 15k classes when code-*.bin is warm)
     final Path indexFile; // optional content-addressed binary snapshot for whole() + unwraps()
 
+    static final class LazyJar {
+        final Path path;
+        private volatile java.util.zip.ZipFile zip;
+        private final Map<String, Optional<byte[]>> single = new java.util.concurrent.ConcurrentHashMap<>();
+        private volatile Map<String, byte[]> allCache;
+
+        LazyJar(Path path) throws Exception {
+            this.path = path;
+            this.zip = new java.util.zip.ZipFile(path.toFile());
+        }
+
+        byte[] get(String jarName) {
+            Map<String, byte[]> eager = allCache;
+            if (eager != null) {
+                return eager.get(jarName);
+            }
+            return single.computeIfAbsent(jarName, k -> {
+                java.util.zip.ZipFile z = this.zip;
+                if (z == null) {
+                    return Optional.empty();
+                }
+                try {
+                    java.util.zip.ZipEntry ze = z.getEntry(k + ".class");
+                    return ze == null ? Optional.empty() : Optional.of(JarEntries.readSizedEntry(z, ze));
+                } catch (Exception e) {
+                    return Optional.empty();
+                }
+            }).orElse(null);
+        }
+
+        Map<String, byte[]> all() {
+            Map<String, byte[]> ready = allCache;
+            if (ready != null) {
+                return ready;
+            }
+            synchronized (this) {
+                if (allCache != null) {
+                    return allCache;
+                }
+                Map<String, byte[]> map = new HashMap<>(16384);
+                try {
+                    java.util.zip.ZipFile z = this.zip;
+                    if (z != null) {
+                        for (var en = z.entries(); en.hasMoreElements(); ) {
+                            var ze = en.nextElement();
+                            String n = ze.getName();
+                            if (GameDiff.classFile(n, null)) {
+                                map.put(n.substring(0, n.length() - 6), JarEntries.readSizedEntry(z, ze));
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                allCache = map;
+                return map;
+            }
+        }
+
+        void close() {
+            java.util.zip.ZipFile z = this.zip;
+            this.zip = null;
+            if (z != null) {
+                try {
+                    z.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
     GameCode(java.util.function.Function<String, byte[]> bytes, VersionMap.Proguard pg) {
-        this(bytes, pg, null, null);
+        this(bytes, pg, null, null, null);
     }
 
     GameCode(java.util.function.Function<String, byte[]> bytes, VersionMap.Proguard pg, Map<String, byte[]> all) {
-        this(bytes, pg, all, null);
+        this(bytes, pg, all, null, null);
     }
 
     GameCode(java.util.function.Function<String, byte[]> bytes, VersionMap.Proguard pg, Map<String, byte[]> all, Path indexFile) {
+        this(bytes, pg, all, null, indexFile);
+    }
+
+    GameCode(java.util.function.Function<String, byte[]> bytes, VersionMap.Proguard pg, Map<String, byte[]> all, LazyJar lazyJar, Path indexFile) {
         this.bytes = bytes;
         this.all = all;
+        this.lazyJar = lazyJar;
         this.indexFile = indexFile;
         names = new GameDiff.Names(pg);
         if (pg != null) {
             pg.classes.forEach((jar, named) -> toJar.put(named, jar));
         }
+    }
+
+    private Object wholeKey() {
+        return lazyJar != null ? lazyJar : all;
+    }
+
+    private Map<String, byte[]> allClasses() {
+        return lazyJar != null ? lazyJar.all() : all;
     }
 
     static final Map<String, GameCode> SHARED = new java.util.concurrent.ConcurrentHashMap<>();
@@ -52,8 +136,8 @@ final class GameCode {
                 }
             }
         }
-        @SuppressWarnings("unchecked") Map<String, byte[]> all = (Map<String, byte[]>) read[0];
-        GameCode made = new GameCode(all::get, (VersionMap.Proguard) read[1], all, (Path) read[2]);
+        LazyJar lazy = (LazyJar) read[0];
+        GameCode made = new GameCode(lazy::get, (VersionMap.Proguard) read[1], null, lazy, (Path) read[2]);
         GameCode prev = SHARED.putIfAbsent(version, made);
         return prev != null ? prev : made;
     }
@@ -74,7 +158,7 @@ final class GameCode {
         Path mapFile = mapDl == null ? null : GameDiff.verified(mapDl, "client-" + version + ".txt");
         String cSha = clientDl != null && clientDl[1] != null ? clientDl[1].substring(0, Math.min(12, clientDl[1].length())) : "nojar";
         String mSha = mapDl != null && mapDl[1] != null ? mapDl[1].substring(0, Math.min(12, mapDl[1].length())) : "nomap";
-        // Read client JAR entries by entry name (zero ClassReader) in parallel with binary-cached ProGuard mappings.
+        // Open client JAR lazily (inflates individual classes on demand; warm runs with code-*.bin never unzip all 15k).
         var pgFut = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
                 return mapFile == null ? null : readProguardCached(version, mapFile, mSha);
@@ -82,25 +166,16 @@ final class GameCode {
                 throw new java.util.concurrent.CompletionException(e);
             }
         });
-        Map<String, byte[]> all = new HashMap<>(16384);
-        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(clientJar.toFile())) {
-            for (var en = z.entries(); en.hasMoreElements(); ) {
-                var ze = en.nextElement();
-                String n = ze.getName();
-                if (!GameDiff.classFile(n, null)) {
-                    continue;
-                }
-                all.put(n.substring(0, n.length() - 6), JarEntries.readSizedEntry(z, ze));
-            }
-        }
+        LazyJar lazy = new LazyJar(clientJar);
         VersionMap.Proguard pg;
         try {
             pg = pgFut.join();
         } catch (java.util.concurrent.CompletionException e) {
+            lazy.close();
             throw e.getCause() instanceof Exception ex ? ex : e;
         }
         Path idx = Exposure.HOME.resolve("snaps").resolve("code-" + version + "-" + cSha + "-" + mSha + ".bin");
-        return new Object[] { all, pg, idx };
+        return new Object[] { lazy, pg, idx };
     }
 
     private static final int PG_MAGIC = 0x4D504743; // "MPGC"
@@ -238,7 +313,8 @@ final class GameCode {
     }
 
     private Map<String, Map<String, Map<String, Integer>>> buildUnwraps() {
-        Collection<byte[]> classBytes = all == null ? List.of() : all.values();
+        Map<String, byte[]> map = allClasses();
+        Collection<byte[]> classBytes = map == null ? List.of() : map.values();
         return classBytes.size() >= 256
             ? classBytes.parallelStream().collect(
                 HashMap::new,
@@ -884,7 +960,7 @@ final class GameCode {
      * reference) each method; read once, and only where the whole jar was read.
      */
     Set<String> callers(String owner, String name, String desc) {
-        if (all == null) {
+        if (wholeKey() == null) {
             return null;
         }
         whole();
@@ -892,7 +968,7 @@ final class GameCode {
     }
 
     /** Each release's callers index, by the classes it was read from: every worker's porter reads the same release. */
-    static final Map<Map<String, byte[]>, Map<String, Set<String>>> CALLERS = new IdentityHashMap<>();
+    static final Map<Object, Map<String, Set<String>>> CALLERS = new IdentityHashMap<>();
 
     /** What makes a lambda or method reference: the method it runs and how many values it captures (Mojang names). */
     record Made(String owner, String name, String desc, int tag, int captures, String in) {}
@@ -904,14 +980,14 @@ final class GameCode {
      * descriptor): what each runs. Read once per release, and only where the whole jar was read.
      */
     List<Made> made(String owner, String name, String desc) {
-        if (all == null) {
+        if (wholeKey() == null) {
             return null;
         }
         whole();
         return made.getOrDefault(owner + "." + name + desc, List.of());
     }
 
-    static final Map<Map<String, byte[]>, Map<String, List<Made>>> MADE = new IdentityHashMap<>();
+    static final Map<Object, Map<String, List<Made>>> MADE = new IdentityHashMap<>();
 
     /**
      * Reads the whole release's code once for both of what is asked of all of it, the callers of each method and what
@@ -925,11 +1001,12 @@ final class GameCode {
             if (callers != null && made != null) {
                 return;
             }
+            Object wk = wholeKey();
             synchronized (CALLERS) {
-                callers = CALLERS.get(all);
+                callers = CALLERS.get(wk);
             }
             synchronized (MADE) {
-                made = MADE.get(all);
+                made = MADE.get(wk);
             }
             if (callers != null && made != null) {
                 return;
@@ -938,7 +1015,7 @@ final class GameCode {
                 return;
             }
             Map<String, String> called = new java.util.concurrent.ConcurrentHashMap<>();
-            List<Map.Entry<String, byte[]>> entries = new ArrayList<>(all.entrySet());
+            List<Map.Entry<String, byte[]>> entries = new ArrayList<>(allClasses().entrySet());
             Map<String, Set<String>> calling;
             Map<String, List<Made>> making;
             if (entries.size() >= 256) {
@@ -967,10 +1044,10 @@ final class GameCode {
                 }
             }
             synchronized (CALLERS) {
-                CALLERS.put(all, calling);
+                CALLERS.put(wk, calling);
             }
             synchronized (MADE) {
-                MADE.put(all, making);
+                MADE.put(wk, making);
             }
             callers = calling;
             made = making;
@@ -1034,11 +1111,12 @@ final class GameCode {
                 }
                 un.put(type, owners);
             }
+            Object wk = wholeKey();
             synchronized (CALLERS) {
-                CALLERS.put(all, calling);
+                CALLERS.put(wk, calling);
             }
             synchronized (MADE) {
-                MADE.put(all, making);
+                MADE.put(wk, making);
             }
             callers = calling;
             made = making;

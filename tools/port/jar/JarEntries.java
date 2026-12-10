@@ -646,20 +646,28 @@ final class JarEntries {
         }
 
         int indexIn(byte[] data, int from) {
-            return bmhSearch(data, mark, skip, from);
+            return bmhSearch(data, mark, skip, from, data.length);
+        }
+
+        int indexIn(byte[] data, int from, int end) {
+            return bmhSearch(data, mark, skip, from, end);
         }
     }
 
     private static final ThreadLocal<int[]> BMH_SKIP = ThreadLocal.withInitial(() -> new int[256]);
 
     private static int bmhSearch(byte[] data, byte[] mark, int[] skip, int from) {
+        return bmhSearch(data, mark, skip, from, data.length);
+    }
+
+    private static int bmhSearch(byte[] data, byte[] mark, int[] skip, int from, int end) {
         int m = mark.length;
         if (m == 0) {
             return from;
         }
         int last = m - 1;
         byte lastByte = mark[last];
-        for (int i = from, limit = data.length - m; i <= limit; ) {
+        for (int i = from, limit = end - m; i <= limit; ) {
             byte b = data[i + last];
             if (b == lastByte) {
                 int j = last - 1;
@@ -696,6 +704,15 @@ final class JarEntries {
         return bmhSearch(data, mark, skip, from);
     }
 
+    /** Reads one ZipInputStream entry directly into baos without allocating a copy. */
+    private static void readZipInto(ZipInputStream zip, ExposeBaos baos, byte[] buf) throws IOException {
+        baos.reset();
+        int r;
+        while ((r = zip.read(buf)) >= 0) {
+            baos.write(buf, 0, r);
+        }
+    }
+
     /** Reads one ZipInputStream entry using a reusable scratch buffer to avoid ZipInputStream.readAllBytes()'s per-entry 8 KB buffer allocation. */
     static byte[] readZipEntry(ZipInputStream zip, ByteArrayOutputStream baos, byte[] buf) throws IOException {
         baos.reset();
@@ -704,6 +721,35 @@ final class JarEntries {
             baos.write(buf, 0, r);
         }
         return baos.toByteArray();
+    }
+
+    /** Reads one ZipInputStream entry, avoiding double-copy via baos when the entry's uncompressed size is known. */
+    static byte[] readZipEntrySized(ZipInputStream zip, ZipEntry e, ByteArrayOutputStream baos, byte[] buf) throws IOException {
+        long sz = e.getSize();
+        if (sz > 0 && sz <= 16_777_216L) {
+            byte[] out = new byte[(int) sz];
+            int off = 0;
+            while (off < out.length) {
+                int r = zip.read(out, off, out.length - off);
+                if (r < 0) {
+                    return Arrays.copyOf(out, off);
+                }
+                off += r;
+            }
+            int extra = zip.read();
+            if (extra < 0) {
+                return out;
+            }
+            baos.reset();
+            baos.write(out);
+            baos.write(extra);
+            int r;
+            while ((r = zip.read(buf)) >= 0) {
+                baos.write(buf, 0, r);
+            }
+            return baos.toByteArray();
+        }
+        return readZipEntry(zip, baos, buf);
     }
 
     /**
@@ -731,7 +777,7 @@ final class JarEntries {
                 }
                 if (!e.isDirectory() && (!codeAndMetaOnly || n.endsWith(".class") || n.endsWith(".jar") || n.equals("fabric.mod.json")
                     || n.equals("META-INF/jarjar/metadata.json") || n.equals("META-INF/mods.toml") || n.equals("META-INF/neoforge.mods.toml"))) {
-                    entries.put(n, readZipEntry(zip, baos, buf));
+                    entries.put(n, readZipEntrySized(zip, e, baos, buf));
                 }
                 if (times != null) {
                     times.put(n, e.getTime());
@@ -779,14 +825,15 @@ final class JarEntries {
             return known;
         }
         boolean uses = false;
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+        ExposeBaos baos = new ExposeBaos(8192);
         byte[] buf = new byte[16384];
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(jar))) {
             for (ZipEntry e; !uses && (e = zip.getNextEntry()) != null; ) {
                 if (e.getName().endsWith(".class")) {
-                    uses = !gameClasses(readZipEntry(zip, baos, buf)).isEmpty();
+                    readZipInto(zip, baos, buf);
+                    uses = !gameClasses(baos.rawBuf(), baos.size()).isEmpty();
                 } else if (e.getName().endsWith(".jar")) {
-                    uses = usesGame(readZipEntry(zip, baos, buf));
+                    uses = usesGame(readZipEntrySized(zip, e, baos, buf));
                 }
             }
         } catch (IOException notAJar) {
@@ -801,12 +848,16 @@ final class JarEntries {
      * signatures and annotations, never in its text.
      */
     static Set<String> gameClasses(byte[] bytes) {
+        return gameClasses(bytes, bytes.length);
+    }
+
+    private static Set<String> gameClasses(byte[] bytes, int len) {
         Set<String> out = new TreeSet<>();
-        if (GAME_NEEDLE.indexIn(bytes) < 0 && BLAZE3D_NEEDLE.indexIn(bytes) < 0) {
+        if (GAME_NEEDLE.indexIn(bytes, 0, len) < 0 && BLAZE3D_NEEDLE.indexIn(bytes, 0, len) < 0) {
             return out; // most library classes: no parse
         }
         try {
-            new ClassReader(bytes).accept(new ClassRemapper(new ClassVisitor(Opcodes.ASM9) { }, new Remapper(Opcodes.ASM9) {
+            new ClassReader(bytes, 0, len).accept(new ClassRemapper(new ClassVisitor(Opcodes.ASM9) { }, new Remapper(Opcodes.ASM9) {
                 @Override
                 public String map(String internalName) {
                     if (internalName.startsWith("net/minecraft/") || internalName.startsWith("com/mojang/blaze3d/")) {
@@ -827,12 +878,13 @@ final class JarEntries {
      * table of its own (one file for every release), so the port leaves it, and the hand-back too, as it came.
      */
     static String notIn(byte[] jar, java.util.function.Predicate<String> release) {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+        ExposeBaos baos = new ExposeBaos(8192);
         byte[] buf = new byte[16384];
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(jar))) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 if (e.getName().endsWith(".class") && !e.getName().startsWith("META-INF/versions/")) {
-                    for (String c : gameClasses(readZipEntry(zip, baos, buf))) {
+                    readZipInto(zip, baos, buf);
+                    for (String c : gameClasses(baos.rawBuf(), baos.size())) {
                         if (!release.test(c)) {
                             return c;
                         }
