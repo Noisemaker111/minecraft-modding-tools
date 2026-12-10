@@ -4,7 +4,7 @@ Keep current work and decisions here. Link evidence and remove items when they l
 
 ## Speed Redesign (priority — running)
 
-- **100x Speed Redesign (Neon)** ([Speed Redesign: 100x faster MMT tests, JarPort, A/B, CLI & start-check (Neon)](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Aa59ac7d8-eabc-4291-980d-b7e617e82e49%3Adelegate-task%3Ammt-speed-100x-neon), local worktree, Gemini 4 Neon high): profiles every stage (`JarPort`/A-B, `Bootstrap.java` CLI, `start-check`, `dev test`), writes `docs/PERF.md` with physical floors and permanent JSONL timing, and redesigns the biggest CPU-second and wall-time bottlenecks away (VPS hit load avg `42.9` during Wave 3A: 4× `JarPort -Xmx10g` @ 128–249% CPU + 6× `start-check` JVMs + 4× `Bootstrap.java` compiles).
+- **100x Speed Redesign (Neon)** ([Speed Redesign: 100x faster MMT tests, JarPort, A/B, CLI & start-check (Neon)](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Aa59ac7d8-eabc-4291-980d-b7e617e82e49%3Adelegate-task%3Ammt-speed-100x-neon), local worktree, Gemini 4 Neon high): profiles every stage (`JarPort`/A-B, `Bootstrap.java` CLI, `start-check`, `dev test`), creates a speed ledger with physical floors and permanent JSONL timing, and redesigns the biggest CPU-second and wall-time bottlenecks away (VPS hit load avg `42.9` during Wave 3A: 4× `JarPort -Xmx10g` @ 128–249% CPU + 6× `start-check` JVMs + 4× `Bootstrap.java` compiles).
 
 ## Wave 3A (running)
 
