@@ -191,7 +191,7 @@ final class MovedBodies {
             ops.set(isStatic ? k : c.at(), Type.getType(sites.port.oldDesc(c.as())));
             String opDesc = Type.getMethodDescriptor(Type.getReturnType(desc), ops.toArray(Type[]::new));
             JarPort.Fix fix = new JarPort.Fix("game " + name, Pattern.compile(Pattern.quote(name)), null, c.expr());
-            String[] added = sites.ruleAnswers.fix(Map.of(declOwner, List.of(fix)), List.of(declOwner), name, desc, opDesc, !isStatic);
+            String[] added = sites.ruleAnswers().fix(Map.of(declOwner, List.of(fix)), List.of(declOwner), name, desc, opDesc, !isStatic);
             if (Sites.DEBUG) {
                 System.err.println("  fix " + c.expr() + " " + opDesc + " -> " + Arrays.toString(added));
             }

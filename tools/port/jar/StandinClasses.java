@@ -761,15 +761,22 @@ final class StandinClasses {
      * jar's whole name): two mods carrying one stand-in never put two copies of a package on the game. Adds them to entries and
      * points the classes that use them there; nothing when none is used.
      */
+    private static final byte[] STANDIN_BYTES = STANDIN.getBytes(StandardCharsets.ISO_8859_1);
+    private static final Pattern STANDIN_REF = Pattern.compile(Pattern.quote(STANDIN) + "[\\w/$]+");
+
     void bundle(JarPort.Mod mod, Map<String, byte[]> rewritten, Map<String, byte[]> entries, String jarName) {
         if (standins.isEmpty()) {
             return;
         }
-        Pattern ref = Pattern.compile(Pattern.quote(STANDIN) + "[\\w/$]+");
         Set<String> used = new TreeSet<>();
-        Deque<byte[]> todo = new ArrayDeque<>(rewritten.values());
+        Deque<byte[]> todo = new ArrayDeque<>();
+        for (byte[] bytes : rewritten.values()) {
+            if (JarEntries.indexOf(bytes, STANDIN_BYTES) >= 0) {
+                todo.add(bytes);
+            }
+        }
         while (!todo.isEmpty()) {
-            Matcher m = ref.matcher(new String(todo.pop(), StandardCharsets.ISO_8859_1));
+            Matcher m = STANDIN_REF.matcher(new String(todo.pop(), StandardCharsets.ISO_8859_1));
             while (m.find()) {
                 for (String name : standins.keySet()) {
                     if ((name.equals(m.group()) || name.startsWith(m.group() + "$")) && used.add(name)) {
@@ -793,9 +800,20 @@ final class StandinClasses {
                 return comp != null ? typesHome(comp) + name.substring(STANDIN.length())
                     : standins.containsKey(name) ? home + name.substring(STANDIN.length()) : name;
             }
+
+            @Override
+            public String mapType(String internalName) {
+                if (internalName == null) {
+                    return null;
+                }
+                if (!internalName.isEmpty() && internalName.charAt(0) == '[') {
+                    return super.mapType(internalName);
+                }
+                return map(internalName);
+            }
         };
         for (var e : rewritten.entrySet()) {
-            if (new String(e.getValue(), StandardCharsets.ISO_8859_1).contains(STANDIN)) {
+            if (JarEntries.indexOf(e.getValue(), STANDIN_BYTES) >= 0) {
                 e.setValue(relocate(e.getValue(), move));
             }
         }
