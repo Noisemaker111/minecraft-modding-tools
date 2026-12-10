@@ -406,19 +406,87 @@ final class MixinPoints {
         return was.stream().map(u -> u.indexOf('L') < 0 ? u : u.substring(0, u.indexOf(' ') + 1) + port.desc(u.substring(u.indexOf(' ') + 1))).toList().equals(now);
     }
 
-    /** The methods an injector's targets name, {new release, old release} each, when all are known on both sides. */
+    /**
+     * The methods an injector's targets name, {new release, old release} each, when all are known on both sides. A
+     * selector that names no method of the old release (one a mod writes for another release or loader beside the real
+     * one: a mod naming render, renderWidget and extractWidgetRenderState, one per release) found nothing there, as Mixin reads
+     * it, so only the others say where the injector goes; a lambda (which the snapshot leaves out) is read from the game's
+     * own code. Null when one cannot be read or none is left.
+     */
     List<GameDiff.Meth[]> enclosing(List<String> targets, MixinRetargets.Injector inj, List<MixinMembers.Found> into) {
         List<GameDiff.Meth[]> out = new ArrayList<>();
         for (int i = 0; i < into.size(); i++) {
             MixinMembers.Found f = into.get(i);
+            String text = inj.methods().get(i);
             GameDiff.Meth now = (f.kind() == 'm' || f.kind() == 's') && f.desc() != null ? port.b.method(f.owner(), f.name(), f.desc()) : null;
-            GameDiff.Meth before = port.mixinMembers.oldMethod(targets, inj.methods().get(i));
+            GameDiff.Meth before = port.mixinMembers.oldMethod(targets, text);
+            if (before == null && now == null && f.kind() == 'm' && f.name() != null && f.name().startsWith("lambda$")) {
+                GameDiff.Meth[] lambda = lambda(targets, text, f);
+                if (lambda == null) {
+                    return null;
+                }
+                out.add(lambda);
+                continue;
+            }
+            if (before == null && f.kind() != 's' && absent(targets, text)) {
+                continue;
+            }
             if (now == null || before == null) {
                 return null;
             }
             out.add(new GameDiff.Meth[] { now, before });
         }
-        return out;
+        return out.isEmpty() ? null : out;
+    }
+
+    /** Whether a method selector names nothing the old release's target classes (or their superclasses) have, by name: no method, no lambda. */
+    boolean absent(List<String> targets, String text) {
+        Matcher m = MixinMembers.MEMBER.matcher(text);
+        if (!m.matches() || m.group(4) != null || text.contains("*") || text.startsWith("/") || text.contains("=")) {
+            return false;
+        }
+        GameCode code = port.code(port.a);
+        for (String o : m.group(1) != null ? List.of(m.group(1)) : targets) {
+            if (!port.a.classes.containsKey(o) || !MixinMembers.named(port.a, o, m.group(2)).isEmpty()) {
+                return false;
+            }
+            if (m.group(2).startsWith("lambda$") && (code == null || code.bodies(o, port::cls) == null
+                || code.bodies(o, port::cls).keySet().stream().anyMatch(k -> k.startsWith(m.group(2) + "(")))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A lambda a selector names, {new release, old release}, read from the game's own classes (the snapshot leaves
+     * lambdas out): the old one by its name and descriptor, the new one where Found (lambdaTarget) put it. Null when
+     * either side's code lacks it.
+     */
+    GameDiff.Meth[] lambda(List<String> targets, String text, MixinMembers.Found f) {
+        Matcher m = MixinMembers.MEMBER.matcher(text);
+        GameCode oldCode = port.code(port.a), newCode = port.code(port.b);
+        if (!m.matches() || oldCode == null || newCode == null) {
+            return null;
+        }
+        for (String o : m.group(1) != null ? List.of(m.group(1)) : targets) {
+            GameDiff.Cls was = port.a.classes.get(o), is = port.b.classes.get(f.owner());
+            Map<String, String> before = was == null ? null : oldCode.bodies(o, port::cls);
+            Map<String, String> after = is == null ? null : newCode.bodies(f.owner(), x -> x);
+            if (before == null || after == null || !after.containsKey(f.name() + f.desc())) {
+                continue;
+            }
+            String old = before.keySet().stream().filter(k -> k.startsWith(m.group(2) + "(") && (m.group(3) == null || k.equals(m.group(2) + port.desc(m.group(3)))))
+                .findFirst().orElse(null);
+            if (old == null) {
+                continue;
+            }
+            // The old descriptor in the old release's names, as every old method is kept.
+            String oldDesc = port.oldDesc(old.substring(m.group(2).length()));
+            int flags = Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC;
+            return new GameDiff.Meth[] { new GameDiff.Meth(is, f.name(), f.desc(), flags), new GameDiff.Meth(was, m.group(2), oldDesc, flags) };
+        }
+        return null;
     }
 
     /**

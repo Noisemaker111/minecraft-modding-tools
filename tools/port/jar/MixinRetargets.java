@@ -43,9 +43,17 @@ final class MixinRetargets {
      * where the body never reads it. With selfFrom at 0 or more the body is static and takes, in place of its own
      * object, the new parameter selfFrom converted by selfVia, of type selfType (StoodInMixins).
      */
-    record Adapter(String desc, int[] from, int captured, String[][] via, int selfFrom, String[] selfVia, String selfType) {
+    /**
+     * fresh: the new parameter (a CallbackInfo, the target now returning nothing) in whose place the body gets a
+     * CallbackInfoReturnable made for it, whose cancel is passed on to it when the body returns; -1 for none.
+     */
+    record Adapter(String desc, int[] from, int captured, String[][] via, int selfFrom, String[] selfVia, String selfType, int fresh) {
         Adapter(String desc, int[] from, int captured, String[][] via) {
-            this(desc, from, captured, via, -1, null, null);
+            this(desc, from, captured, via, -1, null, null, -1);
+        }
+
+        Adapter(String desc, int[] from, int captured, String[][] via, int selfFrom, String[] selfVia, String selfType) {
+            this(desc, from, captured, via, selfFrom, selfVia, selfType, -1);
         }
     }
 
@@ -342,7 +350,10 @@ final class MixinRetargets {
             }
             GameDiff.Meth before = port.mixinMembers.oldMethod(targets, inj.methods().get(i));
             GameDiff.Meth after = f.desc() == null ? null : port.b.method(f.owner(), f.name(), f.desc());
-            if (before == null || after == null || f.changed() == null || !Type.getReturnType(port.desc(before.desc)).equals(Type.getReturnType(after.desc))
+            // Only a @ModifyReturnValue takes the target's own result; the others take what their @At gives, whatever the
+            // method returns.
+            boolean result = !inj.kind().endsWith("/ModifyReturnValue;") || Type.getReturnType(port.desc(before == null ? "()V" : before.desc)).equals(Type.getReturnType(after == null ? "()V" : after.desc));
+            if (before == null || after == null || f.changed() == null || !result
                 || ((before.flags ^ after.flags) & Opcodes.ACC_STATIC) != 0 && !staticizes(mod, key, handler, before, after)) {
                 { JarPort.why(key, before == null ? "O2-old" : after == null ? "O2-new" : f.changed() == null ? "O2-changed" : ((before.flags ^ after.flags) & Opcodes.ACC_STATIC) != 0 ? "O2-static" : "O2-result"); return; }
             }
@@ -681,12 +692,18 @@ final class MixinRetargets {
             if (point[1] != null) {
                 Matcher m = MixinMembers.MEMBER.matcher(point[1]);
                 MixinMembers.Found at = ats.get(i);
-                if (!m.matches() || m.group(1) == null || at == null || at.owner() == null || at.name() == null) {
-                    JarPort.why(key, "S2 an @At without its owner");
+                String td = !m.matches() ? null : m.group(3) != null ? m.group(3) : m.group(4);
+                if (m.matches() && m.group(1) == null) {
+                    // A target written without its owner: Mixin matches the member on any owner, as it is named in each release.
+                    was = new String[] { null, m.group(2), td };
+                    now = new String[] { null, m.group(2), td == null ? null : port.desc(td) };
+                } else if (!m.matches() || at == null || at.owner() == null || at.name() == null) {
+                    JarPort.why(key, "S2 an @At not read");
                     return false;
+                } else {
+                    was = new String[] { m.group(1), m.group(2), td };
+                    now = new String[] { at.owner(), at.name(), at.desc() };
                 }
-                was = new String[] { m.group(1), m.group(2), m.group(3) != null ? m.group(3) : m.group(4) };
-                now = new String[] { at.owner(), at.name(), at.desc() };
             }
             List<List<String>> old = oldCode.localsAt(before.owner.name, before.name, before.desc, point[0], was, point[2]);
             List<List<String>> fresh = newCode.localsAt(after.owner.name, after.name, after.desc, point[0], now, point[2]);
@@ -736,12 +753,18 @@ final class MixinRetargets {
             if (point[1] != null) {
                 Matcher m = MixinMembers.MEMBER.matcher(point[1]);
                 MixinMembers.Found at = ats.get(i);
-                if (!m.matches() || m.group(1) == null || at == null || at.owner() == null || at.name() == null) {
-                    JarPort.why(key, "L2 an @At without its owner");
+                String td = !m.matches() ? null : m.group(3) != null ? m.group(3) : m.group(4);
+                if (m.matches() && m.group(1) == null) {
+                    // A target written without its owner: Mixin matches the member on any owner, as it is named in each release.
+                    was = new String[] { null, m.group(2), td };
+                    now = new String[] { null, m.group(2), td == null ? null : port.desc(td) };
+                } else if (!m.matches() || at == null || at.owner() == null || at.name() == null) {
+                    JarPort.why(key, "L2 an @At not read");
                     return false;
+                } else {
+                    was = new String[] { m.group(1), m.group(2), td };
+                    now = new String[] { at.owner(), at.name(), at.desc() };
                 }
-                was = new String[] { m.group(1), m.group(2), m.group(3) != null ? m.group(3) : m.group(4) };
-                now = new String[] { at.owner(), at.name(), at.desc() };
             }
             List<List<String>> old = oldCode.localsAt(before.owner.name, before.name, before.desc, point[0], was, point[2]);
             List<List<String>> fresh = newCode.localsAt(after.owner.name, after.name, after.desc, point[0], now, point[2]);
@@ -777,7 +800,235 @@ final class MixinRetargets {
         return true;
     }
 
-    void retarget(JarPort.Mod mod, String key, List<String> targets, GameDiff.RawMeth handler, Injector inj) {
+    static final String INFO = "org/spongepowered/asm/mixin/injection/callback/CallbackInfo",
+        RETURNABLE = "org/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable";
+    static final int RESULT_REFUSED = -1, RESULT_SAME = 0, RESULT_TO_INFO = 1, RESULT_TO_RETURNABLE = 2, RESULT_KEPT = 3;
+
+    /**
+     * How an @Inject handler (its callback at ci) follows a target whose result type changed from was to now, as Mixin
+     * hands a void method's handler a CallbackInfo and any other's a CallbackInfoReturnable:
+     * RESULT_TO_INFO, the target now returns nothing: the handler takes a CallbackInfo and its body a fresh
+     * CallbackInfoReturnable, whose cancel (setReturnValue cancels too) is passed on; the value it sets has nowhere to go.
+     * RESULT_TO_RETURNABLE, the target now returns a value: the handler takes a CallbackInfoReturnable, which is a
+     * CallbackInfo, and passes it on as one; only one that never cancels, as a cancel would make the method return a
+     * default the mod never chose.
+     * RESULT_KEPT, another value type: the handler keeps its CallbackInfoReturnable, which carries any type.
+     * The body must never read the value (getReturnValue: it was another type, or nothing) and, kept, never set it (the
+     * game would get a value of the old type); its callback must only ever be the receiver of such calls, never handed
+     * on. RESULT_REFUSED otherwise, with why.
+     */
+    int resultFollows(JarPort.Mod mod, String key, GameDiff.RawMeth handler, Injector inj, int ci, Type was, Type now, int selectors) {
+        Type[] params = Type.getArgumentTypes(handler.desc);
+        if (ci < 0 || selectors != 1) {
+            JarPort.why(key, "I8-result no callback, or several targets");
+            return RESULT_REFUSED;
+        }
+        String held = params[ci].getInternalName();
+        if (was.getSort() == Type.VOID) {
+            if (!held.equals(INFO) || cancels(mod, key, handler, inj)) {
+                JarPort.why(key, "I8-result it may cancel a method that now returns a value");
+                return RESULT_REFUSED;
+            }
+            return RESULT_TO_RETURNABLE;
+        }
+        if (!held.equals(RETURNABLE)) {
+            JarPort.why(key, "I8-result its callback is not a CallbackInfoReturnable");
+            return RESULT_REFUSED;
+        }
+        Set<String> calls = callbackCalls(mod, key, handler, ci);
+        boolean sets = now.getSort() != Type.VOID;
+        if (calls == null || calls.stream().anyMatch(c -> c.startsWith("getReturnValue") || sets && c.equals("setReturnValue"))) {
+            JarPort.why(key, "I8-result it reads or sets the value, or hands its callback on: " + calls);
+            return RESULT_REFUSED;
+        }
+        return now.getSort() == Type.VOID ? RESULT_TO_INFO : RESULT_KEPT;
+    }
+
+    static final Set<String> RECEIVER_CALLS = Set.of("cancel", "isCancelled", "isCancellable", "getId");
+
+    /**
+     * The methods a handler's body calls on its callback (parameter ci), where the callback is only ever their receiver:
+     * loaded and straight away called with no arguments, or loaded, then its value computed (code that never takes a
+     * callback), then setReturnValue. Null when it is used any other way (handed to a method, stored, returned, loaded
+     * again before its call), or the body calls getReturnValue on any callback.
+     */
+    Set<String> callbackCalls(JarPort.Mod mod, String key, GameDiff.RawMeth handler, int ci) {
+        byte[] bytes = mod.bytes.get(key.substring(0, key.indexOf('.')));
+        if (bytes == null) {
+            return null;
+        }
+        Type[] params = Type.getArgumentTypes(handler.desc);
+        int slot = (handler.flags & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
+        for (int i = 0; i < ci; i++) {
+            slot += params[i].getSize();
+        }
+        int callback = slot;
+        Set<String> calls = new TreeSet<>();
+        boolean[] escapes = { false };
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                if (!name.equals(handler.name) || !desc.equals(handler.desc)) {
+                    return null;
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    boolean loaded, fresh; // the callback is on the stack waiting for its call; nothing came after it yet
+
+                    void step() {
+                        fresh = false;
+                    }
+
+                    void escape() {
+                        escapes[0] |= loaded;
+                        loaded = false;
+                    }
+
+                    boolean takesCallback(String d) {
+                        return Arrays.stream(Type.getArgumentTypes(d)).anyMatch(t -> t.getSort() == Type.OBJECT && CALLBACKS.contains(t.getInternalName()));
+                    }
+
+                    @Override
+                    public void visitVarInsn(int op, int var) {
+                        if (var == callback && op != Opcodes.ALOAD || loaded && op == Opcodes.ASTORE) {
+                            escapes[0] = true;
+                        }
+                        if (op == Opcodes.ALOAD && var == callback) {
+                            escape();
+                            loaded = true;
+                            fresh = true;
+                            return;
+                        }
+                        step();
+                    }
+
+                    @Override
+                    public void visitInsn(int op) {
+                        if (op == Opcodes.ARETURN || op == Opcodes.AASTORE || op == Opcodes.RETURN || op >= Opcodes.DUP && op <= Opcodes.SWAP && fresh) {
+                            escape();
+                        }
+                        step();
+                    }
+
+                    @Override
+                    public void visitFieldInsn(int op, String o, String n, String d) {
+                        if (loaded && (op == Opcodes.PUTFIELD || op == Opcodes.PUTSTATIC) && d.startsWith("L")) {
+                            escape();
+                        }
+                        step();
+                    }
+
+                    @Override
+                    public void visitMethodInsn(int op, String o, String n, String d, boolean itf) {
+                        if (CALLBACKS.contains(o) && n.startsWith("getReturnValue")) {
+                            escapes[0] = true;
+                        }
+                        int args = Type.getArgumentTypes(d).length;
+                        if (loaded && CALLBACKS.contains(o) && op == Opcodes.INVOKEVIRTUAL && (fresh && args == 0 && RECEIVER_CALLS.contains(n) || n.equals("setReturnValue"))) {
+                            calls.add(n);
+                            loaded = false;
+                        } else if (loaded && (CALLBACKS.contains(o) || takesCallback(d))) {
+                            escape();
+                        }
+                        step();
+                    }
+
+                    @Override
+                    public void visitInvokeDynamicInsn(String n, String d, Handle h, Object... args) {
+                        if (takesCallback(d)) {
+                            escape();
+                        }
+                        step();
+                    }
+
+                    @Override
+                    public void visitIntInsn(int op, int operand) {
+                        step();
+                    }
+
+                    @Override
+                    public void visitLdcInsn(Object value) {
+                        step();
+                    }
+
+                    @Override
+                    public void visitTypeInsn(int op, String type) {
+                        step();
+                    }
+
+                    @Override
+                    public void visitJumpInsn(int op, Label label) {
+                        step();
+                    }
+
+                    @Override
+                    public void visitIincInsn(int var, int inc) {
+                        step();
+                    }
+
+                    @Override
+                    public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
+                        step();
+                    }
+
+                    @Override
+                    public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
+                        step();
+                    }
+
+                    @Override
+                    public void visitMultiANewArrayInsn(String d, int dims) {
+                        step();
+                    }
+
+                    @Override
+                    public void visitEnd() {
+                        escape();
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return escapes[0] ? null : calls;
+    }
+
+    /**
+     * An injector whose selector names a constructor by name alone ("<init>") with a handler that captures the
+     * constructor's arguments, which no constructor of the new class takes (1.19's AbstractClientPlayer took a
+     * ProfilePublicKey as well): read as naming, by its descriptor, the one old constructor that takes them, so it
+     * follows that constructor as one named so does (MixinMembers.constructorMoved), and is written with the new one's.
+     */
+    Injector constructorsNamed(List<String> targets, GameDiff.RawMeth handler, Injector inj) {
+        Type[] params = Type.getArgumentTypes(handler.desc);
+        int ci = callbackAt(params);
+        if (ci <= 0) {
+            return inj;
+        }
+        List<Type> captured = Arrays.stream(params, 0, ci).map(t -> Type.getType(port.desc(t.getDescriptor()))).toList();
+        List<String> methods = new ArrayList<>(inj.methods());
+        for (int i = 0; i < methods.size(); i++) {
+            Matcher m = MixinMembers.MEMBER.matcher(methods.get(i));
+            if (!m.matches() || !"<init>".equals(m.group(2)) || m.group(3) != null || m.group(4) != null) {
+                continue;
+            }
+            List<String> owners = m.group(1) != null ? List.of(m.group(1)) : targets;
+            if (port.mixinMembers.constructorChanged(owners, null, handler.desc) == null) {
+                continue;
+            }
+            for (String o : owners) {
+                GameDiff.Cls was = port.a.classes.get(o);
+                List<GameDiff.Meth> takes = was == null ? List.of() : was.methods.values().stream()
+                    .filter(k -> k.name.equals("<init>") && MixinMembers.takesExactly(port.desc(k.desc), captured)).toList();
+                if (takes.size() == 1) {
+                    methods.set(i, methods.get(i) + takes.get(0).desc);
+                    break;
+                }
+            }
+        }
+        return methods.equals(inj.methods()) ? inj : new Injector(inj.kind(), methods, inj.ats(), inj.require(), inj.ordinal(), inj.cancellable(), inj.argsOnly());
+    }
+
+    void retarget(JarPort.Mod mod, String key, List<String> targets, GameDiff.RawMeth handler, Injector written) {
+        // The selectors as read (constructorsNamed); a selector moved is recorded under its text as written.
+        Injector inj = constructorsNamed(targets, handler, written);
         List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(targets, "method", s)).toList();
         // An @Inject takes only a place, not a call's arguments: an @At at a call the game replaced finds its place at the
         // replacement (font.draw(pose, ...) is graphics.drawString(font, ...) in the new method).
@@ -803,13 +1054,17 @@ final class MixinRetargets {
             if (captured > 0 && into.size() != 1) {
                 { JarPort.why(key, "I7"); return; }
             }
+            int result = RESULT_SAME;
             for (int i = 0; i < into.size(); i++) {
                 MixinMembers.Found f = into.get(i);
                 if (f.kind() == 's') {
                     String old = inj.methods().get(i);
                     GameDiff.Meth before = port.mixinMembers.oldMethod(targets, old);
                     GameDiff.Meth after = f.desc() == null ? null : port.b.method(f.owner(), f.name(), f.desc());
-                    if (before == null || after == null || !Type.getReturnType(port.desc(before.desc)).equals(Type.getReturnType(after.desc))
+                    if (before != null && after != null && !Type.getReturnType(port.desc(before.desc)).equals(Type.getReturnType(after.desc))) {
+                        result = resultFollows(mod, key, handler, inj, ci, Type.getReturnType(port.desc(before.desc)), Type.getReturnType(after.desc), into.size());
+                    }
+                    if (before == null || after == null || result == RESULT_REFUSED
                         || ((before.flags ^ after.flags) & Opcodes.ACC_STATIC) != 0 && !staticizes(mod, key, handler, before, after)) {
                         { JarPort.why(key, before == null ? "I8-old" : after == null ? "I8-new" : ((before.flags ^ after.flags) & Opcodes.ACC_STATIC) != 0 ? "I8-static" : "I8-result"); return; }
                     }
@@ -860,6 +1115,12 @@ final class MixinRetargets {
                 for (int i = 0; i < rest; i++) {
                     desc[now.length + i] = Type.getType(port.desc(params[captured + i].getDescriptor()));
                 }
+                if (result != RESULT_SAME && Arrays.stream(via).anyMatch(Objects::nonNull)) {
+                    { JarPort.why(key, "I8-result its result changed and an argument changed type"); return; }
+                }
+                if (result == RESULT_TO_INFO || result == RESULT_TO_RETURNABLE) {
+                    desc[now.length + ci - captured] = Type.getObjectType(result == RESULT_TO_INFO ? INFO : RETURNABLE);
+                }
                 if (Arrays.stream(via).anyMatch(Objects::nonNull) && (mod.bytes.get(key.substring(0, key.indexOf('.'))) != null)
                     && (new ClassReader(mod.bytes.get(key.substring(0, key.indexOf('.')))).readShort(6) & 0xFFFF) >= Opcodes.V1_6) {
                     // An argument that changed type: the handler's body moves whole to the new parameters, as an override's
@@ -871,12 +1132,22 @@ final class MixinRetargets {
                     mod.bridges.computeIfAbsent(key.substring(0, key.indexOf('.')), k -> new ArrayList<>())
                         .add(new Overrides.Bridge(handler.name, Type.getMethodDescriptor(Type.VOID_TYPE, desc), handler.name, handler.desc, all, handler.flags, Arrays.copyOf(via, captured + rest)));
                 } else {
-                    mod.adapters.put(key, new Adapter(Type.getMethodDescriptor(Type.VOID_TYPE, desc), from, captured, via));
+                    mod.adapters.put(key, new Adapter(Type.getMethodDescriptor(Type.VOID_TYPE, desc), from, captured, via, -1, null, null,
+                        result == RESULT_TO_INFO ? now.length + ci - captured : -1));
                 }
+            } else if (result == RESULT_TO_INFO || result == RESULT_TO_RETURNABLE) {
+                // Only the callback changes type: the handler is re-declared with the one the new target hands it.
+                Type[] desc = Arrays.stream(params).map(t -> Type.getType(port.desc(t.getDescriptor()))).toArray(Type[]::new);
+                desc[ci] = Type.getObjectType(result == RESULT_TO_INFO ? INFO : RETURNABLE);
+                mod.adapters.put(key, new Adapter(Type.getMethodDescriptor(Type.VOID_TYPE, desc), new int[0], 0, new String[0][], -1, null, null,
+                    result == RESULT_TO_INFO ? ci : -1));
+            }
+            if (result != RESULT_SAME) {
+                mod.change("mixin handler follows its target's new result type");
             }
             for (int i = 0; i < into.size(); i++) {
                 if (into.get(i).kind() == 's') {
-                    mod.retargets.put(key + " " + inj.methods().get(i), into.get(i).changed());
+                    mod.retargets.put(key + " " + written.methods().get(i), into.get(i).changed());
                 }
             }
         }

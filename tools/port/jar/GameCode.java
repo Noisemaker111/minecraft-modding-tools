@@ -342,7 +342,8 @@ final class GameCode {
      * $$0...) Mixin takes the locals whose range holds the place, with their declared types; without one, it reads
      * them from the frames and the stores after the last one, as AnalyzerAdapter does, an int-like local as I. Places:
      * value HEAD, RETURN or TAIL, or a call (INVOKE, INVOKE_ASSIGN after its result is stored) or field (FIELD) whose
-     * owner, name and descriptor are at (Mixin matches the owner its instruction names), the ordinal-th one or every
+     * owner, name and descriptor are at (Mixin matches the owner its instruction names; a null owner, a target written
+     * without one, matches any), the ordinal-th one or every
      * one. Null when the method is not in the jar, a place is of another kind, or a local's type is unknown; an empty
      * list when the @At finds no place.
      */
@@ -433,7 +434,7 @@ final class GameCode {
                     @Override
                     public void visitMethodInsn(int op, String o, String m, String md, boolean itf) {
                         next(false);
-                        boolean match = value.startsWith("INVOKE") && names.cls(o).equals(at[0]) && names.method(o, m, md).equals(at[1]) && names.desc(md).equals(at[2]) && picked();
+                        boolean match = value.startsWith("INVOKE") && (at[0] == null || names.cls(o).equals(at[0])) && names.method(o, m, md).equals(at[1]) && (at[2] == null || names.desc(md).equals(at[2])) && picked();
                         if (match && value.equals("INVOKE")) {
                             places.add(place());
                         }
@@ -445,7 +446,7 @@ final class GameCode {
                     @Override
                     public void visitFieldInsn(int op, String o, String f, String fd) {
                         next(false);
-                        if (value.equals("FIELD") && names.cls(o).equals(at[0]) && names.field(o, f).equals(at[1]) && (at[2] == null || names.desc(fd).equals(at[2])) && picked()) {
+                        if (value.equals("FIELD") && (at[0] == null || names.cls(o).equals(at[0])) && names.field(o, f).equals(at[1]) && (at[2] == null || names.desc(fd).equals(at[2])) && picked()) {
                             places.add(place());
                         }
                         super.visitFieldInsn(op, o, f, fd);
