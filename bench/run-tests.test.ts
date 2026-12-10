@@ -187,6 +187,22 @@ test("a run with many checks never has more commands running than it has slots, 
   }
 }, 60_000);
 
+test("the first slots go to the earliest lanes even when they ask a few awaits after later lanes", async () => {
+  // A Gradle lane awaits the wrapper before its first command, so it asks after the short lanes; it still starts first.
+  const slots = new Slots(2);
+  const started: number[] = [];
+  const lane = async (rank: number, ticks: number) => {
+    for (let i = 0; i < ticks; i++) await null;
+    await slots.run(rank, async () => {
+      started.push(rank);
+      await new Promise((done) => setImmediate(done));
+    });
+  };
+  await Promise.all([lane(0, 3), lane(1, 3), lane(4, 0), lane(5, 0), lane(6, 0)]);
+  expect(started.slice(0, 2)).toEqual([0, 1]);
+  expect(started).toEqual([0, 1, 4, 5, 6]);
+});
+
 test("before the Gradle wrapper is unpacked its leader's lane starts first and no other Gradle check starts before it ends", async () => {
   const rest = ["self-test", "copies", "fast", "port-plan", "hidden-window", "fastlane-isolation", "python", "jar-port", "zip", "build-setup", "bun-tests"];
   const { lanes, leader } = lanesOf(rest, false);

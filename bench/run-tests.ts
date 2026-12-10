@@ -662,30 +662,42 @@ async function stopFixtureDaemons() {
 export const PARALLEL = availableParallelism();
 
 /** At most size commands at once. A waiting command of a lower rank (an earlier lane) goes first, so a lane that has
- * started runs its next command before a later lane starts; equal ranks go in the order they asked. */
+ * started runs its next command before a later lane starts; equal ranks go in the order they asked. Slots are handed
+ * out once the current turn's work is done (setImmediate), never on the spot: a lane that asked a few awaits later
+ * (a Gradle lane awaits the wrapper first) took its slot after short lanes had taken them all, and the longest lanes
+ * started 30 s late. */
 export class Slots {
   private free: number;
+  private pumping = false;
   private readonly waiting: { rank: number; go: () => void }[] = [];
   constructor(readonly size: number) {
     this.free = Math.max(1, size);
   }
 
   async run<T>(rank: number, work: () => Promise<T>): Promise<T> {
-    if (this.free > 0) this.free--;
-    else {
-      await new Promise<void>((go) => {
-        const at = this.waiting.findIndex((w) => w.rank > rank);
-        this.waiting.splice(at < 0 ? this.waiting.length : at, 0, { rank, go });
-      });
-    }
+    await new Promise<void>((go) => {
+      const at = this.waiting.findIndex((w) => w.rank > rank);
+      this.waiting.splice(at < 0 ? this.waiting.length : at, 0, { rank, go });
+      this.pump();
+    });
     try {
       return await work();
     } finally {
-      // Handed straight to the next waiter, so a command that asks later cannot take the slot first.
-      const next = this.waiting.shift();
-      if (next) next.go();
-      else this.free++;
+      this.free++;
+      this.pump();
     }
+  }
+
+  private pump() {
+    if (this.pumping) return;
+    this.pumping = true;
+    setImmediate(() => {
+      this.pumping = false;
+      while (this.free > 0 && this.waiting.length) {
+        this.free--;
+        this.waiting.shift()!.go();
+      }
+    });
   }
 }
 
