@@ -51,6 +51,21 @@ final class PortChains {
         if (specs.isEmpty()) {
             return bytes;
         }
+        // Raw byte prefilter before ClassFile.of().parse(): 99.9% of classes mention neither half of any chain.
+        boolean maybeMatch = false;
+        for (Spec s : specs) {
+            byte[] x = s.xName().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+            if (JarEntries.indexOf(bytes, x) >= 0) {
+                byte[] y = s.yName().getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+                if (JarEntries.indexOf(bytes, y) >= 0) {
+                    maybeMatch = true;
+                    break;
+                }
+            }
+        }
+        if (!maybeMatch) {
+            return bytes;
+        }
         ClassModel cm;
         try {
             cm = ClassFile.of().parse(bytes);

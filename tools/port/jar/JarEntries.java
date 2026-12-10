@@ -17,6 +17,123 @@ import org.objectweb.asm.commons.Remapper;
 /** What a mod's jar holds as a file: its entries, the jars nested in it, its signatures, and which of them use the game. */
 final class JarEntries {
 
+    /**
+     * Scans a class file's constant pool (CONSTANT_Class entries and L...; type names inside CONSTANT_Utf8 descriptors/
+     * signatures) and returns true if any referenced internal class name satisfies match. Returns true conservatively
+     * on truncated or unknown constant-pool structures so callers never skip a class unsafely.
+     */
+    static boolean referencesAny(byte[] b, java.util.function.Predicate<String> match) {
+        if (b == null || b.length < 10 || b[0] != (byte) 0xCA || b[1] != (byte) 0xFE || b[2] != (byte) 0xBA || b[3] != (byte) 0xBE) {
+            return true;
+        }
+        int cpCount = ((b[8] & 0xFF) << 8) | (b[9] & 0xFF);
+        int[] utfOff = new int[cpCount];
+        int[] utfLen = new int[cpCount];
+        int[] clsRef = null;
+        int clsCount = 0;
+        int pos = 10;
+        int end = b.length;
+        for (int i = 1; i < cpCount; i++) {
+            if (pos >= end) {
+                return true;
+            }
+            int tag = b[pos++] & 0xFF;
+            switch (tag) {
+                case 1 -> { // CONSTANT_Utf8
+                    if (pos + 2 > end) {
+                        return true;
+                    }
+                    int len = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                    pos += 2;
+                    if (pos + len > end) {
+                        return true;
+                    }
+                    utfOff[i] = pos;
+                    utfLen[i] = len;
+                    pos += len;
+                }
+                case 7 -> { // CONSTANT_Class
+                    if (pos + 2 > end) {
+                        return true;
+                    }
+                    int idx = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                    pos += 2;
+                    if (clsRef == null) {
+                        clsRef = new int[Math.min(cpCount, 64)];
+                    } else if (clsCount == clsRef.length) {
+                        clsRef = Arrays.copyOf(clsRef, clsRef.length * 2);
+                    }
+                    clsRef[clsCount++] = idx;
+                }
+                case 3, 4, 9, 10, 11, 12, 17, 18 -> pos += 4;
+                case 5, 6 -> {
+                    pos += 8;
+                    i++; // long and double occupy two constant-pool slots
+                }
+                case 8, 16, 19, 20 -> pos += 2;
+                case 15 -> pos += 3;
+                default -> {
+                    return true;
+                }
+            }
+        }
+        // Check CONSTANT_Class entries first (cheapest and most direct hit).
+        for (int k = 0; k < clsCount; k++) {
+            int idx = clsRef[k];
+            if (idx <= 0 || idx >= cpCount || utfOff[idx] == 0) {
+                continue;
+            }
+            String s = new String(b, utfOff[idx], utfLen[idx], StandardCharsets.UTF_8);
+            if (s.startsWith("[")) {
+                int l = s.indexOf('L');
+                if (l >= 0 && s.endsWith(";")) {
+                    if (match.test(s.substring(l + 1, s.length() - 1))) {
+                        return true;
+                    }
+                }
+            } else if (match.test(s)) {
+                return true;
+            }
+        }
+        // Check L<internalName>; and L<internalName>< inside CONSTANT_Utf8 descriptors/signatures/annotations.
+        for (int i = 1; i < cpCount; i++) {
+            int len = utfLen[i];
+            if (len < 4) {
+                continue;
+            }
+            int off = utfOff[i];
+            int lim = off + len;
+            for (int p = off; p < lim; p++) {
+                if (b[p] == 'L') {
+                    int start = p + 1;
+                    int q = start;
+                    boolean hasSlash = false;
+                    while (q < lim) {
+                        byte c = b[q];
+                        if (c == ';' || c == '<') {
+                            break;
+                        }
+                        if (c == '/') {
+                            hasSlash = true;
+                        } else if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$')) {
+                            hasSlash = false;
+                            break;
+                        }
+                        q++;
+                    }
+                    if (q < lim && (b[q] == ';' || b[q] == '<') && q > start && (hasSlash || p == off || b[p - 1] == '(' || b[p - 1] == ')' || b[p - 1] == ';' || b[p - 1] == '[')) {
+                        String candidate = new String(b, start, q - start, StandardCharsets.UTF_8);
+                        if (match.test(candidate)) {
+                            return true;
+                        }
+                        p = q;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     /** Methods (class.name+desc) a class declares twice, which the JVM refuses to load it for (ClassFormatError). */
     static List<String> declaredTwice(byte[] bytes) {
         List<String> out = new ArrayList<>();
@@ -191,6 +308,19 @@ final class JarEntries {
      * jar carried. files: the jar's files, rewritten in place; was and after: its nested jars by name, as they came and as
      * they are written now.
      */
+    private static final boolean[] HEX_BYTE = new boolean[256];
+    static {
+        for (int c = '0'; c <= '9'; c++) {
+            HEX_BYTE[c] = true;
+        }
+        for (int c = 'a'; c <= 'f'; c++) {
+            HEX_BYTE[c] = true;
+        }
+        for (int c = 'A'; c <= 'F'; c++) {
+            HEX_BYTE[c] = true;
+        }
+    }
+
     static void redigest(Map<String, byte[]> files, Map<String, byte[]> was, Map<String, byte[]> after) {
         Map<String, String> moved = new HashMap<>();
         for (var e : after.entrySet()) {
@@ -212,29 +342,34 @@ final class JarEntries {
         }
         for (var e : files.entrySet()) {
             String n = e.getKey();
-            if (n.endsWith(".class") || n.endsWith(".jar") || e.getValue().length > 1 << 20) {
+            byte[] raw = e.getValue();
+            if (n.endsWith(".class") || n.endsWith(".jar") || raw.length < 32 || raw.length > 1 << 20) {
                 continue;
             }
-            String text = new String(e.getValue(), StandardCharsets.ISO_8859_1);
+            // Scan raw bytes with O(1) lookup table (zero String allocation unless a 32/40/56/64 hex run is found).
             StringBuilder out = null;
+            String text = null;
             int from = 0;
-            // Each whole word of hex digits as long as an MD5, SHA-1 or SHA-256 (32, 40 or 64; 56 too, as \b[0-9a-f]{32}([0-9a-f]{8})?([0-9a-f]{24})?\b
-            // read them before), read by hand: the pattern over every text file of a big
-            // mod was a twentieth of its port.
-            for (int i = 0, end = text.length(); i < end; ) {
-                if (Character.digit(text.charAt(i), 16) < 0) {
+            for (int i = 0, end = raw.length; i < end; ) {
+                if (!HEX_BYTE[raw[i] & 0xFF]) {
                     i++;
                     continue;
                 }
                 int start = i;
-                while (i < end && Character.digit(text.charAt(i), 16) >= 0) {
+                while (i < end && HEX_BYTE[raw[i] & 0xFF]) {
                     i++;
                 }
                 int length = i - start;
-                if ((length == 32 || length == 40 || length == 56 || length == 64) && (start == 0 || !word(text.charAt(start - 1))) && (i == end || !word(text.charAt(i)))) {
-                    String found = text.substring(start, i), now = moved.get(found.toLowerCase(Locale.ROOT));
+                if ((length == 32 || length == 40 || length == 56 || length == 64)
+                    && (start == 0 || !word((char) (raw[start - 1] & 0xFF)))
+                    && (i == end || !word((char) (raw[i] & 0xFF)))) {
+                    String found = new String(raw, start, length, StandardCharsets.ISO_8859_1);
+                    String now = moved.get(found.toLowerCase(Locale.ROOT));
                     if (now != null) {
-                        out = out == null ? new StringBuilder(text.length()) : out;
+                        if (text == null) {
+                            text = new String(raw, StandardCharsets.ISO_8859_1);
+                            out = new StringBuilder(raw.length);
+                        }
                         out.append(text, from, start).append(found.equals(found.toUpperCase(Locale.ROOT)) ? now.toUpperCase(Locale.ROOT) : now);
                         from = i;
                     }

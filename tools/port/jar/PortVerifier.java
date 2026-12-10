@@ -143,9 +143,11 @@ final class PortVerifier {
         port.overrides.takeovers.clear();
         port.overrides.movedStatics.clear();
         port.mixinMovedCode.movedCode.clear();
+        port.routesDropped++;
         try {
             return body.run();
         } finally {
+            port.routesDropped--;
             port.classMap.clear();
             port.classMap.putAll(map);
             port.inverse.clear();
@@ -176,27 +178,97 @@ final class PortVerifier {
     void verify(JarPort.Mod mod, Map<String, byte[]> ported, Map<String, byte[]> read) {
         // A failure in a jar that already has a reference that does not link is mostly that reference, left as written.
         boolean report = mod.unlinked.isEmpty();
-        Map<String, GameDiff.Cls> now = headers(mod, ported, true), was = headers(mod, read, false);
-        Map<String, Set<String>> routedTo = new HashMap<>(); // a class of the new release -> removed classes routed to it
-        for (var e : port.classMap.entrySet()) {
-            if (port.a.classes.containsKey(e.getKey()) && !port.b.classes.containsKey(e.getKey()) && !e.getValue().startsWith(StandinClasses.STANDIN)) {
-                routedTo.computeIfAbsent(e.getValue(), k -> new TreeSet<>()).add(e.getKey());
+        Map<String, GameDiff.Cls> now = headers(mod, ported, true);
+        Set<String> baseChanged = port.hierarchyChanged();
+        // Track mod classes whose header changed, were newly added, or whose superclass is in hierarchyChanged (downward-closed).
+        Set<String> jarChanged = new HashSet<>();
+        Map<String, List<String>> nowChildren = new HashMap<>();
+        for (var e : ported.entrySet()) {
+            if (!e.getKey().endsWith(".class")) {
+                continue;
+            }
+            byte[] after = e.getValue();
+            byte[] before = read.get(e.getKey());
+            String clsName = null;
+            if (before == null || after != before) {
+                try {
+                    clsName = new ClassReader(after).getClassName();
+                    jarChanged.add(clsName);
+                } catch (RuntimeException ignored) {}
             }
         }
+        for (var e : now.entrySet()) {
+            GameDiff.Cls c = e.getValue();
+            if (c.sup != null) {
+                nowChildren.computeIfAbsent(c.sup, k -> new ArrayList<>()).add(e.getKey());
+                if (baseChanged.contains(c.sup)) {
+                    jarChanged.add(e.getKey());
+                }
+            }
+            if (mod.mixinTargets.containsKey(e.getKey())) {
+                jarChanged.add(e.getKey());
+            }
+        }
+        Deque<String> q = new ArrayDeque<>(jarChanged);
+        while (!q.isEmpty()) {
+            String cur = q.poll();
+            for (String child : nowChildren.getOrDefault(cur, List.of())) {
+                if (jarChanged.add(child)) {
+                    q.add(child);
+                }
+            }
+        }
+        // Only verify classes that either changed bytes or reference a type whose hierarchy changed between a and b.
+        List<Map.Entry<String, byte[]>> toVerify = new ArrayList<>();
         for (var e : ported.entrySet()) {
             byte[] bytes = e.getValue();
             // Before Java 6's class files the JVM verifies by inference, which the JDK's copy of the verifier does not do.
             if (bytes.length < 8 || ((bytes[6] & 0xFF) << 8 | (bytes[7] & 0xFF)) < 50) {
                 continue;
             }
-            List<String> errors = Exposure.verify(bytes, n -> known(now, port.b, n));
-            if (errors.isEmpty()) {
+            byte[] before = read.get(e.getKey());
+            if (bytes == before && !JarEntries.referencesAny(bytes, n -> baseChanged.contains(n) || jarChanged.contains(n))) {
                 continue;
             }
-            byte[] before = read.get(e.getKey());
+            toVerify.add(e);
+        }
+        if (toVerify.isEmpty()) {
+            return;
+        }
+        var nowCf = Exposure.verifier(n -> known(now, port.b, n));
+        @SuppressWarnings("unchecked") List<String>[] results = new List[toVerify.size()];
+        if (toVerify.size() >= 128) {
+            java.util.stream.IntStream.range(0, toVerify.size()).parallel().forEach(i -> {
+                results[i] = Exposure.verify(nowCf, toVerify.get(i).getValue());
+            });
+        } else {
+            for (int i = 0; i < toVerify.size(); i++) {
+                results[i] = Exposure.verify(nowCf, toVerify.get(i).getValue());
+            }
+        }
+        Map<String, GameDiff.Cls> was = null;
+        java.lang.classfile.ClassFile wasCf = null;
+        Map<String, Set<String>> routedTo = null;
+        for (int i = 0; i < toVerify.size(); i++) {
+            List<String> errors = results[i];
+            if (errors == null || errors.isEmpty()) {
+                continue;
+            }
+            if (was == null) {
+                was = headers(mod, read, false);
+                Map<String, GameDiff.Cls> wasFinal = was;
+                wasCf = Exposure.verifier(n -> known(wasFinal, port.a, n));
+                routedTo = new HashMap<>(); // a class of the new release -> removed classes routed to it
+                for (var re : port.classMap.entrySet()) {
+                    if (port.a.classes.containsKey(re.getKey()) && !port.b.classes.containsKey(re.getKey()) && !re.getValue().startsWith(StandinClasses.STANDIN)) {
+                        routedTo.computeIfAbsent(re.getValue(), k -> new TreeSet<>()).add(re.getKey());
+                    }
+                }
+            }
+            byte[] before = read.get(toVerify.get(i).getKey());
             Set<String> failedBefore = new HashSet<>();
             if (before != null) {
-                for (String x : Exposure.verify(before, n -> known(was, port.a, n))) {
+                for (String x : Exposure.verify(wasCf, before)) {
                     failedBefore.add(verifiedMethod(x));
                 }
             }

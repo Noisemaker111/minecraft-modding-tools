@@ -25,6 +25,9 @@ final class Retype {
     }
 
     final Map<String, String[][]> learned = new HashMap<>(); // game method key -> per old parameter: {from, steps...} or null
+    // Shared thread-safe cache across workers of the same step (used only when no class route is dropped).
+    Retype shared;
+    final Map<String, String[][]> conversionsCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * For each old parameter of a game method (old owner, name, desc) that paired leaves without a new parameter of the
@@ -33,6 +36,35 @@ final class Retype {
      * owner, name and desc.
      */
     String[][] conversions(String owner, String name, String desc, String[] moved, int[] paired) {
+        if (!filling && shared != null && port.routesDropped == 0) {
+            String key = owner + "." + name + desc + "->" + moved[0] + "." + moved[1] + moved[2] + Arrays.toString(paired);
+            String[][] cached = shared.conversionsCache.get(key);
+            if (cached != null) {
+                return cached == NONE ? null : cloneConversions(cached);
+            }
+            String[][] computed;
+            synchronized (shared) {
+                cached = shared.conversionsCache.get(key);
+                if (cached != null) {
+                    return cached == NONE ? null : cloneConversions(cached);
+                }
+                computed = shared.computeConversions(owner, name, desc, moved, paired);
+                shared.conversionsCache.put(key, computed == null ? NONE : cloneConversions(computed));
+            }
+            return computed;
+        }
+        return computeConversions(owner, name, desc, moved, paired);
+    }
+
+    private static String[][] cloneConversions(String[][] src) {
+        String[][] copy = new String[src.length][];
+        for (int i = 0; i < src.length; i++) {
+            copy[i] = src[i] == null ? null : src[i].clone();
+        }
+        return copy;
+    }
+
+    private String[][] computeConversions(String owner, String name, String desc, String[] moved, int[] paired) {
         // The whole override family is the evidence: every game class that overrides the topmost declaration.
         String root = root(owner, name, desc);
         String[][] found = learned.computeIfAbsent(root + "." + name + desc + "->" + moved[1] + moved[2] + Arrays.toString(paired),
@@ -397,7 +429,24 @@ final class Retype {
      * took before matches the reading the game's code has wherever that float was used as it was (GameRenderer
      * .renderLevel's: true; the HUD's: false), and a method whose float reached both is not converted.
      */
+    final Map<String, String> followCache = new java.util.concurrent.ConcurrentHashMap<>();
+
     String[] follow(String owner, String name, String desc, int i) {
+        if (shared != null && port.routesDropped == 0) {
+            String key = owner + "." + name + desc + "#" + i;
+            String cached = shared.followCache.get(key);
+            if (cached == null) {
+                synchronized (shared) {
+                    cached = shared.followCache.get(key);
+                    if (cached == null) {
+                        String r = shared.followed(owner, name, desc, i, 0);
+                        cached = r.isEmpty() || r.equals(CONFLICT) || !shared.stepsLink(r) ? "" : r;
+                        shared.followCache.put(key, cached);
+                    }
+                }
+            }
+            return cached.isEmpty() ? null : cached.split(" ");
+        }
         String r = followed(owner, name, desc, i, 0);
         return r.isEmpty() || r.equals(CONFLICT) || !stepsLink(r) ? null : r.split(" ");
     }

@@ -12,7 +12,7 @@ final class GameCode {
     final java.util.function.Function<String, byte[]> bytes;
     final GameDiff.Names names;
     final Map<String, String> toJar = new HashMap<>();
-    final Map<String, Optional<GameDiff.RawCls>> parsed = new HashMap<>();
+    final Map<String, Optional<GameDiff.RawCls>> parsed = new java.util.concurrent.ConcurrentHashMap<>();
     final Map<String, byte[]> all; // every class by its jar name, when the whole jar was read
 
     GameCode(java.util.function.Function<String, byte[]> bytes, VersionMap.Proguard pg) {
@@ -28,14 +28,22 @@ final class GameCode {
         }
     }
 
+    static final Map<String, GameCode> SHARED = new java.util.concurrent.ConcurrentHashMap<>();
+
     static GameCode of(String version) throws Exception {
+        GameCode cached = SHARED.get(version);
+        if (cached != null) {
+            return cached;
+        }
         Object[] read = READ.get(version);
         if (read == null) {
             READ.putIfAbsent(version, read(version));
             read = READ.get(version);
         }
         @SuppressWarnings("unchecked") Map<String, byte[]> all = (Map<String, byte[]>) read[0];
-        return new GameCode(all::get, (VersionMap.Proguard) read[1], all);
+        GameCode made = new GameCode(all::get, (VersionMap.Proguard) read[1], all);
+        GameCode prev = SHARED.putIfAbsent(version, made);
+        return prev != null ? prev : made;
     }
 
     /**
@@ -60,20 +68,19 @@ final class GameCode {
         "java/lang/Short", new String[] { "S", "shortValue()S" }, "java/lang/Byte", new String[] { "B", "byteValue()B" },
         "java/lang/Character", new String[] { "C", "charValue()C" });
 
-    Map<String, Map<String, Map<String, Integer>>> unwraps;
+    volatile Map<String, Map<String, Map<String, Integer>>> unwraps;
 
     /**
      * How the game's code gets the value a holder holds: a no-argument call with an erased result, cast right after
      * (holder.value(), option.get()), then unboxed where a primitive is wanted. By the type it gives (a descriptor),
      * then the type the call is made on, then "name()desc cast [unbox]", how often. Mojang names.
      */
-    Map<String, Map<String, Map<String, Integer>>> unwraps() {
+    synchronized Map<String, Map<String, Map<String, Integer>>> unwraps() {
         if (unwraps != null) {
             return unwraps;
         }
-        unwraps = new HashMap<>();
+        Map<String, Map<String, Map<String, Integer>>> built = new HashMap<>();
         for (var e : all == null ? Map.<String, byte[]>of().entrySet() : all.entrySet()) {
-            String jarOwner = e.getKey();
             new ClassReader(e.getValue()).accept(new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public MethodVisitor visitMethod(int access, String n, String d, String signature, String[] exceptions) {
@@ -81,7 +88,7 @@ final class GameCode {
                         String owner, call, cast; // the last erased call (its owner and step), and it with its cast
 
                         void add(String type, String steps) {
-                            unwraps.computeIfAbsent(type, k -> new HashMap<>()).computeIfAbsent(owner, k -> new HashMap<>()).merge(steps, 1, Integer::sum);
+                            built.computeIfAbsent(type, k -> new HashMap<>()).computeIfAbsent(owner, k -> new HashMap<>()).merge(steps, 1, Integer::sum);
                         }
 
                         void reset() {
@@ -156,7 +163,8 @@ final class GameCode {
                 }
             }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         }
-        return unwraps;
+        unwraps = built;
+        return built;
     }
 
     GameDiff.RawCls raw(String jarName) {
@@ -176,7 +184,7 @@ final class GameCode {
         return declared.computeIfAbsent(jarName, n -> Optional.ofNullable(bytes.apply(n)).map(b -> GameDiff.parse(b, false))).orElse(null);
     }
 
-    final Map<String, Optional<GameDiff.RawCls>> declared = new HashMap<>();
+    final Map<String, Optional<GameDiff.RawCls>> declared = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * Every method of a class (Mojang names), synthetic ones too (a lambda's lambda$name$N), as name+desc -> its code as
@@ -647,8 +655,9 @@ final class GameCode {
      */
     List<String[]> steps(String owner, String name, String desc) {
         String key = owner + "." + name + desc;
-        if (stepsRead.containsKey(key)) {
-            return stepsRead.get(key);
+        Optional<List<String[]>> cached = stepsRead.get(key);
+        if (cached != null) {
+            return cached.orElse(null);
         }
         List<String[]> out = new ArrayList<>();
         boolean found = read(owner, name, desc, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES, (access, first) -> new MethodVisitor(Opcodes.ASM9) {
@@ -685,12 +694,12 @@ final class GameCode {
                 }
             });
         List<String[]> result = found ? out : null;
-        stepsRead.put(key, result);
+        stepsRead.put(key, Optional.ofNullable(result));
         return result;
     }
 
-    final Map<String, List<String[]>> stepsRead = new HashMap<>();
-    Map<String, Set<String>> callers;
+    final Map<String, Optional<List<String[]>>> stepsRead = new java.util.concurrent.ConcurrentHashMap<>();
+    volatile Map<String, Set<String>> callers;
 
     /**
      * The methods (owner.name+desc, Mojang names) of the whole release whose own code calls or names (a method
@@ -710,7 +719,7 @@ final class GameCode {
     /** What makes a lambda or method reference: the method it runs and how many values it captures (Mojang names). */
     record Made(String owner, String name, String desc, int tag, int captures, String in) {}
 
-    Map<String, List<Made>> made;
+    volatile Map<String, List<Made>> made;
 
     /**
      * Every lambda and method reference the whole release makes for one interface method (owner.name+desc, its erased
@@ -730,14 +739,15 @@ final class GameCode {
      * Reads the whole release's code once for both of what is asked of all of it, the callers of each method and what
      * makes each lambda: a port that follows a value through the game asks both, and each read every class for itself.
      */
-    void whole() {
-        if (callers == null || made == null) {
-            synchronized (CALLERS) {
-                callers = CALLERS.get(all);
-            }
-            synchronized (MADE) {
-                made = MADE.get(all);
-            }
+    synchronized void whole() {
+        if (callers != null && made != null) {
+            return;
+        }
+        synchronized (CALLERS) {
+            callers = CALLERS.get(all);
+        }
+        synchronized (MADE) {
+            made = MADE.get(all);
         }
         if (callers != null && made != null) {
             return;

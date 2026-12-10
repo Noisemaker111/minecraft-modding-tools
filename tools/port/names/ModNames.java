@@ -126,6 +126,51 @@ public final class ModNames {
         }
     }
 
+    /**
+     * Remaps only matching classes (prefix, e.g. "net/fabricmc/") from a jar and its nested jars directly in parallel,
+     * returning the remapped class bytes with zero re-zipping or re-unzipping (used by Exposure.fabric).
+     */
+    List<byte[]> remappedClasses(byte[] jarBytes, String prefix) throws IOException {
+        List<byte[]> raw = new ArrayList<>();
+        Map<String, Map<String, String>> refmap = new HashMap<>();
+        collectForPrefix(jarBytes, prefix, raw, refmap);
+        if (raw.size() >= 64) {
+            return raw.parallelStream().map(b -> {
+                try {
+                    return cls(b, refmap, new Counts(), new String[1]);
+                } catch (RuntimeException unreadable) {
+                    return b;
+                }
+            }).toList();
+        }
+        List<byte[]> out = new ArrayList<>(raw.size());
+        Counts c = new Counts();
+        for (byte[] b : raw) {
+            try {
+                out.add(cls(b, refmap, c, new String[1]));
+            } catch (RuntimeException unreadable) {
+                out.add(b);
+            }
+        }
+        return out;
+    }
+
+    private void collectForPrefix(byte[] jarBytes, String prefix, List<byte[]> out, Map<String, Map<String, String>> refmap) throws IOException {
+        Map<String, byte[]> entries = JarEntries.entries(jarBytes, "", new HashMap<>());
+        Map<String, Map<String, String>> mine = refmaps(entries);
+        mine.forEach((k, v) -> refmap.computeIfAbsent(k, x -> new HashMap<>()).putAll(v));
+        Set<String> nested = new TreeSet<>(JarEntries.nested(entries));
+        for (var e : entries.entrySet()) {
+            String name = e.getKey();
+            if (name.endsWith(".class") && !name.startsWith("META-INF/") && !name.endsWith("module-info.class") && !name.endsWith("package-info.class")
+                && (prefix == null || name.startsWith(prefix))) {
+                out.add(e.getValue());
+            } else if (nested.contains(name)) {
+                collectForPrefix(e.getValue(), prefix, out, refmap);
+            }
+        }
+    }
+
     /** One jar, nested jars included, in Mojang names. */
     byte[] jar(byte[] bytes, Counts n) throws IOException {
         Map<String, Long> times = new HashMap<>();
@@ -835,15 +880,34 @@ public final class ModNames {
             return jar(bytes, new Jar(classesIn(bytes, game.version), originals));
         }
 
-        Set<String> gameNames; // name + desc (Mojang) of every game method whose intermediary name is another
-        Map<String, Set<String>> byMojang; // name + desc (Mojang) -> the intermediary names game methods so named have
+        volatile Set<String> gameNames; // name + desc (Mojang) of every game method whose intermediary name is another
+        volatile Map<String, Set<String>> byMojang; // name + desc (Mojang) -> the intermediary names game methods so named have
 
         Map<String, Set<String>> byMojang() {
-            if (byMojang == null) {
-                byMojang = new HashMap<>();
-                methods.forEach((key, inter) -> byMojang.computeIfAbsent(key.substring(key.lastIndexOf('.', key.indexOf('(')) + 1), k -> new HashSet<>()).add(inter));
+            Map<String, Set<String>> map = byMojang;
+            if (map == null) {
+                Map<String, Set<String>> built = new HashMap<>();
+                methods.forEach((key, inter) -> built.computeIfAbsent(key.substring(key.lastIndexOf('.', key.indexOf('(')) + 1), k -> new HashSet<>()).add(inter));
+                byMojang = built;
+                map = built;
             }
-            return byMojang;
+            return map;
+        }
+
+        Set<String> gameNames() {
+            Set<String> set = gameNames;
+            if (set == null) {
+                Set<String> built = new HashSet<>();
+                methods.forEach((key, inter) -> {
+                    String nameDesc = key.substring(key.lastIndexOf('.', key.indexOf('(')) + 1);
+                    if (!nameDesc.startsWith(inter + "(")) {
+                        built.add(nameDesc);
+                    }
+                });
+                gameNames = built;
+                set = built;
+            }
+            return set;
         }
 
         /**
@@ -890,6 +954,26 @@ public final class ModNames {
         }
 
         private static Map<String, Set<String>> methodNamesFromClasses(List<byte[]> classes) {
+            if (classes.size() >= 128) {
+                Map<String, Set<String>> out = new java.util.concurrent.ConcurrentHashMap<>();
+                classes.parallelStream().forEach(bytes -> {
+                    ClassReader r = new ClassReader(bytes);
+                    Set<String> names = out.computeIfAbsent(r.getClassName(), k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
+                    r.accept(new ClassVisitor(Opcodes.ASM9) {
+                        @Override
+                        public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                            names.add(name);
+                            return new MethodVisitor(Opcodes.ASM9) {
+                                @Override
+                                public void visitMethodInsn(int opcode, String owner, String called, String d, boolean itf) {
+                                    out.computeIfAbsent(owner, k -> java.util.concurrent.ConcurrentHashMap.newKeySet()).add(called);
+                                }
+                            };
+                        }
+                    }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                });
+                return out;
+            }
             Map<String, Set<String>> out = new HashMap<>();
             for (byte[] bytes : classes) {
                 ClassReader r = new ClassReader(bytes);
@@ -921,15 +1005,7 @@ public final class ModNames {
         }
 
         List<String> gaps(Jar jar, Map<String, Set<String>> originals) {
-            if (gameNames == null) {
-                gameNames = new HashSet<>();
-                methods.forEach((key, inter) -> {
-                    String nameDesc = key.substring(key.lastIndexOf('.', key.indexOf('(')) + 1);
-                    if (!nameDesc.startsWith(inter + "(")) {
-                        gameNames.add(nameDesc);
-                    }
-                });
-            }
+            Set<String> gNames = gameNames();
             List<String> out = new ArrayList<>();
             for (var e : jar.own.entrySet()) {
                 Own o = e.getValue();
@@ -942,7 +1018,7 @@ public final class ModNames {
                     // Only a descriptor naming the game's own types tells an override apart from a name another library
                     // shares; and a name the class already had in the jar as it came was its own, not an intermediary one.
                     if (!m.startsWith("<") && !o.accessors.contains(m) && !o.closed.contains(m) && !jar.renamed.containsKey(e.getKey() + "." + m)
-                        && gameNames.contains(m) && GAME_TYPE.matcher(m.substring(m.indexOf('('))).find() && (had == null || !had.contains(m.substring(0, m.indexOf('('))))) {
+                        && gNames.contains(m) && GAME_TYPE.matcher(m.substring(m.indexOf('('))).find() && (had == null || !had.contains(m.substring(0, m.indexOf('('))))) {
                         out.add(e.getKey().replace('/', '.') + "." + m + " (through " + unseen.replace('/', '.') + ")");
                     }
                 }
