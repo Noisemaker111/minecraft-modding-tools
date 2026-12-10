@@ -1,5 +1,6 @@
 package mmt.standin.net.minecraft.data.tags;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -8,7 +9,7 @@ import net.minecraft.tags.TagKey;
 
 /**
  * 26.1.2's element-mapped tag appenders on 26.2.
- * In 26.1.2, map applies a supplied key extractor to entries, including optional ones, but forwards tag ids unchanged.
+ * In 26.1.2, map applies a supplied key extractor to entries and forwards tag ids unchanged.
  * The 26.2 appender still writes those same entries once they are keys. Its mapping layer was removed when providers
  * switched to resource keys, as described in NeoForge's 26.2 primer, "Tags Provider Changes"
  * (https://github.com/neoforged/.github/blob/main/primers/26.2/index.md, CC BY 4.0).
@@ -31,15 +32,13 @@ public final class TagAppender {
     }
 
     public static net.minecraft.data.tags.TagAppender add(net.minecraft.data.tags.TagAppender self, Object[] values) {
-        for (Object value : values) {
-            add(self, value);
-        }
-        return self;
+        return addAll(self, Arrays.stream(values));
     }
 
     public static net.minecraft.data.tags.TagAppender addOptional(net.minecraft.data.tags.TagAppender self, Object value) {
         if (self instanceof Mapped mapped) {
-            addOptional(mapped.delegate, mapped.mapper.apply(value));
+            // The old mapped appender's addOptional delegates to add after converting the value.
+            add(mapped.delegate, mapped.mapper.apply(value));
         } else {
             self.addOptional((ResourceKey) value);
         }
@@ -47,7 +46,8 @@ public final class TagAppender {
     }
 
     public static net.minecraft.data.tags.TagAppender addAll(net.minecraft.data.tags.TagAppender self, Collection values) {
-        return addAll(self, values.stream());
+        values.forEach(value -> add(self, value));
+        return self;
     }
 
     public static net.minecraft.data.tags.TagAppender addAll(net.minecraft.data.tags.TagAppender self, Stream values) {
