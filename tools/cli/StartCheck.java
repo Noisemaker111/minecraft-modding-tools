@@ -322,7 +322,7 @@ final class StartCheck {
         // A start that failed and named no jar: the loader's own client-only words name a mod a server cannot run, left out as pack-check leaves it.
         Unnamed unnamed = (run, mods) -> {
             Set<String> named = new LinkedHashSet<>();
-            for (String id : PackChecks.clientOnly(ofThisSide(run), owner.loader, owner.scan, owner.game::clientOnly)) {
+            for (String id : PackChecks.clientOnly(ofThisSide(run), owner.loader, owner.scan, owner.game()::clientOnly)) {
                 for (PackMods.Provider p : owner.scan.providers.getOrDefault(id, List.of())) if (!p.bundled() && mods.stream().anyMatch(m -> m.file().equals(p.jar()))) named.add(p.jar());
             }
             if (clientOnly.addAll(named)) return true;
@@ -388,10 +388,10 @@ final class StartCheck {
         Map<String, String> blamed = new LinkedHashMap<>();
         String log = ofThisSide(run);
         // A mod that reaches client-only code stops a server and is left out of it, not failed: asked first, as pack-check's own start asks.
-        if (side.name.equals("server") && !PackChecks.clientOnly(log, owner.loader, owner.scan, owner.game::clientOnly).isEmpty()) return blamed;
+        if (side.name.equals("server") && !PackChecks.clientOnly(log, owner.loader, owner.scan, owner.game()::clientOnly).isEmpty()) return blamed;
         List<String> reports = PackChecks.crashReports(instance, run.wall());
         String failure = PackChecks.failure(log + "\n" + String.join("\n", reports), owner.loader.failed());
-        blamed.putAll(atFault(PackChecks.suspects(log, reports, owner.scan, owner.loader, owner.game::clientOnly), present, side.unsure));
+        blamed.putAll(atFault(PackChecks.suspects(log, reports, owner.scan, owner.loader, owner.game()::clientOnly), present, side.unsure));
         // A jar the loader refuses for a mod an earlier run failed says why that one failed too: its own port may be sound.
         for (var entry : blamed.entrySet()) {
             for (var d : owner.scan.dependencies) {
@@ -837,8 +837,12 @@ final class StartCheck {
                 size = now;
                 grew = System.nanoTime();
                 // A start that failed can leave threads that keep its JVM alive; once it has said so it gets a moment to end.
-                String text = Files.readString(log, StandardCharsets.ISO_8859_1);
-                if (failedAt == 0 && failed.stream().anyMatch(text::contains)) failedAt = System.nanoTime();
+                if (failedAt == 0) {
+                    String text = Files.readString(log, StandardCharsets.ISO_8859_1);
+                    if (failed.stream().anyMatch(text::contains)) {
+                        failedAt = System.nanoTime();
+                    }
+                }
             }
             boolean over = failedAt != 0 && System.nanoTime() - failedAt > TimeUnit.SECONDS.toNanos(5);
             timedOut = !over && System.nanoTime() - grew > quiet;

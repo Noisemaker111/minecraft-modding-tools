@@ -183,20 +183,100 @@ final class PackMods {
     static void nestedRead(ZipFile zip, String owner, List<String> nested, List<String> metadata, Scan scan) throws IOException {
         for (String path : nested) {
             ZipEntry inner = zip.getEntry(path);
-            if (inner == null) continue;
-            Path temporary = Files.createTempFile("mmt-nested-", ".jar");
-            try {
-                try (var in = zip.getInputStream(inner)) {
-                    Files.copy(in, temporary, StandardCopyOption.REPLACE_EXISTING);
-                }
-                try (var innerZip = new ZipFile(temporary.toFile())) {
-                    read(innerZip, owner + "!" + path.substring(path.lastIndexOf('/') + 1), true, metadata, scan);
-                }
-            } catch (ZipException notJar) {
-                /* a bundled resource that is not a jar */
-            } finally {
-                Files.deleteIfExists(temporary);
+            if (inner == null) {
+                continue;
             }
+            byte[] bytes;
+            try (var in = zip.getInputStream(inner)) {
+                bytes = in.readAllBytes();
+            }
+            readNested(bytes, owner + "!" + path.substring(path.lastIndexOf('/') + 1), metadata, scan);
+        }
+    }
+
+    /** Reads a bundled jar directly in memory via ZipInputStream (zero temp files on disk). */
+    static void readNested(byte[] jarBytes, String owner, List<String> metadata, Scan scan) throws IOException {
+        String manifestVersion = "";
+        Map<String, String> foundMeta = new HashMap<>();
+        String jarjarText = null;
+        Map<String, byte[]> innerJars = null;
+        try (var zin = new ZipInputStream(new ByteArrayInputStream(jarBytes))) {
+            for (ZipEntry entry; (entry = zin.getNextEntry()) != null; ) {
+                if (entry.isDirectory()) {
+                    continue;
+                }
+                String name = entry.getName();
+                if (name.equals("META-INF/MANIFEST.MF")) {
+                    var attributes = new java.util.jar.Manifest(zin).getMainAttributes();
+                    manifestVersion = Objects.requireNonNullElse(attributes.getValue("Implementation-Version"), "");
+                } else if (metadata.contains(name)) {
+                    foundMeta.put(name, new String(zin.readAllBytes(), StandardCharsets.UTF_8));
+                } else if (name.equals("META-INF/jarjar/metadata.json")) {
+                    jarjarText = new String(zin.readAllBytes(), StandardCharsets.UTF_8);
+                } else if (name.endsWith(".jar")) {
+                    if (innerJars == null) {
+                        innerJars = new HashMap<>();
+                    }
+                    innerJars.put(name, zin.readAllBytes());
+                }
+            }
+        } catch (ZipException notJar) {
+            return;
+        }
+        String format = null;
+        for (String file : metadata) {
+            if (foundMeta.containsKey(file)) {
+                format = file;
+                break;
+            }
+        }
+        if (format == null) {
+            return;
+        }
+        String text = foundMeta.get(format);
+        List<String> nested = new ArrayList<>();
+        if (format.endsWith(".toml")) {
+            toml(text, owner, true, format, manifestVersion, scan);
+        } else if (format.equals("fabric.mod.json")) {
+            fabric(text, owner, true, scan, nested);
+        } else {
+            quilt(text, owner, true, scan, nested);
+        }
+        if (jarjarText != null) {
+            if (lenient(jarjarText) instanceof Map<?, ?> meta && meta.get("jars") instanceof List<?> jars) {
+                for (Object j : jars) {
+                    if (j instanceof Map<?, ?> entry && entry.get("path") != null) {
+                        nested.add(String.valueOf(entry.get("path")));
+                    }
+                }
+            }
+        }
+        if (innerJars != null) {
+            for (String path : nested) {
+                byte[] child = innerJars.get(path);
+                if (child != null) {
+                    readNested(child, owner + "!" + path.substring(path.lastIndexOf('/') + 1), metadata, scan);
+                }
+            }
+        }
+    }
+
+    /** Fast peek at a jar's own fabric.mod.json environment ("client" or "server"), or null if unspecified/not Fabric. */
+    static String declaredEnvironment(Path jar) {
+        try (var zip = new ZipFile(jar.toFile())) {
+            ZipEntry fabric = zip.getEntry("fabric.mod.json");
+            if (fabric == null) {
+                return null;
+            }
+            String text;
+            try (var in = zip.getInputStream(fabric)) {
+                text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            var meta = Json.object(lenient(text));
+            String env = Json.text(meta, "environment", "*");
+            return env.equals("client") || env.equals("server") ? env : null;
+        } catch (IOException | RuntimeException ignored) {
+            return null;
         }
     }
 
