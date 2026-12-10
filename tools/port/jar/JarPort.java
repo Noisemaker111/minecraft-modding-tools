@@ -2008,6 +2008,7 @@ public final class JarPort {
         };
         ClassVisitor remap = new ClassRemapper(nests, new SimpleRemapper(Opcodes.ASM9, classMap));
         String[] self = new String[1];
+        Map<String, List<KeyFirst.Point>> keyFirst = KeyFirst.points(this, bytes);
         ClassVisitor sites = new ClassVisitor(Opcodes.ASM9, remap) {
             List<String> targets = List.of();
             List<String> callers = List.of();
@@ -2171,7 +2172,12 @@ public final class JarPort {
                     mv = new Narrowed(mv, test, (access & Opcodes.ACC_STATIC) != 0, desc);
                     mod.change("listener of an event the old release split runs only for its part");
                 }
-                return mv == null ? null : new Sites(JarPort.this, mod, mv, locals, targets, callers, key, where);
+                if (mv == null) {
+                    return null;
+                }
+                Sites rewritten = new Sites(JarPort.this, mod, mv, locals, targets, callers, key, where);
+                List<KeyFirst.Point> first = keyFirst.get(name + desc);
+                return first == null ? rewritten : new KeyFirst(JarPort.this, mod, rewritten, first);
             }
 
             @Override
