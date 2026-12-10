@@ -90,7 +90,7 @@ def receipt(kind, loader, frm, to):
     return settings.ROOT / "bench" / "exposure" / f"{kind}-{loader}-{frm}-{to}-{commit}.json"
 
 
-def jars(loader, frm, tos, save=False, out=None, quiet=False, kind=None, only=None):
+def jars(loader, frm, tos, save=False, out=None, quiet=False, kind=None, only=None, affected=False):
     """The jar scoreboard: what every top mod's classes and mixins reference, ported from frm to each release of tos and
     linked against it as the JVM and Mixin do; a summary for each.
 
@@ -101,19 +101,24 @@ def jars(loader, frm, tos, save=False, out=None, quiet=False, kind=None, only=No
     run's, that one becomes before.json, and the run prints which mods newly link, stopped linking or changed their port
     against it, and against main's row of the same port (main's table, on the generated branch). kind: port only the mods
     the last whole run (or main's table) held back with a type of break (its text, or part of it), the answer for those mods in seconds; only:
-    port only these mods (Modrinth slugs); either way the summary is partial and is not kept. out: the summary's file, or
-    a folder (one that is there, or any with several targets) that gets LOADER-FROM-TO.json for each."""
+    port only these mods (Modrinth slugs); either way the summary is partial and is not kept. affected: after an edit of the
+    first step's stand-ins and nothing else since the last whole run, port only the mods the edit can change (JarPort
+    --affected) and take every other mod's row from that run: a summary of every mod, marked partial, which a whole run
+    then proves. out: the summary's file, or a folder (one that is there, or any with several targets) that gets
+    LOADER-FROM-TO.json for each."""
     seconds = {}
     began = time.monotonic()
     live = None if quiet else sys.stderr
     timed = timer(seconds, live, began)
-    if (kind or only) and len(tos) > 1:
-        raise SystemExit("--type and --mods answer one update at a time: give one --to")
+    if (kind or only or affected) and len(tos) > 1:
+        raise SystemExit("--type, --mods and --affected answer one update at a time: give one --to")
+    if affected and (kind or only):
+        raise SystemExit("--affected picks the mods itself: it takes no --type or --mods")
     # The game's change maps and the releases' registry reports need no mod: they are made while the mods download, and
     # the mods are read into Mojang's names once they are in (on GitHub's runners the download took up to 18 s first).
     pool = ThreadPoolExecutor(4)
     try:
-        return jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, only, live, began)
+        return jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, only, live, began, affected)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
 
@@ -132,7 +137,7 @@ def held_with(kind, last, loader, frm, to, row=None):
     return {mod for mod, types in row["heldBy"].items() if any(kind in t for t in types)}
 
 
-def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, only, live=None, began=None):
+def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, only, live=None, began=None, affected=False):
     """jars, with pool to make its inputs side by side in."""
     fetched = pool.submit(timed, "download", modrinth.fetch, loader, frm)
     classes = porter.compile_tools()  # once, before the threads below that run it
@@ -159,6 +164,14 @@ def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, on
     mods, unread = timed("names", porter.mojang_names, loader, frm, pinned)
     mapped.result()
     reported.result()
+    if affected:
+        reports, info = affected_port(loader, frm, tos[0], mods, works[tos[0]], timed)
+        partial = (f"--affected: {len(info['ported'])} of {len(mods)} mods ported again for the stand-ins edited since the last whole run "
+                   f"({', '.join(info['standins']) or 'none'}); the other {info['carried']} are that run's rows")
+        scope["affected"] = info
+        own = dict(seconds)
+        return {tos[0]: summarize(loader, frm, tos[0], mods, unread, reports, works[tos[0]] / "report-affected.json", works[tos[0]], partial, save,
+                                  out, quiet, timer(own, live, began), own, scope=scope)}
     # A run of some mods only keeps its report apart, so a whole run's report is not replaced by part of it.
     written = {to: works[to] / ("report.json" if not partial else "report-part.json") for to in tos}
     for work in works.values():
@@ -167,7 +180,9 @@ def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, on
     if not only:
         for work in works.values():
             shutil.rmtree(work / "mods", ignore_errors=True)  # jars a run of named mods kept
-    reports = timed("port", porter.jar_ports, loader, frm, [(to, works[to] / "mods", written[to]) for to in tos], mods, False, True) if mods else {to: dict(empty) for to in tos}
+    # A run of named mods keeps their jars; any other reads only the report, so no jar is written (load ports the mods it starts).
+    reports = (timed("port", porter.jar_ports, loader, frm, [(to, works[to] / "mods", written[to]) for to in tos], mods, False, True, None, bool(only))
+               if mods else {to: dict(empty) for to in tos})
     if only and mods:
         # A run of named mods is someone looking at those mods: their ported jars are kept and every file the port read
         # is printed (files_lines). A mod whose port was read from the cache has no jar yet, so it is ported once more.
@@ -185,6 +200,12 @@ def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, on
         target = out if out is None or (len(tos) == 1 and not Path(out).is_dir()) else Path(out) / f"{loader}-{frm}-{to}.json"
         summaries[to] = summarize(loader, frm, to, mods, unread, reports[to], written[to], works[to], partial, save, target, quiet, timer(own, live, began), own,
                                   scope=scope)
+        if not partial and mods:
+            # What a later --affected run starts from: every input of this port but the first step's stand-ins, and those file by file.
+            steps = porter.stops(loader, frm, to)
+            (works[to] / "standins.json").write_text(json.dumps({
+                "key": porter.port_key(loader, frm, to, but_first_standins=True), "porter": summaries[to]["porter"],
+                "step": steps[:2], "files": porter.standin_files(loader, *steps[:2])}, indent=1) + "\n", encoding="utf-8")
     if only and mods and not quiet:
         read, standins = port_reads(loader, gamereleases.chain(frm, tos[0]), porter.stops(loader, frm, tos[0]))
         shipped = {p.name: p for p in pinned}
@@ -192,6 +213,47 @@ def jars_with(pool, timed, seconds, loader, frm, tos, save, out, quiet, kind, on
                                     {v: game_files(v) for v in read}, porter.fabric_apis(read) if loader == "fabric" else {},
                                     porter.routes(loader, frm, tos[0]), standins)))
     return summaries
+
+
+def affected_port(loader, frm, to, mods, work, timed):
+    """jars --affected: the stand-in files of the port's first step that differ from the last whole run's (standins.json),
+    the mods JarPort --affected says that edit can change, those mods' rows from a port and every other mod's from that
+    whole run's report. Returns that report and what it did. Every other input must be the whole run's: an edit to the
+    porter, the rules, a map, a later step's stand-ins or the mods reaches mods no stand-in names."""
+    state, whole = work / "standins.json", work / "report.json"
+    if not state.is_file() or not whole.is_file():
+        raise SystemExit(f"--affected needs a whole run of {loader} {frm} -> {to} first (python bench/exposure.py jars --loader {loader} --from {frm} --to {to})")
+    kept = json.loads(state.read_text(encoding="utf-8"))
+    steps = porter.stops(loader, frm, to)
+    if kept["step"] != steps[:2] or kept["key"] != porter.port_key(loader, frm, to, but_first_standins=True):
+        raise SystemExit(f"--affected follows edits of the {steps[0]} -> {steps[1]} stand-ins only, and the porter, the rules, a map or another "
+                         "input changed since the last whole run: run the whole update")
+    if kept["porter"].split(" ")[1] != cachekeys.content_key(*(p.read_bytes() for p in mods)):
+        raise SystemExit("--affected: the mods' jars differ from the last whole run's: run the whole update")
+    now = porter.standin_files(loader, *steps[:2])
+    edited = sorted(f for f in set(now) | set(kept["files"]) if now.get(f) != kept["files"].get(f))
+    rows = {m["mod"]: m for m in json.loads(whole.read_text(encoding="utf-8"))["mods"]}
+    none = {"affected": [], "closure": [], "typesChanged": False}
+    named = timed("affected", porter.affected, loader, steps[0], steps[1], mods, {porter.standin_class(f) for f in edited}) if edited else none
+    dotted = [c.replace("/", ".") for c in named["closure"]]
+    cohort = set(named["affected"])
+    for mod in mods:
+        row = rows.get(mod.name)
+        changed = " ".join((row or {}).get("changed", {}))
+        # No row, or a failed port: anything may move it. A port that carried an edited stand-in, or the update's stand-in
+        # types while one of them was edited: its jar holds them.
+        if row is None or "error" in row or any(d in changed for d in dotted) or named["typesChanged"] and "stand-in types carried" in changed:
+            cohort.add(mod.name)
+    todo = [m for m in mods if m.name in cohort]
+    report = work / "report-affected.json"
+    shutil.rmtree(work / "mods", ignore_errors=True)
+    ported = timed("port", porter.jar_ports, loader, frm, [(to, work / "mods", report)], todo, False, True, None, False)[to] if todo else porter.report_of(loader, frm, to, [])
+    shutil.rmtree(work / "mods", ignore_errors=True)
+    for m in ported["mods"]:
+        rows[m["mod"]] = m
+    merged = porter.report_of(loader, frm, to, [rows[m.name] for m in mods if m.name in rows], len(todo), ported.get("verified", 0), ported.get("stages"))
+    report.write_text(json.dumps(merged, indent=1), encoding="utf-8")
+    return merged, {"ported": sorted(cohort), "carried": len(mods) - len(todo), "standins": edited}
 
 
 def port_reads(loader, chain, steps):

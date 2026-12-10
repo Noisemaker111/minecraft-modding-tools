@@ -5,6 +5,14 @@
  *     bun bench/exposure-ab.ts --base origin/main --pairs fabric:1.21.1:1.21.2,neoforge:1.21.1:1.21.2 [--mods SLUG,...] [--type TEXT] [--json]
  *     bun bench/exposure-ab.ts --base HEAD~1 --only fabric:1.21.1:1.21.2 --mods creativecore,modmenu
  *     bun bench/exposure-ab.ts --before BEFORE.json --after AFTER.json [--json]
+ *     bun bench/exposure-ab.ts --base-receipt .runs/exposure-ab/receipts/SHA-all [--mods SLUG,... | --affected]
+ *
+ * Every git-mode run keeps its base side as a receipt (.runs/exposure-ab/receipts/SHA-FILTER/, or --save-base DIR): the
+ * base's jars summaries and what they cover (commit, pairs, mods). --base-receipt reads the base from one instead of
+ * porting it again, and runs only the head, the working tree as it is (unstaged edits too) or --head: an edit-and-check
+ * loop pays for the base once. The head may run fewer mods than the receipt holds (--mods, or --affected: only the mods a
+ * stand-in edit since the last whole run can move, the rest from that run); the totals are then counted over the mods
+ * both sides ran, from each mod's own verdict.
  *
  * Prepares a temporary detached worktree for --base under .runs/exposure-ab/ (falling back to an isolated shallow fetch
  * when running in a shallow compute checkout whose alternates cannot fetch in-place), always cleaned up on exit or signal.
@@ -12,7 +20,7 @@
  * with link counts, data-clean counts, broken refs, newly linked mods, regressed (lost) mods, and unblocked/remaining blockers.
  * Exits 0 with no regressions, 1 when any mod regresses (unless --no-fail), and 2 on invalid arguments or command errors.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 export const ROOT = resolve(import.meta.dir, "..");
@@ -33,6 +41,8 @@ export type JarsVerdict = {
   left?: string[];
   types?: string[];
   ported?: string | null;
+  /** References of the mod's code alone (modsThatLink and brokenUses count these); absent in summaries before 2026-12-10. */
+  codeLeft?: number;
 };
 
 export type JarsTypeRow = {
@@ -68,6 +78,12 @@ export type JarsSummary = {
   top?: JarsTopRow[];
   partial?: string;
   seconds?: Record<string, number>;
+  /** The commit the summary's checkout was at, and the mods it was cut to (exposure.py jars --mods / --type). */
+  commit?: string | null;
+  only?: string[];
+  kind?: string;
+  /** exposure.py jars --affected: the mods it ported again; every other mod's row is the last whole run's. */
+  affected?: { ported: string[]; carried: number; standins: string[] };
 };
 
 export type MetricDelta = { before: number; after: number; delta: number };
@@ -112,11 +128,14 @@ export type PairComparison = {
   beforePair: Pair;
   pairMismatch: boolean;
   commonMods: number;
+  /** When the sides ran different mods: how many each ran; the totals then count only the mods both ran. */
+  scoped?: { before: number; after: number };
   modsRead: MetricDelta;
   modsThatLink: MetricDelta;
   modsThatLinkAndData: NullableMetricDelta;
   brokenUses: MetricDelta;
-  loaderUses: MetricDelta;
+  /** Null when the sides ran different mods: a summary keeps loader uses only as a total. */
+  loaderUses: NullableMetricDelta;
   newlyLinked: string[];
   newlyLinkedSlugs: string[];
   regressed: RegressedMod[];
@@ -131,7 +150,7 @@ export type PairComparison = {
 };
 
 export type AbReport = {
-  mode: "git" | "files";
+  mode: "git" | "files" | "receipt";
   base: { ref: string; sha?: string; label: string };
   head: { ref: string; sha?: string; label: string };
   elapsedSeconds: number;
@@ -167,6 +186,12 @@ export type CliOptions = {
   out?: string;
   noFail: boolean;
   root: string;
+  /** A saved base (a receipt folder or one jars summary) to compare the head with instead of running the base. */
+  baseReceipt?: string;
+  /** Where git mode keeps its base receipt (default .runs/exposure-ab/receipts/SHA-FILTER/). */
+  saveBase?: string;
+  /** Run the head with exposure.py jars --affected (the mods a stand-in edit can move). */
+  affected: boolean;
 };
 
 // ---------------------------------------------------------------------------------------------- CLI parsing
@@ -185,6 +210,9 @@ export const USAGE = [
   "  --type <text>        Break type filter passed to exposure.py jars --type",
   "  --before <file>      Diff two existing jars summary JSONs without running exposure.py",
   "  --after <file>       Paired with --before",
+  "  --base-receipt <dir|file>  Read the base from a saved receipt (a folder git mode kept, or one jars summary) and run only the head",
+  "  --save-base <dir>    Where git mode keeps the base receipt (default .runs/exposure-ab/receipts/SHA-FILTER/)",
+  "  --affected           Head runs exposure.py jars --affected: only the mods a stand-in edit since the last whole run can move",
   "  --json               Emit machine-readable JSON to stdout (progress still streams to stderr)",
   "  --out <file>         Write the JSON report to this file",
   "  --no-fail            Exit 0 even when regressed mods > 0",
@@ -200,6 +228,7 @@ export function parseArgs(argv: string[]): CliOptions {
     json: false,
     noFail: false,
     root: ROOT,
+    affected: false,
   };
   let baseExplicit = false;
   for (let i = 0; i < argv.length; i++) {
@@ -234,6 +263,12 @@ export function parseArgs(argv: string[]): CliOptions {
       opts.noFail = true;
     } else if (arg === "--root") {
       opts.root = resolve(next(arg));
+    } else if (arg === "--base-receipt") {
+      opts.baseReceipt = next(arg);
+    } else if (arg === "--save-base") {
+      opts.saveBase = next(arg);
+    } else if (arg === "--affected") {
+      opts.affected = true;
     } else {
       throw new CliError(`Unknown argument: ${arg}\n\n${USAGE}`);
     }
@@ -242,10 +277,22 @@ export function parseArgs(argv: string[]): CliOptions {
   const fileMode = Boolean(opts.before || opts.after);
   if (fileMode) {
     if (!opts.before || !opts.after) throw new CliError("Both --before and --after are required together.");
-    if (opts.pairsRaw.length || baseExplicit || opts.head || opts.mods || opts.type) {
-      throw new CliError("--before/--after cannot be combined with --base, --head, --pairs/--only, --mods, or --type.");
+    if (opts.pairsRaw.length || baseExplicit || opts.head || opts.mods || opts.type || opts.baseReceipt || opts.saveBase || opts.affected) {
+      throw new CliError("--before/--after cannot be combined with --base, --head, --pairs/--only, --mods, --type, --base-receipt, --save-base or --affected.");
     }
     return opts;
+  }
+  if (opts.baseReceipt) {
+    if (baseExplicit || opts.saveBase) {
+      throw new CliError("--base-receipt is the base: it cannot be combined with --base or --save-base.");
+    }
+    if (opts.affected && (opts.mods || opts.type)) {
+      throw new CliError("--affected picks the mods itself: it cannot be combined with --mods or --type.");
+    }
+    return opts;
+  }
+  if (opts.affected) {
+    throw new CliError("--affected needs --base-receipt: a base commit's porter has no --affected, so its side would port every mod anyway.");
   }
   if (!opts.pairsRaw.length) {
     throw new CliError(`Specify --pairs <loader:from[:to],...> (or --before and --after).\n\n${USAGE}`);
@@ -425,11 +472,48 @@ function refCounts(s: JarsSummary, scope: Set<string>): Map<string, number> {
   return counts;
 }
 
+/** The verdict's own code references (codeLeft), or all it has left in a summary older than codeLeft. */
+function codeLeft(v: JarsVerdict | undefined): number {
+  return typeof v?.codeLeft === "number" ? v.codeLeft : (v?.left?.length ?? 0);
+}
+
+/**
+ * A summary's totals over only mods (the mods both sides of an A/B ran), recounted from each mod's verdict, so a saved base
+ * of every mod compares with a head run of a few: modsRead, modsThatLink and brokenUses from codeLeft, modsThatLinkAndData
+ * from what each has left with its data, links and heldBy cut to mods.
+ */
+export function scopedSummary(s: JarsSummary, mods: Set<string>): JarsSummary {
+  const verdicts = Object.fromEntries(Object.entries(s.verdicts ?? {}).filter(([m]) => mods.has(m)));
+  const rows = Object.values(verdicts);
+  return {
+    ...s,
+    modsRead: rows.length,
+    modsThatLink: rows.filter((v) => codeLeft(v) === 0).length,
+    modsThatLinkAndData: s.modsThatLinkAndData === null || s.modsThatLinkAndData === undefined ? s.modsThatLinkAndData : rows.filter((v) => !v.left?.length).length,
+    brokenUses: rows.reduce((sum, v) => sum + codeLeft(v), 0),
+    links: (s.links ?? []).filter((m) => mods.has(m)),
+    heldBy: Object.fromEntries(Object.entries(s.heldBy ?? {}).filter(([m]) => mods.has(m))),
+    unreadable: Object.fromEntries(Object.entries(s.unreadable ?? {}).filter(([m]) => mods.has(m))),
+    verdicts,
+  };
+}
+
+function sameSet(a: Set<string>, b: Set<string>): boolean {
+  return a.size === b.size && [...a].every((x) => b.has(x));
+}
+
 export function diffJarsSummaries(
-  before: JarsSummary,
-  after: JarsSummary,
+  rawBefore: JarsSummary,
+  rawAfter: JarsSummary,
   seconds?: { base?: number; head?: number },
 ): PairComparison {
+  // Sides that ran different mods (a receipt of every mod against a head run of a few) compare over the mods both ran.
+  const universeBefore = modUniverse(rawBefore);
+  const universeAfter = modUniverse(rawAfter);
+  const scoped = !sameSet(universeBefore, universeAfter) && Boolean(rawBefore.verdicts && rawAfter.verdicts);
+  const both = new Set([...universeBefore].filter((m) => universeAfter.has(m)));
+  const before = scoped ? scopedSummary(rawBefore, both) : rawBefore;
+  const after = scoped ? scopedSummary(rawAfter, both) : rawAfter;
   const beforePair: Pair = { loader: before.loader, from: before.from, to: before.to };
   const afterPair: Pair = { loader: after.loader, from: after.from, to: after.to };
   const pairMismatch =
@@ -538,11 +622,12 @@ export function diffJarsSummaries(
     beforePair,
     pairMismatch,
     commonMods: common.length,
+    ...(scoped ? { scoped: { before: universeBefore.size, after: universeAfter.size } } : {}),
     modsRead: metric(before.modsRead, after.modsRead),
     modsThatLink: metric(before.modsThatLink, after.modsThatLink),
     modsThatLinkAndData: nullableMetric(before.modsThatLinkAndData, after.modsThatLinkAndData),
     brokenUses: metric(before.brokenUses ?? 0, after.brokenUses ?? 0),
-    loaderUses: metric(before.loaderUses ?? 0, after.loaderUses ?? 0),
+    loaderUses: scoped ? nullableMetric(null, null) : nullableMetric(before.loaderUses ?? 0, after.loaderUses ?? 0),
     newlyLinked,
     newlyLinkedSlugs: newlyLinked.map(modSlug),
     regressed,
@@ -558,7 +643,7 @@ export function diffJarsSummaries(
 }
 
 export function buildReport(
-  mode: "git" | "files",
+  mode: AbReport["mode"],
   base: { ref: string; sha?: string; label: string },
   head: { ref: string; sha?: string; label: string },
   pairs: PairComparison[],
@@ -661,6 +746,9 @@ export function formatReport(report: AbReport): string {
     lines.push(`=== ${p.pair.loader} ${p.pair.from} -> ${p.pair.to}${timing} ===`);
     if (p.pairMismatch) {
       lines.push(`  WARNING: before summary was ${p.beforePair.loader} ${p.beforePair.from} -> ${p.beforePair.to}`);
+    }
+    if (p.scoped) {
+      lines.push(`  Counted over the ${p.commonMods} mods both sides ran (base ${p.scoped.before}, head ${p.scoped.after})`);
     }
     if (p.regressed.length) {
       lines.push(`  REGRESSED (${p.regressed.length}): ${p.regressed.map((r) => r.slug).join(", ")}`);
@@ -913,6 +1001,120 @@ function makeWorktree(
   return { dir: wtDir, sha, strategy: "worktree", cleanup };
 }
 
+// ---------------------------------------------------------------------------------------------- base receipts
+
+/** A saved base: what git mode's base side made, so a later A/B reads it instead of porting the base again. */
+export type BaseReceipt = {
+  base: { ref: string; sha?: string };
+  /** LOADER:FROM:TO -> the jars summary's path. */
+  files: Record<string, string>;
+  mods?: string;
+  type?: string;
+  saved?: string;
+  source: string;
+};
+
+export function pairKey(p: Pair): string {
+  return `${p.loader}:${p.from}:${p.to}`;
+}
+
+/** The mods filter in a receipt folder's name: every mod, or a short hash of the slugs or type text. */
+export function filterTag(mods?: string, type?: string): string {
+  const hash = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, 10);
+  if (mods) return `mods-${hash(slugList(mods).join(","))}`;
+  if (type) return `type-${hash(type)}`;
+  return "all";
+}
+
+function slugList(mods: string): string[] {
+  return [...new Set(mods.split(",").map((m) => m.trim()).filter(Boolean))].sort();
+}
+
+/** Keeps a git-mode run's base summaries in dir with receipt.json naming the commit, the pairs and the mods they cover. */
+export function saveReceipt(
+  dir: string,
+  base: { ref: string; sha: string },
+  summaries: { pair: Pair; file: string }[],
+  filter: { mods?: string; type?: string },
+): string {
+  mkdirSync(dir, { recursive: true });
+  const files: Record<string, string> = {};
+  for (const { pair, file } of summaries) {
+    const name = `${pair.loader}-${pair.from}-${pair.to}.json`;
+    writeFileSync(join(dir, name), readFileSync(file));
+    files[pairKey(pair)] = name;
+  }
+  const receipt = {
+    kind: "exposure-ab base receipt",
+    base,
+    files,
+    ...(filter.mods ? { mods: slugList(filter.mods).join(",") } : {}),
+    ...(filter.type ? { type: filter.type } : {}),
+    saved: new Date().toISOString(),
+  };
+  writeFileSync(join(dir, "receipt.json"), JSON.stringify(receipt, null, 2) + "\n", "utf8");
+  return dir;
+}
+
+/** A receipt folder (receipt.json), or a single jars summary (exposure.py jars --out or --save) as a receipt of its one pair. */
+export function loadReceipt(path: string): BaseReceipt {
+  const full = resolve(path);
+  if (!existsSync(full)) throw new CliError(`Base receipt not found: ${path}`);
+  if (statSync(full).isDirectory()) {
+    const meta = join(full, "receipt.json");
+    if (!existsSync(meta)) throw new CliError(`${path} has no receipt.json (a folder exposure-ab's git mode keeps, or give one jars summary).`);
+    const data = JSON.parse(readFileSync(meta, "utf8")) as Omit<BaseReceipt, "source">;
+    if (!data.files || !Object.keys(data.files).length) throw new CliError(`${meta} names no summaries.`);
+    const files = Object.fromEntries(Object.entries(data.files).map(([k, f]) => [k, join(full, f)]));
+    return { ...data, files, source: path };
+  }
+  const summary = readJarsSummary(full);
+  return {
+    base: { ref: path, ...(summary.commit ? { sha: summary.commit } : {}) },
+    files: { [pairKey(summary)]: full },
+    ...(summary.only?.length ? { mods: summary.only.map(modSlug).join(",") } : {}),
+    ...(summary.kind ? { type: summary.kind } : {}),
+    source: path,
+  };
+}
+
+/**
+ * The head's mods filter against a receipt: the head may run the receipt's mods or fewer, never mods the receipt lacks,
+ * and a --type run reads the last whole run of its own checkout, so it compares only with a receipt of the same --type.
+ */
+export function headFilter(receipt: BaseReceipt, opts: { mods?: string; type?: string }): { mods?: string; type?: string } {
+  if (receipt.type || opts.type) {
+    if (opts.mods || (opts.type && receipt.type && opts.type !== receipt.type) || (opts.type && !receipt.type && receipt.mods)) {
+      throw new CliError(`The receipt was cut ${receipt.type ? `to --type '${receipt.type}'` : `to --mods ${receipt.mods}`}: run the head with the same filter.`);
+    }
+    return { type: opts.type ?? receipt.type };
+  }
+  if (!opts.mods) return receipt.mods ? { mods: receipt.mods } : {};
+  if (receipt.mods) {
+    const held = new Set(slugList(receipt.mods));
+    const outside = slugList(opts.mods).filter((m) => !held.has(m));
+    if (outside.length) throw new CliError(`The receipt holds only ${receipt.mods}; it has no base for ${outside.join(", ")}.`);
+  }
+  return { mods: opts.mods };
+}
+
+/** The pairs an A/B against a receipt runs: --pairs (each one the receipt holds), else every pair it holds. */
+export function receiptPairs(receipt: BaseReceipt, pairsRaw: string[], root: string): Pair[] {
+  const held = Object.keys(receipt.files);
+  if (!pairsRaw.length) {
+    return held.map((k) => {
+      const [loader, from, to] = k.split(":");
+      return { loader, from, to };
+    });
+  }
+  const pairs = parsePairs(pairsRaw, root);
+  const missing = pairs.filter((p) => !(pairKey(p) in receipt.files));
+  if (missing.length) {
+    throw new CliError(`The receipt ${receipt.source} holds ${held.join(", ")}; it has no base for ${missing.map(pairKey).join(", ")}.`);
+  }
+  return pairs;
+}
+
 // ---------------------------------------------------------------------------------------------- exposure.py runner
 
 async function streamLines(
@@ -946,7 +1148,7 @@ export async function runJarsExposure(
   cwd: string,
   pair: Pair,
   outFile: string,
-  opts: { mods?: string; type?: string },
+  opts: { mods?: string; type?: string; affected?: boolean },
   label: string,
   log: (msg: string) => void,
 ): Promise<number> {
@@ -965,6 +1167,7 @@ export async function runJarsExposure(
   ];
   if (opts.mods) argv.push("--mods", opts.mods);
   if (opts.type) argv.push("--type", opts.type);
+  if (opts.affected) argv.push("--affected");
 
   const started = performance.now();
   log(`${label} ${pair.loader} ${pair.from} -> ${pair.to} ...`);
@@ -1026,7 +1229,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         (performance.now() - started) / 1000,
       );
     } else {
-      const pairs = parsePairs(opts.pairsRaw, opts.root);
+      const receipt = opts.baseReceipt ? loadReceipt(opts.baseReceipt) : null;
+      const pairs = receipt ? receiptPairs(receipt, opts.pairsRaw, opts.root) : parsePairs(opts.pairsRaw, opts.root);
+      const filter = receipt ? headFilter(receipt, opts) : { mods: opts.mods, type: opts.type };
       sweepStaleRuns(opts.root);
       const runId = `run-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       const runDir = join(opts.root, ".runs", "exposure-ab", runId);
@@ -1054,8 +1259,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       process.on("SIGTERM", onSignal);
 
       try {
-        const baseCo = prepareCheckout(opts.base, "base", opts.root, runDir, log);
-        cleanups.push(baseCo.cleanup);
+        const baseCo = receipt ? null : prepareCheckout(opts.base, "base", opts.root, runDir, log);
+        if (baseCo) cleanups.push(baseCo.cleanup);
+        const baseSha = baseCo?.sha ?? receipt?.base.sha;
+        if (receipt) log(`base from receipt ${receipt.source}${baseSha ? ` (${baseSha.slice(0, 8)})` : ""}: not run`);
 
         let headDir = opts.root;
         let headSha = git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], opts.root).stdout || undefined;
@@ -1066,27 +1273,43 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           headDir = headCo.dir;
           headSha = headCo.sha;
           headLabel = `${opts.head} (${headCo.sha.slice(0, 8)})`;
-        } else if (headSha && baseCo.sha === headSha) {
+        } else if (headSha && baseSha === headSha) {
           const dirty = git(["status", "--porcelain"], opts.root).stdout;
           if (!dirty) {
-            log(`warning: base '${opts.base}' (${baseCo.sha.slice(0, 8)}) equals HEAD with a clean working tree`);
+            log(`warning: base ${receipt ? `receipt ${receipt.source}` : `'${opts.base}'`} (${headSha.slice(0, 8)}) equals HEAD with a clean working tree`);
           }
         }
 
         const comparisons: PairComparison[] = [];
+        const baseRuns: { pair: Pair; file: string }[] = [];
         for (let i = 0; i < pairs.length; i++) {
           const pair = pairs[i];
           const prefix = `[${i + 1}/${pairs.length}]`;
-          const baseOut = join(runDir, `base-${i}.json`);
           const headOut = join(runDir, `head-${i}.json`);
-          const baseSecs = await runJarsExposure(baseCo.dir, pair, baseOut, { mods: opts.mods, type: opts.type }, `${prefix} base`, log);
-          const headSecs = await runJarsExposure(headDir, pair, headOut, { mods: opts.mods, type: opts.type }, `${prefix} head`, log);
+          let baseOut: string;
+          let baseSecs: number | undefined;
+          if (receipt) {
+            baseOut = receipt.files[pairKey(pair)];
+          } else {
+            baseOut = join(runDir, `base-${i}.json`);
+            baseSecs = await runJarsExposure(baseCo!.dir, pair, baseOut, filter, `${prefix} base`, log);
+            baseRuns.push({ pair, file: baseOut });
+          }
+          const headSecs = await runJarsExposure(headDir, pair, headOut, { ...filter, affected: opts.affected }, `${prefix} head`, log);
           comparisons.push(diffJarsSummaries(readJarsSummary(baseOut), readJarsSummary(headOut), { base: baseSecs, head: headSecs }));
+        }
+        if (baseCo) {
+          // The base kept, so the next A/B against this commit runs only its head (--base-receipt).
+          const dir = resolve(opts.saveBase ?? join(opts.root, ".runs", "exposure-ab", "receipts", `${baseCo.sha.slice(0, 12)}-${filterTag(filter.mods, filter.type)}`));
+          saveReceipt(dir, { ref: opts.base, sha: baseCo.sha }, baseRuns, filter);
+          log(`base receipt kept: ${dir} (next time: --base-receipt ${dir})`);
         }
 
         report = buildReport(
-          "git",
-          { ref: opts.base, sha: baseCo.sha, label: `${opts.base} (${baseCo.sha.slice(0, 8)})` },
+          receipt ? "receipt" : "git",
+          receipt
+            ? { ref: receipt.base.ref, sha: baseSha, label: `receipt ${receipt.source}${baseSha ? ` (${baseSha.slice(0, 8)})` : ""}` }
+            : { ref: opts.base, sha: baseCo!.sha, label: `${opts.base} (${baseCo!.sha.slice(0, 8)})` },
           { ref: opts.head ?? "HEAD", sha: headSha, label: headLabel },
           comparisons,
           (performance.now() - started) / 1000,
