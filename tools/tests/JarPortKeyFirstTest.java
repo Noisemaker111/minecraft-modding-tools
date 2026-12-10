@@ -9,8 +9,8 @@ import java.util.*;
  * its thing in Reg.put's last argument, after the registry and the id: the hook Reg$Loader.put$before, a part of the Reg
  * stand-in written in the loader's folder, is handed those and the properties made for the value take the id.
  *
- * The id comes from a constant, a call that takes arguments of its own, a ternary, and a long and a ternary come after it;
- * the thing is also made in a ternary. A call no hook fits (Reg.other) is left as it was.
+ * The id comes from a constant, a call that takes arguments of its own, a ternary, or a local loaded again, and a long and
+ * a ternary come after it; the thing is also made in a ternary. A call no hook fits (Reg.other) is left as it was.
  */
 final class JarPortKeyFirstTest {
 
@@ -90,6 +90,12 @@ final class JarPortKeyFirstTest {
             }
             public static String unhooked() {
                 return ((Thing) Reg.other(REG, "mine:other", new Thing(new Props().setId("mine:set")))).name;
+            }
+            public static String stored() {
+                String id = id("mine", "kept");
+                Thing first = new Thing(new Props().setId("mine:first"));
+                Object pair = new Object[] { id, Reg.put(REG, id, new Thing(new Props())) };
+                return ((Thing) ((Object[]) pair)[1]).name + "," + first.name;
             }
         }
         """;
@@ -176,6 +182,9 @@ final class JarPortKeyFirstTest {
             "a thing a ternary makes, on both ways (properties given their own id keep it): " + run(classes, "either", true) + ", " + run(classes, "either", false));
         JarPortTest.expect(run(classes, "weighed", 5L).equals("mine:weighed"), "a long worked out between the id and the thing: " + run(classes, "weighed", 5L));
         JarPortTest.expect(run(classes, "unhooked").equals("mine:set"), "a call no hook fits is left as it was: " + run(classes, "unhooked"));
+        // The id is made, kept in a local, then loaded twice (once for an array, once for the call): the hook goes after
+        // the second load, not after the call that made it (a Fabric mod's helper that stopped verifying).
+        JarPortTest.expect(run(classes, "stored").equals("mine:kept,mine:first"), "an id loaded from a local: " + run(classes, "stored"));
         JarPortTest.finish("JarPortKeyFirstTest");
     }
 

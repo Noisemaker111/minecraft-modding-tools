@@ -84,20 +84,29 @@ final class KeyFirst extends MethodVisitor {
         @Override
         public void visitFrame(int type, int nLocal, Object[] local, int nStack, Object[] stack) {
             super.visitFrame(type, nLocal, local, nStack, stack);
-            was = List.of();
-            count--;
-            after(false); // a hook due here goes in before the next instruction, after the frame
+            // A top every way in agreed on keeps its mark (Marked put it back); one they disagree on is marked here,
+            // and a hook due here goes in before the next instruction, after the frame.
+            int top = this.stack == null ? -1 : this.stack.size() - 1;
+            if (top >= 0 && !made.containsKey(this.stack.get(top))) {
+                was = List.of();
+                count--;
+                after(false);
+            }
         }
 
         void before() {
             was = stack == null ? List.of() : new ArrayList<>(stack);
         }
 
-        /** Marks the value the instruction left on top, unless it jumped or the top was there before it (a pop's). */
+        /**
+         * Marks the value the instruction left on top, unless it jumped or the top was there before it (a pop's). A value
+         * pushed again is marked again: a load gives the very object a store kept in the locals, which still carries the
+         * mark of the instruction that first made it, and the hook belongs after the load, not after that one.
+         */
         void after(boolean jumped) {
             int top = stack == null ? -1 : stack.size() - 1;
             if (!jumped && top >= 0 && (top >= was.size() || was.get(top) != stack.get(top))) {
-                if (stack.get(top) instanceof String type && !made.containsKey(type)) {
+                if (stack.get(top) instanceof String type) {
                     String mark = new String(type);
                     stack.set(top, mark);
                     made.put(mark, count);
