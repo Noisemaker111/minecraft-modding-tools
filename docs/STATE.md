@@ -13,14 +13,17 @@ Keep current work and decisions here. Link evidence and remove items when they l
 - **Hop `26.1.2→26.2`** ([Wave 3: Hop 26.1.2 -> 26.2](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:aac33792077aa57d97bf12e452893790f3584cf98cdea6a34fac60cacb5780bf), `dev-box`, GPT-6.2 Sol high): Fabric `56/149`, NeoForge `59/149` (#2 blocked hop).
 - **Hop `1.21.8→1.21.9`** ([Wave 3: Hop 1.21.8 -> 1.21.9](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:ca7efb9d3a0f1866afbd6202a594bfa34d0e5eccf8ad5f79913cf4a2fb7ddcd0), `dev-box`, GPT-6.2 Sol high): Fabric `63/149`, NeoForge `62/149` (#3 blocked hop).
 - **Hop `1.21.5→1.21.6`** ([Wave 3: Hop 1.21.5 -> 1.21.6](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:85a3709a31bbbbc57373c759c8e19cdeae0fa13437f9370be0e567ab82a2d813), `dev-box`, GPT-6.2 Sol high): Fabric `66/150`, NeoForge `68/150` (#5 blocked hop).
-- **Hop `1.20.1→1.20.2`** ([Wave 3: Hop 1.20.1 -> 1.20.2](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:63d99ff8a9fb4aaad1ba7f94836088302520b4523f361c1354f860f3822a5ff1), `dev-box`, GPT-6.2 Sol high): Fabric `77/150` (Fabric any-version base release + re-evaluating withheld `7f84692d` `REPORT_BUTTON_LOCATION`).
 
 ## Wave 3B (held until Speed Redesign lands)
 
 - `1.21.1→1.21.2` (Fabric `63/149`, NeoForge `68/149` — runs once Engine Rail finishes sharing `Registry$Fabric`), `1.19.2→1.19.3` (Fabric `66/150`), `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
+- Engine Rail follow-ups surfaced by Wave 3A: `ServerStatusPinger$1.<init>` unflagged client Mixin constructor signature change (blocks `no-chat-reports` 1.20.2 client), `Screen.renderBackground` `INVOKESPECIAL` super-call bridge (5 jars), and `RecipeSerializer.codec()`/`fromNetwork()` (11 jars).
 - Bridge mirrors and canonical version layers remain open. Use [roadmap steps](../coverage/roadmap/) for the other goals.
 
 ## Evidence
+
+- Wave 3A landed on `main` so far:
+  - `1.20.1→1.20.2` Fabric (`77→81/150`, **+4**, 0 regressions): `konkrete`, `no-chat-reports`, `optigui`, `physicsmod` via dynamic `LegacyGuiTexture` sheet reconstruction from 1.20.2 sprites (`konkrete` & `physicsmod` verified both sides, `optigui` client, `no-chat-reports` dedicated server world; 11/11 checks passed).
 
 - Wave 2 refreshed scoreboard (`2026-12-10`, `origin/generated` [`e587d4a9`](https://github.com/Noisemaker111/minecraft-modding-tools/commit/e587d4a9), run [`48508795553`](https://github.com/Noisemaker111/minecraft-modding-tools/actions/runs/48508795553), `main` at `820e04dd`):
   - **Total updates:** `7,045/9,581` (`73.5%`, `+114` vs Wave 1 `6,931/9,581`); **Big updates:** `2,853/5,238` (`54.5%`, `+114`); **Small updates:** `4,192/4,343` (`96.5%`, 0 regressions); **Loader-only:** `122` (`+4`).
