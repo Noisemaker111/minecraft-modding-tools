@@ -31,7 +31,15 @@ if ! command -v "$mmt_java" >/dev/null 2>&1 && [ ! -x "$mmt_java" ]; then
     exit 2
 fi
 # Java 8 to 16 cannot run mmt and would fail with a class-version stack trace: say so instead.
-mmt_version=$("$mmt_java" -version 2>&1 | sed -n 's/.*version "\([0-9][0-9]*\)[."].*/\1/p' | head -n 1)
+# Read the JDK's release file first (0 ms) instead of spawning a JVM just for `java -version` (~80 ms).
+mmt_release="$(dirname -- "$mmt_java")/../release"
+mmt_version=""
+if [ -f "$mmt_release" ]; then
+    mmt_version=$(sed -n 's/^JAVA_VERSION="\([0-9]*\).*/\1/p' "$mmt_release" 2>/dev/null | head -n 1)
+fi
+if [ -z "$mmt_version" ]; then
+    mmt_version=$("$mmt_java" -version 2>&1 | sed -n 's/.*version "\([0-9][0-9]*\)[."].*/\1/p' | head -n 1)
+fi
 case "$mmt_version" in
     1|9|1[0-6])
         echo "$mmt_java is older than Java 17, which mmt needs. Install Java 17 or newer, or set JAVA_HOME to it." >&2
@@ -40,4 +48,8 @@ esac
 if [ -f "$mmt_dir/mmt.jar" ]; then
     exec "$mmt_java" "-Dmmt.home=$mmt_dir" -jar "$mmt_dir/mmt.jar" "$@"
 fi
-exec "$mmt_java" "$mmt_dir/tools/cli/Bootstrap.java" "$mmt_dir" "$@"
+mmt_boot="${MMT_CLI_CACHE:-$HOME/.mmt/cli}/boot"
+if [ -f "$mmt_boot/Bootstrap.class" ] && [ ! "$mmt_dir/tools/cli/Bootstrap.java" -nt "$mmt_boot/Bootstrap.class" ]; then
+    exec "$mmt_java" -XX:TieredStopAtLevel=1 -cp "$mmt_boot" Bootstrap "$mmt_dir" "$@"
+fi
+exec "$mmt_java" -XX:TieredStopAtLevel=1 "$mmt_dir/tools/cli/Bootstrap.java" "$mmt_dir" "$@"

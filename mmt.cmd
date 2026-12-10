@@ -33,7 +33,13 @@ if not exist "%~dp0mmt.jar" goto source
 "%_MMT_JAVA%" -Dmmt.home="%~dp0." -jar "%~dp0mmt.jar" %*
 exit /b %errorlevel%
 :source
-"%_MMT_JAVA%" "%~dp0tools\cli\Bootstrap.java" "%~dp0." %*
+set "_MMT_BOOT=%MMT_CLI_CACHE%\boot"
+if not defined MMT_CLI_CACHE set "_MMT_BOOT=%USERPROFILE%\.mmt\cli\boot"
+if exist "%_MMT_BOOT%\Bootstrap.class" goto source_boot
+"%_MMT_JAVA%" -XX:TieredStopAtLevel=1 "%~dp0tools\cli\Bootstrap.java" "%~dp0." %*
+exit /b %errorlevel%
+:source_boot
+"%_MMT_JAVA%" -XX:TieredStopAtLevel=1 -cp "%_MMT_BOOT%" Bootstrap "%~dp0." %*
 exit /b %errorlevel%
 :dev
 if not exist "%~dp0bench\dev.ts" (
