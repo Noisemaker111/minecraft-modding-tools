@@ -300,6 +300,57 @@ final class StandinClasses {
     }
 
     /**
+     * A mod's own methods that become one once each narrowed class is named as the class it narrows (a listener class's
+     * onTick(ClientTickEvent.Pre) and onTick(ClientTickEvent.Post), both onTick(TickEvent.ClientTickEvent) on 20.4): the JVM
+     * refuses a class declaring a method twice. Each one taking a narrowed class is renamed for the classes it narrows
+     * (onTick$Pre, onTick$Post), in every mod class declaring it, so its calls, overrides and method references follow
+     * (renamedDecl); a listener the bus finds by its parameter keeps working under any name.
+     */
+    void narrowedOverloads(JarPort.Mod mod) {
+        if (narrowed.isEmpty()) {
+            return;
+        }
+        Set<String> clash = new HashSet<>(); // name + desc, old names
+        for (GameDiff.RawCls rc : mod.classes.values()) {
+            Map<String, List<GameDiff.RawMeth>> same = new HashMap<>();
+            for (GameDiff.RawMeth m : rc.methods.values()) {
+                if (!m.name.startsWith("<")) {
+                    same.computeIfAbsent(m.name + port.desc(m.desc), k -> new ArrayList<>()).add(m);
+                }
+            }
+            for (List<GameDiff.RawMeth> ms : same.values()) {
+                for (GameDiff.RawMeth m : ms) {
+                    if (ms.size() > 1 && !narrowedIn(m.desc).isEmpty()) {
+                        clash.add(m.name + m.desc);
+                    }
+                }
+            }
+        }
+        for (GameDiff.RawCls rc : mod.classes.values()) {
+            for (GameDiff.RawMeth m : rc.methods.values()) {
+                String key = rc.name + "." + m.name + m.desc;
+                if (clash.contains(m.name + m.desc) && !mod.renamedDecl.containsKey(key)) {
+                    mod.renamedDecl.put(key, new String[] { m.name + "$" + narrowedIn(m.desc), port.desc(m.desc) });
+                    mod.change("methods one once a split class is named as the class it narrows renamed apart");
+                }
+            }
+        }
+    }
+
+    /** The simple names of the narrowed classes a descriptor names, joined by $ (Post for ClientTickEvent$Post); "" for none. */
+    String narrowedIn(String desc) {
+        List<String> names = new ArrayList<>();
+        Matcher m = JarPort.CLASS_IN_DESC.matcher(desc);
+        while (m.find()) {
+            String c = m.group(1);
+            if (narrowed.containsKey(c)) {
+                names.add(c.substring(Math.max(c.lastIndexOf('/'), c.lastIndexOf('$')) + 1));
+            }
+        }
+        return String.join("$", names);
+    }
+
+    /**
      * The game calls ("owner.name desc", new names) a stand-in's answer for an old method (old names) can make, following
      * the stand-in's calls into its own classes; empty when no stand-in answers it. The answer is the class's own method
      * where the stand-in is the class, else its static method taking the old receiver first.

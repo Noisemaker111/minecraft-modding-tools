@@ -1513,6 +1513,7 @@ public final class JarPort {
     // ---- What changes in the mod's own declarations: overrides of renamed game methods, mixin shadows and accessors.
 
     void plan(Mod mod) {
+        standIn.narrowedOverloads(mod);
         for (GameDiff.RawCls rc : mod.classes.values()) {
             overrides.lambdas(mod, rc);
             List<String> targets = mod.mixinTargets.getOrDefault(rc.name, List.of());
