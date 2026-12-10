@@ -3,8 +3,11 @@ package mmt.standin.net.minecraft.world.level;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.redstone.ExperimentalRedstoneUtils;
 
 /**
  * 1.21.1's Level on 1.21.2.
@@ -28,5 +31,9 @@ public final class Level {
             return server.getGameRules();
         }
         return CLIENT.computeIfAbsent(self, level -> new GameRules(level.enabledFeatures()));
+    }
+
+    public static void neighborChanged(net.minecraft.world.level.Level self, BlockPos pos, Block neighborBlock, BlockPos neighborPos) {
+        self.neighborChanged(pos, neighborBlock, ExperimentalRedstoneUtils.initialOrientation(self, null, null));
     }
 }

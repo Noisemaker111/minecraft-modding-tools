@@ -1,7 +1,9 @@
 package mmt.standin.com.mojang.blaze3d.systems;
 
 import com.mojang.blaze3d.ProjectionType;
+import com.mojang.blaze3d.shaders.FogShape;
 import com.mojang.blaze3d.vertex.VertexSorting;
+import net.minecraft.client.renderer.FogParameters;
 import org.joml.Matrix4f;
 
 /**
@@ -27,5 +29,46 @@ public final class RenderSystem {
             Matrix4f copy = new Matrix4f(matrix);
             com.mojang.blaze3d.systems.RenderSystem.recordRenderCall(() -> com.mojang.blaze3d.systems.RenderSystem.setProjectionMatrix(copy, type));
         }
+    }
+
+    public static float getShaderFogStart() {
+        return com.mojang.blaze3d.systems.RenderSystem.getShaderFog().start();
+    }
+
+    public static float getShaderFogEnd() {
+        return com.mojang.blaze3d.systems.RenderSystem.getShaderFog().end();
+    }
+
+    public static FogShape getShaderFogShape() {
+        return com.mojang.blaze3d.systems.RenderSystem.getShaderFog().shape();
+    }
+
+    public static float[] getShaderFogColor() {
+        FogParameters fog = com.mojang.blaze3d.systems.RenderSystem.getShaderFog();
+        return new float[] {fog.red(), fog.green(), fog.blue(), fog.alpha()};
+    }
+
+    public static void setShaderFogStart(float start) {
+        FogParameters fog = com.mojang.blaze3d.systems.RenderSystem.getShaderFog();
+        com.mojang.blaze3d.systems.RenderSystem.setShaderFog(new FogParameters(start, fog.end(), fog.shape(), fog.red(), fog.green(), fog.blue(), fog.alpha()));
+    }
+
+    public static void setShaderFogEnd(float end) {
+        FogParameters fog = com.mojang.blaze3d.systems.RenderSystem.getShaderFog();
+        com.mojang.blaze3d.systems.RenderSystem.setShaderFog(new FogParameters(fog.start(), end, fog.shape(), fog.red(), fog.green(), fog.blue(), fog.alpha()));
+    }
+
+    public static void setShaderFogShape(FogShape shape) {
+        FogParameters fog = com.mojang.blaze3d.systems.RenderSystem.getShaderFog();
+        com.mojang.blaze3d.systems.RenderSystem.setShaderFog(new FogParameters(fog.start(), fog.end(), shape, fog.red(), fog.green(), fog.blue(), fog.alpha()));
+    }
+
+    public static void setShaderFogColor(float red, float green, float blue, float alpha) {
+        FogParameters fog = com.mojang.blaze3d.systems.RenderSystem.getShaderFog();
+        com.mojang.blaze3d.systems.RenderSystem.setShaderFog(new FogParameters(fog.start(), fog.end(), fog.shape(), red, green, blue, alpha));
+    }
+
+    public static void setShaderFogColor(float red, float green, float blue) {
+        setShaderFogColor(red, green, blue, 1.0F);
     }
 }

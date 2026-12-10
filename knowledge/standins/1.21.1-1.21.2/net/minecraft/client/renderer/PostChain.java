@@ -31,4 +31,10 @@ public final class PostChain {
         }
         return "";
     }
+
+    public static void resize(net.minecraft.client.renderer.PostChain self, int width, int height) {
+    }
+
+    public static void close(net.minecraft.client.renderer.PostChain self) {
+    }
 }
