@@ -29,6 +29,8 @@ public final class MmtMixinCheck {
 
     static final Set<String> OURS = new HashSet<String>();
     static final String HANDLER = "org.spongepowered.asm.mixin.extensibility.MmtMixinErrors";
+    static String outPath;
+    static BufferedWriter outWriter;
 
     public static void main(String[] args) throws Throwable {
         long start = System.nanoTime();
@@ -161,20 +163,24 @@ public final class MmtMixinCheck {
             emit("note", "message", "Could not load " + entry + " to start Mixin: " + messages(unwrap(failure)));
         }
         configs.addAll(selectedConfigs(mixinLoader, configApi));
+        Method getName = configApi.getMethod("getName");
+        Method getTargets = configApi.getMethod("getTargets");
+        Method getMixinPackage = configApi.getMethod("getMixinPackage");
+        Method isRequired = configApi.getMethod("isRequired");
         Map<String, String> targets = new TreeMap<String, String>();
         for (Object info : configs) {
-            String name = (String) configApi.getMethod("getName").invoke(info);
+            String name = (String) getName.invoke(info);
             boolean ours = OURS.isEmpty() || OURS.contains(name);
             @SuppressWarnings("unchecked")
-            Set<String> names = (Set<String>) configApi.getMethod("getTargets").invoke(info);
+            Set<String> names = (Set<String>) getTargets.invoke(info);
             emit(
                 "config",
                 "name",
                 name,
                 "package",
-                configApi.getMethod("getMixinPackage").invoke(info),
+                getMixinPackage.invoke(info),
                 "required",
-                configApi.getMethod("isRequired").invoke(info),
+                isRequired.invoke(info),
                 "targets",
                 names.size(),
                 "ours",
@@ -228,13 +234,16 @@ public final class MmtMixinCheck {
         }
         // Every mixin of the mod's configs, and whether Mixin finished applying it: Mixin records that
         // on the mixin's own ClassInfo once it has merged it into a target.
-        Method fromCache = Class.forName(
+        Class<?> classInfoType = Class.forName(
             "org.spongepowered.asm.mixin.transformer.ClassInfo",
             true,
             mixinLoader
-        ).getMethod("fromCache", String.class);
+        );
+        Method fromCache = classInfoType.getMethod("fromCache", String.class);
+        Method getAppliedMixins = classInfoType.getMethod("getAppliedMixins");
+        Method getClassName = mixinApi.getMethod("getClassName");
         for (Object info : configs) {
-            String configName = (String) configApi.getMethod("getName").invoke(info);
+            String configName = (String) getName.invoke(info);
             if (!OURS.isEmpty() && !OURS.contains(configName)) continue;
             Field list = find(info.getClass(), "mixins");
             if (list == null) {
@@ -247,13 +256,13 @@ public final class MmtMixinCheck {
             }
             list.setAccessible(true);
             for (Object mixin : (Collection<?>) list.get(info)) {
-                String className = (String) mixinApi.getMethod("getClassName").invoke(mixin);
+                String className = (String) getClassName.invoke(mixin);
                 boolean applied = false;
                 try {
                     Object classInfo = fromCache.invoke(null, className.replace('.', '/'));
                     applied =
                         classInfo != null &&
-                        !((Set<?>) classInfo.getClass().getMethod("getAppliedMixins").invoke(classInfo)).isEmpty();
+                        !((Set<?>) getAppliedMixins.invoke(classInfo)).isEmpty();
                 } catch (Throwable failure) {
                     emit(
                         "note",
@@ -438,15 +447,20 @@ public final class MmtMixinCheck {
             .append(':')
             .append(value(fields[i + 1]));
         try {
-            Writer out = new OutputStreamWriter(
-                new FileOutputStream(System.getProperty("mmt.mixincheck.out"), true),
-                "UTF-8"
-            );
-            try {
-                out.write(line.append("}\n").toString());
-            } finally {
-                out.close();
+            String path = System.getProperty("mmt.mixincheck.out");
+            if (outWriter == null || !path.equals(outPath)) {
+                if (outWriter != null) {
+                    try {
+                        outWriter.close();
+                    } catch (IOException ignored) {
+                        // reopening on new path
+                    }
+                }
+                outPath = path;
+                outWriter = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(path, true), "UTF-8"));
             }
+            outWriter.write(line.append("}\n").toString());
+            outWriter.flush();
         } catch (IOException failure) {
             System.err.println("mmt mixin check could not record: " + line);
         }

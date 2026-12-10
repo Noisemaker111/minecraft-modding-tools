@@ -97,6 +97,22 @@ final class PackCheck {
     PackLoaders.Loader loader;
     /** The game classes the pack's server has; a mod reaching any other game class is client-only. */
     PackLoaders.GameClasses game = new PackLoaders.GameClasses(Set.of(), Set.of());
+    private PackLoaders.Context gameContext;
+    private Path gameInstall;
+    private String gameMinecraft;
+    private boolean gameLoaded;
+
+    synchronized PackLoaders.GameClasses game() {
+        if (!gameLoaded && gameContext != null && loader != null && gameInstall != null && gameMinecraft != null) {
+            try {
+                game = PackLoaders.gameClasses(gameContext, loader, gameInstall, gameMinecraft);
+            } catch (Exception failed) {
+                game = new PackLoaders.GameClasses(Set.of(), Set.of());
+            }
+            gameLoaded = true;
+        }
+        return game;
+    }
     /** Jars a server start showed to be client-only, on this run or an earlier one (client-only.json); every start leaves them out. */
     final Set<String> dropped = Collections.synchronizedSet(new LinkedHashSet<>());
     /** Server starts share this; a start that lost a fixed port (a mod's own, such as a voice chat server's) to the other lane runs again alone. */
@@ -184,8 +200,16 @@ final class PackCheck {
             );
             context = new PackLoaders.Context(harness, cache, report, suited);
         }
-        game = PackLoaders.gameClasses(context, loader, install, pack.minecraft());
-        pack = pack.withMods(clientCode(pack.mods(), game));
+        gameContext = context;
+        gameInstall = install;
+        gameMinecraft = pack.minecraft();
+        gameLoaded = false;
+        boolean hasUnknown = pack.mods().stream().anyMatch(m -> m.side().equals("unknown") && m.jar() != null && m.file().endsWith(".jar"));
+        if (hasUnknown) {
+            game = PackLoaders.gameClasses(context, loader, install, pack.minecraft());
+            gameLoaded = true;
+            pack = pack.withMods(clientCode(pack.mods(), game));
+        }
         PackChecks.Context statics = new PackChecks.Context(pack, scan, loader, findings);
         if (!unavailable.isEmpty()) findings.add(
             Json.map(
@@ -808,7 +832,11 @@ final class PackCheck {
         Path folder = cache.resolve("modrinth");
         Files.createDirectories(folder);
         Map<Mod, String> hashes = new LinkedHashMap<>();
-        for (Mod mod : mods) if (mod.side().equals("unknown") && mod.file().endsWith(".jar")) hashes.put(mod, sha1(mod.jar()));
+        for (Mod mod : mods) {
+            if (mod.side().equals("unknown") && mod.file().endsWith(".jar") && PackMods.declaredEnvironment(mod.jar()) == null) {
+                hashes.put(mod, sha1(mod.jar()));
+            }
+        }
         if (hashes.isEmpty()) return mods;
         long start = System.nanoTime();
         List<String> asked = new ArrayList<>();
@@ -1278,7 +1306,7 @@ final class PackCheck {
                 }
                 // A mod that only works in a game client stops a server at start-up; leave it out and start again.
                 Map<String, String> clientOnly = new LinkedHashMap<>();
-                for (String id : PackChecks.clientOnly(text, loader, scan, game::clientOnly)) for (PackMods.Provider p : scan.providers.getOrDefault(id, List.of())) if (
+                for (String id : PackChecks.clientOnly(text, loader, scan, game()::clientOnly)) for (PackMods.Provider p : scan.providers.getOrDefault(id, List.of())) if (
                     !p.bundled() && !change.offServer().contains(p.jar())
                 ) clientOnly.put(p.jar(), id);
                 clientOnly.keySet().removeIf(dropped::contains);
@@ -1337,7 +1365,7 @@ final class PackCheck {
                     // A start pack-check stopped as stuck: the thread dump says what held the server; the start-up lines before it do not.
                     ended.startsWith("stuck") || ended.startsWith("probe silent")
                         ? stuckSuspects(text, reports)
-                        : PackChecks.suspects(text, reports, scan, loader, game::clientOnly)
+                        : PackChecks.suspects(text, reports, scan, loader, game()::clientOnly)
                 );
             }
         }
@@ -1449,10 +1477,10 @@ final class PackCheck {
         List<Map<String, Object>> stuckSuspects(String text, List<String> reports) {
             List<String> dumps = reports.stream().filter(r -> r.contains("pack-check: the server stopped making progress")).toList();
             if (!dumps.isEmpty()) {
-                var named = PackChecks.suspects("", dumps, scan, loader, game::clientOnly);
+                var named = PackChecks.suspects("", dumps, scan, loader, game()::clientOnly);
                 if (!named.isEmpty()) return named;
             }
-            return PackChecks.suspects(text, reports, scan, loader, game::clientOnly);
+            return PackChecks.suspects(text, reports, scan, loader, game()::clientOnly);
         }
 
         void stop(Process process) throws InterruptedException {
