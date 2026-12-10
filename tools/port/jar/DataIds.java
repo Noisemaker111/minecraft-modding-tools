@@ -74,7 +74,8 @@ final class DataIds {
      * to (target); null on other steps, or when a report cannot be made.
      */
     record Step(Map<String, String> folders, Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target,
-                boolean optionalTags, Map<String, String> goneRegistryOf, boolean allMinecraft, JarEntries.ByteNameSet interestingIds) {
+                boolean optionalTags, Map<String, String> goneRegistryOf, boolean allMinecraft, JarEntries.ByteNameSet interestingIds,
+                JarEntries.ByteNameSet renameIds, Map<String, JarEntries.ByteNameSet> targetIdBytes) {
 
         Step(Map<String, String> folders, Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target, boolean optionalTags) {
             this(folders, renames, origin, target, optionalTags, buildGone(origin, target), allMinecraftIds(renames, origin, target));
@@ -82,7 +83,18 @@ final class DataIds {
 
         private Step(Map<String, String> folders, Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target,
                      boolean optionalTags, Map<String, String> gone, boolean allMc) {
-            this(folders, renames, origin, target, optionalTags, gone, allMc, buildInteresting(renames, gone));
+            this(folders, renames, origin, target, optionalTags, gone, allMc, buildInteresting(renames, gone),
+                renames.isEmpty() ? JarEntries.ByteNameSet.EMPTY : new JarEntries.ByteNameSet(renames.keySet()),
+                buildTargetBytes(target));
+        }
+
+        private static Map<String, JarEntries.ByteNameSet> buildTargetBytes(Map<String, Set<String>> target) {
+            if (target == null || target.isEmpty()) {
+                return Map.of();
+            }
+            Map<String, JarEntries.ByteNameSet> out = new HashMap<>(target.size() * 2);
+            target.forEach((reg, ids) -> out.put(reg, ids.isEmpty() ? JarEntries.ByteNameSet.EMPTY : new JarEntries.ByteNameSet(ids)));
+            return out;
         }
 
         private static JarEntries.ByteNameSet buildInteresting(Map<String, String> renames, Map<String, String> gone) {
@@ -151,7 +163,8 @@ final class DataIds {
     final Map<String, String> folders, renames, goneRegistryOf;
     final Map<String, Set<String>> origin, target;
     final boolean optionalTags, allMinecraft;
-    final JarEntries.ByteNameSet interestingIds;
+    final JarEntries.ByteNameSet interestingIds, renameIds;
+    final Map<String, JarEntries.ByteNameSet> targetIdBytes;
 
     DataIds(Step step) {
         folders = step.folders();
@@ -162,6 +175,8 @@ final class DataIds {
         goneRegistryOf = step.goneRegistryOf();
         allMinecraft = step.allMinecraft();
         interestingIds = step.interestingIds();
+        renameIds = step.renameIds();
+        targetIdBytes = step.targetIdBytes();
     }
 
     // ------------------------------------------------------------------ registry reports
@@ -481,7 +496,7 @@ final class DataIds {
                 int slash2 = file.indexOf('/', 5);
                 boolean isTag = slash2 > 0 && file.startsWith("tags/", slash2 + 1);
                 if (isTag) {
-                    if (MINECRAFT_NS.indexIn(raw) < 0 && ESCAPE_NEEDLE.indexIn(raw) < 0) {
+                    if (!tagNeedsParse(raw, file, slash2)) {
                         continue;
                     }
                 } else if (interestingIds.empty || !hasInterestingMinecraftId(raw, interestingIds)) {
@@ -535,8 +550,25 @@ final class DataIds {
         }
     }
 
-    private static boolean hasInterestingMinecraftId(byte[] raw, JarEntries.ByteNameSet interesting) {
-        if (ESCAPE_NEEDLE.indexIn(raw) >= 0) {
+    /** True only if raw contains an ASCII JSON unicode escape (0x20-0x7F) that could spell part of a minecraft: id. */
+    private static boolean hasAsciiUnicodeEscape(byte[] raw) {
+        int end = raw.length;
+        for (int at = ESCAPE_NEEDLE.indexIn(raw, 0); at >= 0; at = ESCAPE_NEEDLE.indexIn(raw, at + 2)) {
+            if (at + 5 >= end) {
+                return true;
+            }
+            if (raw[at + 2] == '0' && raw[at + 3] == '0') {
+                byte hi = raw[at + 4];
+                if (hi >= '2' && hi <= '7') {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean scanMinecraftIds(byte[] raw, JarEntries.ByteNameSet hitSet, JarEntries.ByteNameSet mustContainSet) {
+        if (hasAsciiUnicodeEscape(raw)) {
             return true;
         }
         int end = raw.length;
@@ -553,11 +585,40 @@ final class DataIds {
                     break;
                 }
             }
-            if (p > at + 10 && interesting.contains(raw, at, p - at)) {
-                return true;
+            int len = p - at;
+            if (len > 10) {
+                if (hitSet != null && !hitSet.empty && hitSet.contains(raw, at, len)) {
+                    return true;
+                }
+                if (mustContainSet != null && (at == 0 || raw[at - 1] != '#') && !mustContainSet.contains(raw, at, len)) {
+                    return true;
+                }
             }
         }
         return false;
+    }
+
+    private boolean tagNeedsParse(byte[] raw, String file, int slash2) {
+        JarEntries.ByteNameSet targetSet = null;
+        if (optionalTags && target != null) {
+            int folderStart = slash2 + 6;
+            int slash3 = file.indexOf('/', folderStart);
+            if (slash3 > folderStart) {
+                String folder = file.substring(folderStart, slash3);
+                targetSet = targetIdBytes.get("minecraft:" + folder);
+                if (targetSet == null && folder.endsWith("s")) {
+                    targetSet = targetIdBytes.get("minecraft:" + folder.substring(0, folder.length() - 1));
+                }
+            }
+        }
+        if (renameIds.empty && targetSet == null) {
+            return false;
+        }
+        return scanMinecraftIds(raw, renameIds, targetSet);
+    }
+
+    private static boolean hasInterestingMinecraftId(byte[] raw, JarEntries.ByteNameSet interesting) {
+        return scanMinecraftIds(raw, interesting, null);
     }
 
     private FileResult processDataFile(String file, byte[] raw) {

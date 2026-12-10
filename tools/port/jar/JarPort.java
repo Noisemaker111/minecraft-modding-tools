@@ -469,7 +469,8 @@ public final class JarPort {
         this.descCache = template.descCache;
         this.oldDescCache = template.oldDescCache;
         this.overrides.suppliers = template.overrides.suppliers;
-        this.retype.shared = template.retype;
+        this.retype.shared = template.retype.shared != null ? template.retype.shared : template.retype;
+        this.routesDropped = template.routesDropped;
         this.links.declaringBy = template.links.declaringBy;
         this.links.declaringOwnBy = template.links.declaringOwnBy;
         this.links.libraryIn = template.links.libraryIn;
@@ -2108,7 +2109,7 @@ public final class JarPort {
     /** Already-unpacked jar: remaps active entries only when Fabric intermediary is detected. */
     JarEntries.Unpacked read(JarEntries.Unpacked raw, boolean isIntermediary, String name) throws IOException {
         if (isIntermediary && loader.equals("fabric") && compareVersions(a.version, UNOBFUSCATED) < 0) {
-            return loaderNames.fabricIn().jarUnpacked(raw, new ModNames.Counts());
+            return loaderNames.fabricIn().jarUnpacked(raw, new ModNames.Counts(), pool);
         }
         return raw;
     }
@@ -2116,7 +2117,7 @@ public final class JarPort {
     /** The step before's port of a jar as this step reads it. */
     JarEntries.Unpacked read(JarEntries.Unpacked jar, String name) throws IOException {
         if (loader.equals("fabric") && compareVersions(a.version, UNOBFUSCATED) < 0 && LoaderNames.intermediary(jar.files())) {
-            return loaderNames.fabricIn().jarUnpacked(jar, new ModNames.Counts());
+            return loaderNames.fabricIn().jarUnpacked(jar, new ModNames.Counts(), pool);
         }
         return jar;
     }
@@ -2614,17 +2615,14 @@ public final class JarPort {
             Map<String, byte[]> standinsBeforeNested = carryOut != null ? new HashMap<>(olderJava.treeStandins) : null;
             Map<String, GameDiff.Library> libsBeforeNested = carryOut != null ? new HashMap<>(libraries.used) : null;
             Set<String> loadedByItself = JarEntries.selfLoaded(entries, JarEntries.listed(entries));
+            List<Map.Entry<String, byte[]>> nestedJobs = new ArrayList<>();
+            List<Boolean> nestedIntermediary = new ArrayList<>();
             for (var e : entries.entrySet()) {
                 String n = e.getKey();
                 boolean own = loadedByItself.contains(n);
                 if (own && !loader.equals("fabric") && compareVersions(a.version, UNOBFUSCATED) < 0 && LoaderNames.intermediary(e.getValue())) {
-                    // Written in Fabric's intermediary names in a mod for a loader that runs Mojang's: its own code renames it at
-                    // start. Read in Mojang's names, ported, and handed back in the new release's intermediary.
-                    byte[] read = loaderNames.fabricIn().jar(e.getValue(), new ModNames.Counts());
-                    byte[] ported = port(read, name + "!" + n.substring(n.lastIndexOf('/') + 1), results, grants);
-                    ModNames.Back back = compareVersions(b.version, UNOBFUSCATED) < 0 ? loaderNames.handBack() : null;
-                    portedNested.put(n, back == null ? ported : back.jar(ported, ModNames.Back.methodNames(e.getValue())));
-                    mod.change("jar in Fabric's intermediary names its own code renames at start, ported through Mojang's");
+                    nestedJobs.add(e);
+                    nestedIntermediary.add(true);
                     continue;
                 }
                 String foreignName = own ? JarEntries.notIn(e.getValue(), a.classes::containsKey) : null;
@@ -2634,7 +2632,62 @@ public final class JarPort {
                     portedNested.put(n, e.getValue());
                     mod.change("jar its own code renames at start left as it came: " + n + " names " + Exposure.dotted(foreignName) + ", which " + a.version + " lacks");
                 } else if ((nested.contains(n) || n.startsWith("META-INF/jarjar/") && n.endsWith(".jar")) && modMetadata.platformModule(e.getValue()) == null) {
-                    portedNested.put(n, port(e.getValue(), name + "!" + n.substring(n.lastIndexOf('/') + 1), results, grants));
+                    nestedJobs.add(e);
+                    nestedIntermediary.add(false);
+                }
+            }
+            if (pool != null && nestedJobs.size() >= 2) {
+                int nj = nestedJobs.size();
+                byte[][] jobOut = new byte[nj][];
+                @SuppressWarnings("unchecked") List<Map<String, Object>>[] jobResults = new List[nj];
+                JarPort[] jobChildren = new JarPort[nj];
+                Set<String> sharedGrants = grants == null ? Set.of() : Set.copyOf(grants);
+                JarEntries.runTasks(pool, nj, idx -> {
+                    String n = nestedJobs.get(idx).getKey();
+                    byte[] rawNested = nestedJobs.get(idx).getValue();
+                    boolean interJob = nestedIntermediary.get(idx);
+                    JarPort child = new JarPort(this);
+                    child.tree = this.tree;
+                    List<Map<String, Object>> localRes = new ArrayList<>();
+                    String nestedName = name + "!" + n.substring(n.lastIndexOf('/') + 1);
+                    if (interJob) {
+                        byte[] read = child.loaderNames.fabricIn().jar(rawNested, new ModNames.Counts(), pool);
+                        byte[] ported = child.port(read, nestedName, localRes, sharedGrants);
+                        ModNames.Back back = compareVersions(b.version, UNOBFUSCATED) < 0 ? child.loaderNames.handBack() : null;
+                        jobOut[idx] = back == null ? ported : back.jar(ported, ModNames.Back.methodNames(rawNested, back.interestingOrigNames()));
+                    } else {
+                        jobOut[idx] = child.port(rawNested, nestedName, localRes, sharedGrants);
+                    }
+                    jobResults[idx] = localRes;
+                    jobChildren[idx] = child;
+                });
+                for (int i = 0; i < nj; i++) {
+                    String n = nestedJobs.get(i).getKey();
+                    portedNested.put(n, jobOut[i]);
+                    if (nestedIntermediary.get(i)) {
+                        mod.change("jar in Fabric's intermediary names its own code renames at start, ported through Mojang's");
+                    }
+                    results.addAll(jobResults[i]);
+                    JarPort child = jobChildren[i];
+                    standIn.usedComponents.addAll(child.standIn.usedComponents);
+                    olderJava.treeStandins.putAll(child.olderJava.treeStandins);
+                    libraries.used.putAll(child.libraries.used);
+                    verifier.unfit.addAll(child.verifier.unfit);
+                }
+            } else {
+                for (int i = 0; i < nestedJobs.size(); i++) {
+                    String n = nestedJobs.get(i).getKey();
+                    byte[] rawNested = nestedJobs.get(i).getValue();
+                    String nestedName = name + "!" + n.substring(n.lastIndexOf('/') + 1);
+                    if (nestedIntermediary.get(i)) {
+                        byte[] read = loaderNames.fabricIn().jar(rawNested, new ModNames.Counts(), pool);
+                        byte[] ported = port(read, nestedName, results, grants);
+                        ModNames.Back back = compareVersions(b.version, UNOBFUSCATED) < 0 ? loaderNames.handBack() : null;
+                        portedNested.put(n, back == null ? ported : back.jar(ported, ModNames.Back.methodNames(rawNested, back.interestingOrigNames())));
+                        mod.change("jar in Fabric's intermediary names its own code renames at start, ported through Mojang's");
+                    } else {
+                        portedNested.put(n, port(rawNested, nestedName, results, grants));
+                    }
                 }
             }
             if (carryOut != null) {
@@ -4295,7 +4348,7 @@ public final class JarPort {
     String dataOrigin; // the release the mod's data was written for when not origin (--data-from)
     DataIds.Step dataStep; // the data pass of this step: made on first use; tests set it
     volatile boolean newCodeTried, oldCodeTried;
-    final Object codeLock = new Object();
+    final Object codeLockA = new Object(), codeLockB = new Object();
 
     GameCode code(GameDiff.Snap s) {
         boolean wantNew = s == b;
@@ -4305,9 +4358,9 @@ public final class JarPort {
         if (cached != null || tried) {
             return cached;
         }
-        synchronized (codeLock) {
-            if (wantNew) {
-                if (newCode == null && !newCodeTried && (oldCode == null || oldCodeTried)) {
+        if (wantNew) {
+            synchronized (codeLockB) {
+                if (newCode == null && !newCodeTried) {
                     try {
                         newCode = GameCode.of(b.version);
                     } catch (Exception unreadable) {
@@ -4317,7 +4370,9 @@ public final class JarPort {
                 }
                 return newCode;
             }
-            if (oldCode == null && !oldCodeTried && (newCode == null || newCodeTried)) {
+        }
+        synchronized (codeLockA) {
+            if (oldCode == null && !oldCodeTried) {
                 try {
                     oldCode = GameCode.of(a.version);
                 } catch (Exception unreadable) {
