@@ -78,6 +78,20 @@ test("other code the jar carries runs every check of the jar and every suite", (
   expect(selfTestFromSource(["tools/cli/StartCheck.java"], plan)).toBe(false);
 });
 
+test("any stand-in edit runs jar-port without triggering jar-wide Gradle/package checks", () => {
+  const unnamed = "knowledge/standins/1.21.1-1.21.2/net/minecraft/client/gui/GuiGraphics.java";
+  const plan = affected([unnamed], names);
+  expect([...plan.checks]).toEqual(["jar-port"]);
+  expect(plan.jarTests).toBe("all");
+  expect(plan.checks.has("fast")).toBe(false);
+  expect(plan.checks.has("self-test")).toBe(false);
+  expect(selfTestFromSource([unnamed], plan)).toBe(true);
+  // Stand-in + fixes.json still runs self-test from source (no mmt.jar rebuild).
+  const both = affected([unnamed, "knowledge/fixes.json"], names);
+  expect(both.checks.has("jar-port") && both.checks.has("self-test")).toBe(true);
+  expect(selfTestFromSource([unnamed, "knowledge/fixes.json"], both)).toBe(true);
+});
+
 test("a change to how checks are picked or run runs every check", () => {
   for (const runner of RUNNER) {
     const plan = affected([runner], names);
@@ -122,61 +136,66 @@ test("self-test's suites are read from Installation.java", () => {
   expect(suites().size).toBeGreaterThan(20);
 });
 
-test("a base that is not here gives no list (every check runs); one that is, the files changed since it", () => {
+test.concurrent("a base that is not here gives no list (every check runs); one that is, the files changed since it", async () => {
   expect(changedFiles("0".repeat(40))).toBeNull();
   const repo = mkdtempSync(join(tmpdir(), "run-tests-"));
-  const git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: repo, stdout: "pipe" }).stdout.toString().trim();
+  const git = async (...a: string[]) => {
+    const proc = Bun.spawn(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { cwd: repo, stdout: "pipe", stderr: "pipe" });
+    const [out] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    return out.trim();
+  };
   try {
-    git("init", "-q");
-    git("config", "user.email", "t@t");
-    git("config", "user.name", "t");
+    await git("init", "-q");
     writeFileSync(join(repo, "a.txt"), "a");
-    git("add", ".");
-    git("commit", "-qm", "base");
-    const base = git("rev-parse", "HEAD");
+    await git("add", ".");
+    await git("commit", "-qm", "base");
+    const base = await git("rev-parse", "HEAD");
     mkdirSync(join(repo, "tools"));
     writeFileSync(join(repo, "tools", "B.java"), "class B {}");
-    git("add", ".");
-    git("commit", "-qm", "change");
+    await git("add", ".");
+    await git("commit", "-qm", "change");
     writeFileSync(join(repo, "c.md"), "c");
     expect(changedFiles(base, repo)).toEqual(["c.md", "tools/B.java"]);
     // A move names both paths: a check that still reads the old one runs, and finds it gone.
-    const moved = git("rev-parse", "HEAD");
+    const moved = await git("rev-parse", "HEAD");
     mkdirSync(join(repo, "bench"));
-    git("mv", "tools/B.java", "bench/B.java");
-    git("commit", "-qm", "move");
+    await git("mv", "tools/B.java", "bench/B.java");
+    await git("commit", "-qm", "move");
     expect(changedFiles(moved, repo)).toEqual(["bench/B.java", "c.md", "tools/B.java"]);
   } finally {
     rmSync(repo, { recursive: true, force: true, maxRetries: 5 });
   }
 }, 30_000);
 
-test("a shallow clone without origin/main selects the checks for the local commit and working-tree edits", () => {
+test.concurrent("a shallow clone without origin/main selects the checks for the local commit and working-tree edits", async () => {
   const dir = mkdtempSync(join(tmpdir(), "run-tests-shallow-"));
   const source = join(dir, "source");
-  const git = (cwd: string, ...a: string[]) => {
-    const result = Bun.spawnSync(["git", ...a], { cwd, stdout: "pipe", stderr: "pipe" });
-    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-    return result.stdout.toString().trim();
+  const gitAsync = async (cwd: string, ...a: string[]) => {
+    const proc = Bun.spawn(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { cwd, stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    if (code !== 0) throw new Error(err);
+    return out.trim();
   };
   const edited = "bench/test_record.py";
   try {
-    git(dir, "init", "-q", "-b", "main", source);
-    git(source, "config", "user.email", "t@t");
-    git(source, "config", "user.name", "t");
+    await gitAsync(dir, "init", "-q", "-b", "main", source);
     mkdirSync(join(source, "bench"));
     writeFileSync(join(source, edited), "# baseline\n");
-    git(source, "add", ".");
-    git(source, "commit", "-qm", "baseline");
-    git(source, "switch", "-qc", "proof");
+    await gitAsync(source, "add", ".");
+    await gitAsync(source, "commit", "-qm", "baseline");
+    await gitAsync(source, "switch", "-qc", "proof");
     writeFileSync(join(source, edited), "# committed edit\n");
-    git(source, "commit", "-qam", "edit one test");
+    await gitAsync(source, "commit", "-qam", "edit one test");
 
-    const clone = (depth: number) => {
+    const cloneShallow = async (depth: number) => {
       const target = join(dir, "depth-" + depth);
-      git(dir, "clone", "-q", "--no-local", "--depth", String(depth), "--branch", "proof", source, target);
-      expect(git(target, "rev-parse", "--is-shallow-repository")).toBe("true");
-      expect(git(target, "branch", "-r", "--list", "origin/main")).toBe("");
+      await gitAsync(dir, "clone", "-q", "--no-local", "--depth", String(depth), "--branch", "proof", source, target);
+      const [shallow, originMain] = await Promise.all([
+        gitAsync(target, "rev-parse", "--is-shallow-repository"),
+        gitAsync(target, "branch", "-r", "--list", "origin/main"),
+      ]);
+      expect(shallow).toBe("true");
+      expect(originMain).toBe("");
       return target;
     };
     const verify = (root: string) => {
@@ -187,14 +206,17 @@ test("a shallow clone without origin/main selects the checks for the local commi
       expect(set(plan.python)).toEqual([edited]);
     };
     const full = join(dir, "full");
-    git(dir, "clone", "-q", "--no-local", "--branch", "proof", source, full);
+    const [, depth2, headOnly] = await Promise.all([
+      gitAsync(dir, "clone", "-q", "--no-local", "--branch", "proof", source, full),
+      cloneShallow(2),
+      cloneShallow(1),
+    ]);
     verify(full);
-    verify(clone(2));
-    const headOnly = clone(1);
+    verify(depth2);
     expect(changedFiles(undefined, headOnly)).toBeNull();
     writeFileSync(join(headOnly, edited), "# unstaged edit\n");
     verify(headOnly);
-    git(headOnly, "add", edited);
+    await gitAsync(headOnly, "add", edited);
     verify(headOnly);
     writeFileSync(join(headOnly, "untracked space é.md"), "# untracked\n");
     expect(changedFiles(undefined, headOnly)).toEqual([edited, "untracked space é.md"]);
@@ -224,7 +246,7 @@ test("a run with many checks never has more commands running than it has slots, 
   const dir = mkdtempSync(join(tmpdir(), "run-tests-slots-"));
   // Each command records when it was running, from inside the process, so a span is never wider than its slot.
   const command = (id: string) => ({ argv: [process.execPath, "-e",
-    `const s = Date.now(); await Bun.sleep(60); require("fs").writeFileSync(${JSON.stringify(join(dir, id))}, s + " " + Date.now());`] });
+    `const s = Date.now(); await Bun.sleep(35); require("fs").writeFileSync(${JSON.stringify(join(dir, id))}, s + " " + Date.now());`] });
   const fake = Array.from({ length: 12 }, (_, i) => `slots-demo-${i}`);
   for (const [i, n] of fake.entries()) {
     const steps = i === 0 ? [{ together: Array.from({ length: 8 }, (_, j) => command(`together-${j}`)) }] : [command(`${n}-a`), command(`${n}-b`)];
@@ -312,7 +334,7 @@ function scratch(name: string, text: string): { dir: string; file: string } {
   return { dir, file };
 }
 
-test("a failed Bun check names its thrown error first, above the raw output", async () => {
+test.concurrent("a failed Bun check names its thrown error first, above the raw output", async () => {
   const { dir, file } = scratch("fails.ts", `console.log(${JSON.stringify(noise(400))});\nthrow new Error("widget count was 3, wanted 4");\n`);
   try {
     const f = await failed([process.execPath, file]);
@@ -325,7 +347,7 @@ test("a failed Bun check names its thrown error first, above the raw output", as
   }
 }, 30_000);
 
-test("a failed Python test names its exception and its own frame, not the noise before it", async () => {
+test.concurrent("a failed Python test names its exception and its own frame, not the noise before it", async () => {
   const script = `print(${JSON.stringify(noise(200))})\ndef check_total():\n    raise AssertionError("total was 7, wanted 9")\ncheck_total()\n`;
   const { dir, file } = scratch("test_total.py", script);
   try {
@@ -338,7 +360,7 @@ test("a failed Python test names its exception and its own frame, not the noise 
   }
 }, 30_000);
 
-test("a failed Java run names the last Caused by, the root, not the wrapper above it", async () => {
+test.concurrent("a failed Java run names the last Caused by, the root, not the wrapper above it", async () => {
   const source = "public class Boom { public static void main(String[] a) {\n" +
     `  for (int i = 0; i < 100; i++) System.out.println("step " + i + " of the build went fine");\n` +
     "  try { throw new IllegalStateException(\"registry froze before item 12\"); }\n" +
@@ -355,7 +377,7 @@ test("a failed Java run names the last Caused by, the root, not the wrapper abov
   }
 }, 30_000);
 
-test("a failure why finds no error in, or a why that cannot run, shows the raw output alone", async () => {
+test.concurrent("a failure why finds no error in, or a why that cannot run, shows the raw output alone", async () => {
   const quiet = [process.execPath, "-e", `console.log("all good so far"); process.exit(3)`];
   const none = await failed(quiet);
   expect(none.block).not.toContain("root cause");
