@@ -331,6 +331,57 @@ final class JarEntries {
         }
     }
 
+    /** A jar of these files, in this order, each folder listed before its files, every time 0 (the same files write the same jar). */
+    static byte[] zip(Map<String, byte[]> files) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (ZipOutputStream out = new ZipOutputStream(buffer)) {
+            Set<String> written = new HashSet<>();
+            for (var e : files.entrySet()) {
+                folders(out, written, e.getKey(), Map.of());
+                ZipEntry entry = new ZipEntry(e.getKey());
+                entry.setTime(0L);
+                out.putNextEntry(entry);
+                out.write(e.getValue());
+                out.closeEntry();
+            }
+        }
+        return buffer.toByteArray();
+    }
+
+    /**
+     * Lists a jar nested at path in the outermost jar's metadata, as the loader's jar-in-jar reads it: fabric.mod.json's
+     * "jars" on Fabric; on NeoForge META-INF/jarjar/metadata.json with the library's group, artifact and version, the
+     * range from that version up, so the loader keeps one copy however many mods nest it.
+     */
+    static void listNested(Map<String, byte[]> entries, boolean fabric, String path, String group, String artifact, String version) {
+        if (fabric) {
+            Map<String, Object> meta = Json.object(Json.parse(new String(entries.get("fabric.mod.json"), StandardCharsets.UTF_8)));
+            List<Object> jars = new ArrayList<>(meta.get("jars") instanceof List<?> l ? l : List.of());
+            jars.add(new LinkedHashMap<>(Map.of("file", path)));
+            meta.put("jars", jars);
+            entries.put("fabric.mod.json", Json.write(meta).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        byte[] list = entries.get("META-INF/jarjar/metadata.json");
+        Map<String, Object> meta = list == null ? new LinkedHashMap<>() : Json.object(Json.parse(new String(list, StandardCharsets.UTF_8)));
+        List<Object> jars = new ArrayList<>(meta.get("jars") instanceof List<?> l ? l : List.of());
+        Map<String, Object> jar = new LinkedHashMap<>();
+        // Keys put one by one: Map.of's order changes from one JVM to the next, and the same port must write the same jar.
+        Map<String, Object> identifier = new LinkedHashMap<>();
+        identifier.put("group", group);
+        identifier.put("artifact", artifact);
+        Map<String, Object> range = new LinkedHashMap<>();
+        range.put("range", "[" + version + ",)");
+        range.put("artifactVersion", version);
+        jar.put("identifier", identifier);
+        jar.put("version", range);
+        jar.put("path", path);
+        jar.put("isObfuscated", false);
+        jars.add(jar);
+        meta.put("jars", jars);
+        entries.put("META-INF/jarjar/metadata.json", Json.write(meta).getBytes(StandardCharsets.UTF_8));
+    }
+
     /** An entry name that an unzip would write outside its folder: absolute, a drive, a backslash or a ".." part. */
     static boolean unsafe(String entry) {
         return entry.startsWith("/") || entry.contains("\\") || entry.matches("^[A-Za-z]:.*") || Arrays.asList(entry.split("/")).contains("..");
