@@ -242,6 +242,7 @@ final class GameDriver implements MapChain.Loader {
     }
 
     List<byte[]> prevPlatform;
+    List<GameDiff.Library> prevLibraries = List.of();
 
     @Override
     public VersionMap.Table load(String version) throws Exception {
@@ -249,16 +250,19 @@ final class GameDriver implements MapChain.Loader {
         String lv = null;
         if (loader != null && (pinned == null || "fabric".equals(loader))) {
             // The loader as a mod runs on it, the classes the link check reads (Exposure.snap): NeoForge's universal jar
-            // with FML and its other net.neoforged libraries, or Fabric Loader with Fabric API's modules, in Mojang
-            // names. Its own code uses its own API, so a change to it is learned like the game's.
+            // with FML and its other net.neoforged libraries, plus NightConfig, or Fabric Loader with Fabric API's modules,
+            // in Mojang names. Its own code uses its own API, so a change to it is learned like the game's.
             Exposure.Platform p = Exposure.platform(loader, version);
             List<byte[]> classes = p.classes();
+            List<GameDiff.Library> extraLibraries = p.libraries();
             if (!classes.isEmpty()) {
                 prevPlatform = classes;
+                prevLibraries = extraLibraries;
                 prevLoaderVersion = p.version();
                 loaderUsed.put(version, p.read() == null ? loader : p.read());
             } else if (prevPlatform != null) {
                 classes = prevPlatform;
+                extraLibraries = prevLibraries;
                 loaderNotes.add(version + ": no " + loader + " release; carried " + prevLoaderVersion);
                 loaderUsed.put(version, null);
             } else {
@@ -268,7 +272,7 @@ final class GameDriver implements MapChain.Loader {
             // The release that ended the last chain of this process starts this one (a long port's steps): read once.
             GameDiff.Snap last = LAST.get();
             GameDiff.Snap s = last != null && last.version.equals(version) && Objects.equals(last.loaderVersion, p.version()) && LAST_LOADER.get().equals(loader)
-                ? last : GameDiff.load(version, classes, p.version());
+                ? last : GameDiff.load(version, classes, p.version(), extraLibraries);
             LAST.set(s);
             LAST_LOADER.set(loader);
             return next(s, null, p.version());
