@@ -659,8 +659,10 @@ final class StartCheck {
         noOwnWindow(owner, instance);
         List<String> options = new ArrayList<>(jvm(owner, context, agent, asked, instance));
         options.remove(0);
-        // The assets folder is only named: the game reads it once it has a window.
-        return PackClient.command(install, context.cache().resolve("assets"), pack.minecraft(), context.java().java(), instance, options);
+        // The assets folder is only named: the game reads it once it has a window. Its option parser refuses a folder that
+        // is not there (joptsimple: Directory does not exist), as on a machine no client pack-check has downloaded them on.
+        Path assets = Files.createDirectories(context.cache().resolve("assets"));
+        return PackClient.command(install, assets, pack.minecraft(), context.java().java(), instance, options);
     }
 
     // ------------------------------------------------------------------ one launch
