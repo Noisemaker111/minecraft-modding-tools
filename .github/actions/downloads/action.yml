@@ -12,18 +12,13 @@ inputs:
 runs:
   using: composite
   steps:
-    # GitHub Actions cache keys refuse commas (e.g. a multi-target matrix value FROM:TO1,TO2).
-    - id: key
-      shell: bash
-      env:
-        JOB: ${{ inputs.job }}
-      run: echo "job=${JOB//,/+}" >> "$GITHUB_OUTPUT"
+    # Callers pass a comma-free job key (checked before any job starts by bench/smallest-first.ts).
     - if: inputs.mode == 'restore'
       uses: actions/cache/restore@v4
       with:
         path: ~/.mmt/downloads.txt
-        key: downloads-${{ steps.key.outputs.job }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: downloads-${{ steps.key.outputs.job }}-
+        key: downloads-${{ inputs.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: downloads-${{ inputs.job }}-
     - shell: bash
       run: |
         [ -d "$RUNNER_TEMP/kept-downloads/node_modules/@actions/cache" ] \
@@ -40,4 +35,4 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: ~/.mmt/downloads.txt
-        key: downloads-${{ steps.key.outputs.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: downloads-${{ inputs.job }}-${{ github.run_id }}-${{ github.run_attempt }}

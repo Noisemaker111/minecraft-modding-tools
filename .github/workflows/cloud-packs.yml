@@ -36,46 +36,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      packs: ${{ steps.plan.outputs.packs }}
+      first: ${{ steps.plan.outputs.first }}
+      rest: ${{ steps.plan.outputs.rest }}
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
       - id: plan
         env:
           PACKS: ${{ inputs.packs }}
           CORPUS: ${{ inputs.corpus }}
-        run: |
-          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, os
-          # Biggest pack first: with at most 12 jobs at once, All the Mods 10 must not wait behind the small ones.
-          corpus = json.load(open(os.environ["CORPUS"], encoding="utf-8"))["packs"]
-          packs = [p["id"] for p in sorted(corpus, key=lambda p: -p.get("bytes", 0))]
-          wanted = [x.strip() for x in os.environ["PACKS"].split(",") if x.strip()]
-          if wanted != ["all"]:
-              unknown = [x for x in wanted if x not in packs]
-              if unknown:
-                  raise SystemExit(f"No pack {unknown} in {os.environ['CORPUS']}; it has {packs}")
-              packs = wanted
-          print("packs=" + json.dumps(packs))
-          EOF
+        run: bun bench/smallest-first.ts packs "$PACKS" "$CORPUS"
   pack:
-    needs: plan
+    # The plan's other packs, once pack-first (the same steps on its smallest) passed: bench/smallest-first.ts.
+    needs: [plan, pack-first]
+    if: needs.plan.outputs.rest != '[]'
     name: ${{ matrix.pack }}
     strategy:
       fail-fast: false
       max-parallel: 12
       matrix:
-        pack: ${{ fromJSON(needs.plan.outputs.packs) }}
+        pack: ${{ fromJSON(needs.plan.outputs.rest) }}
     runs-on: ubuntu-latest
     # All the Mods 10 took 40 min with --fix on a 24-thread PC (coverage/sweeps/pack.json: 22 min for one start); a
     # 4-core runner is slower. pack_sweep.py's own limit stops pack-check 10 minutes before the job's.
     timeout-minutes: 150
-    env:
+    env: &pack-env
       PACK: ${{ matrix.pack }}
       CORPUS: ${{ inputs.corpus }}
       LABEL: ${{ inputs.label }}
       FOCUS: ${{ inputs.focus }}
       FIX: ${{ inputs.fix && '--fix' || '' }}
-    steps:
+    steps: &pack-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
@@ -112,9 +103,19 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
+  pack-first:
+    needs: plan
+    name: ${{ matrix.pack }} (first)
+    strategy:
+      matrix:
+        pack: ${{ fromJSON(needs.plan.outputs.first) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env: *pack-env
+    steps: *pack-steps
   summary:
-    needs: pack
-    if: always() && needs.pack.result != 'skipped'
+    needs: [pack-first, pack]
+    if: always() && needs.pack-first.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
