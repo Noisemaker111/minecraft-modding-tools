@@ -7,7 +7,7 @@ name: Desktop app
 on:
   push:
     branches: [main]
-    paths: ['app/Cargo.lock', 'app/Cargo.toml', 'app/rust-toolchain.toml']
+    paths: ['app/**', '.github/workflows/app.yml']
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
     paths: ['app/**', '.github/workflows/app.yml']

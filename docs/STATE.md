@@ -4,24 +4,23 @@ The Project Lead's ground truth across compactions: where the project stands and
 stops being true; what a change did belongs in its PR, how something works next to its code. Numbers here are dated
 and point at the record that holds them, so a reader re-reads the record instead of trusting the copy.
 
-Last checked: 2026-12-09 6:52 PM EST, main at `a5a2d025` (#255–#258 all merged green; PR #259 landing `AGENTS.md` rule migration + state board).
+Last checked: 2026-12-09 9:07 PM EST, main at `44f9b855` + direct trunk-based commits enabled.
 
 ## Active board (2026-12-09)
 
-- **Landed on `main` (`#255`–`#258`):** OS event waits (`bench/events.py`) and live timed `exposure.py jars` (#255); honest roadmap state (19 stale `doing` -> 0), live `measures.json` receipts, and 22 hot-file `repo-map` comments (#256); fast per-file Bun test runner `bench/run-tests.ts` (rule edit `104 s -> 4.5 s`), 52 `jar-port` tests in 1 single JVM (`TestMains.java`), `port-check.yml` off PR pushes, and stale PR/coordinator/PC-ban rituals lifted from `AGENTS.md` (#257); `mmt why` error extractor (`tools/cli/Why.java`) and self-diagnosing Bun `tools/cloud-run.ts` retiring the old Python cloud runner (#258).
+- **Landed today on `main`:** #259 (4th Wall MMT rules migrated into `AGENTS.md`), #260 (`mmt why` root-cause output in `bench/run-tests.ts` + VPS JDK PATH fallback + `!tools/cli/Why.java` in `integration.yml`), #226 (`t3/maven-artifact-cache`), #261 (retired `install-mmt.ps1`, `mmt.ps1`, `Lab*.java`, -7,629 lines), #262 (salvaged Mixin signature retargeting + cascade call templates, -132 broken refs, 0 regressions), #263 (bounded `run-tests.ts` concurrency cutting 4-core `self-test` ~2x, `Why.java` Windows `--jq` fix, `PackageAcceptanceTest` temp-dir isolation), #264 (forward `copyOlder` in `NewerCode.java`, -275 broken refs across 105 mods, 0 regressions). Closed superseded #218 and deleted all 15 superseded local branches + 4 stale worktrees.
 - **In progress now:**
-  1. PR #259 (`lead/state-handoff`): migrated MMT rules from `~/4thwall/docs/skill-migrations.md` into `AGENTS.md` + updated `docs/STATE.md` (ready for CI & merge).
-  2. Tooling loop sub-thread: wire `mmt why` root-cause extraction into `bench/run-tests.ts` failure output (and narrow `integration.yml` triggers if unrelated CLI files like `Why.java` shouldn't fire `plugins`/`server-check`; normal `integration.yml` runs measured 3.5–4.7 min on #256–#258, not 10–15 min).
+  1. PR #227 (`t3/smallest-first`, Bun+TS canary workflows, live 2-slice cloud proof `48439598337` passed): final CI run after rebasing onto bounded `run-tests.ts` (last queued PR before direct-commit workflow).
+  2. `lead/salvage-fabric-1192-backport` (`rescue/c4373fe3`: `CarriedLibraries.java` + `Constructors.java` + 1.19.2 backport) — will land directly on `main` once proven.
+  3. `lead/fabric-1204-1205-standins` (pruning 26 hand stand-ins on top of `forward copyOlder`) — will land directly on `main` once proven.
 - **Next unblocked:**
-  - Migrate remaining Python runners (`bench/exposure.py` / helpers) to Bun + TypeScript.
-  - Porting next push (per generator audit below): ~1 week on highest-ROI deterministic eliminations (forward `copyOlder` in `NewerCode.java`, `S1` learner gaps, `B1`–`B3` bridge mirrors/layers), then top mod-unblocking semantic redesigns (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`).
-- **Waiting on Jon (one-way doors):**
-  - Lost PR #105 (`atm9-performance`): salvage onto `main` vs discard.
-  - Deletions: 14 superseded local branches/worktrees.
-  - Nov 23 draft PRs: close `#218` (superseded); rebase & finish vs close `#226` (maven artifact cache) and `#227` (smallest-first cloud runs).
-  - 5 real unmerged local porting branches (`rescue/5c31395a`, `rescue/c4373fe3`, `rescue/b550e532`, `t3/fabric-1204-1205-standins`, `t3/neoforge-backport-1204`): salvage first vs after the new porting push.
+  - Salvage `t3/neoforge-backport-1204` (`Overrides.java` + `StandinClasses.java` + 1.20.4 backport), then top mod-unblocking semantic redesigns (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`) + `B1`–`B3` bridge mirrors/layers + migrating `bench/exposure.py` to Bun + TS.
+- **Parked for Jon's scope check:**
+  - `atm9-performance` (PR #105: Goal 5 `pack-run --players N`, `MmtCrowd`, Forge 1.20.1 SRG agent, per-mod lag attribution, 3 ATM9 perf runs) — kept untouched aside until Jon reviews whether it fits scope.
 
-## Decisions (2026-12-08)
+## Decisions (2026-12-08–09)
+
+- **Trunk-based direct commits to `main` (2026-12-09):** Jon's call — MMT had way too many PRs (264 PRs, 7 in one hour) because GitHub ruleset `27330521` blocked direct admin pushes and `portable.yml` only ran on PRs. Learned from `ghostty-org/ghostty` (78% direct commits on `main`, post-push CI) and Jon's own repos (`4thwall`, `ark-render`, `robrun-offline`, `voltage`): ruleset `27330521` now allows Repo Admin bypass (keeping `deletion`, `non_fast_forward`, and PR required checks), and `portable.yml`/`integration.yml`/`app.yml` verify every push to `main` (`--base github.event.before` / path-filtered). Sub-threads prove work in worktrees; Lead lands verified commits straight onto `main`. PRs only for outside contributors or large reviewable changes.
 
 - **Bun + TypeScript for repo runners:** Jon's call — no new `.py` glue for test/bench/cloud runners; replace existing `.py` runners (`bench/run-tests.ts` replaced `run_tests.py` in #257, `tools/cloud-run.ts` replaces `cloud-run.py`, next: `exposure.py`, etc.) and retire each `.py` runner once its Bun replacement is proven.
 - **Stand-ins & bridges generator coverage (measured 2026-12-08 across all 2,545 Java files, 98.1% spot-check accuracy):** 1,328 of 1,978 bridge files (67.1%) are already generated (`bench/bridge_generate.py`, `bench/bridge_tags.py`). Of the 1,217 actually hand-written files (567 stand-ins + 650 hand bridges), **39.3% (478/1,217)** can be deterministically generated (40.2% of MC/loader hop stand-ins via forward `copyOlder` + learner extensions; 42.3% of hand bridges via loader API mirrors, marker mixins, and canonical version layers), while **54.4% (662 hand files, 63.5% of hand LOC)** — driving **~65% of blocked mods** on every major update — require semantic redesign answers (`VertexConsumer`/`BufferBuilder`, `EntityRenderState`, `RenderSystem`/`RenderPipeline`, cross-loader glue). Do not spend a month on a generic stand-in generator expecting it to break the 45-mod plateau; take ~1 week for the high-ROI deterministic eliminations and put the main porting push into top mod-unblocking semantic redesigns.

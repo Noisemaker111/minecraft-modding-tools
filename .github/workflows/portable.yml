@@ -1,34 +1,15 @@
 name: CI
-# The checks every pull request must pass (both are required on main): bun bench/run-tests.ts on Linux and on Windows.
-# The list of checks lives in bench/run-tests.ts, not here. Server, plugin and Stonecutter checks are in integration.yml; heavy jobs (pack sweep, port
-# board, perf A/B) are dispatched from cloud-*.yml with tools/cloud-run. No macOS: the code is not macOS-specific and
-# its JFR sampling flaked (29 of 69 runs).
+# Checks every push to main (direct trunk-based commits) and every ready pull request: bun bench/run-tests.ts on Linux
+# and Windows. The list of checks lives in bench/run-tests.ts, not here. Server, plugin and Stonecutter checks are in
+# integration.yml; heavy jobs (pack sweep, port board, perf A/B) are dispatched from cloud-*.yml with tools/cloud-run.
+# No macOS: the code is not macOS-specific and its JFR sampling flaked (29 of 69 runs).
 #
-# Each job runs the checks the pull request's changes can affect, file by file (bun bench/run-tests.ts --base HEAD^1: a
-# test file runs itself, a data file the tests that name it, the porter its tests, other code the jar carries every jar
-# check, a doc nothing), and every check when run by hand. A draft's pushes start no job (the agent proves each commit on
-# its own machine with bun bench/run-tests.ts, which picks the same way); marking it ready starts both jobs, and a push
-# to a ready pull request starts them again. Each job's name is an expression, so that a draft's skipped job is never
-# listed as "linux" or "windows": GitHub counts a skipped job as passed, those two names are what main requires, and it
-# lists a skipped job under the expression's own text (seen on #225).
-#
-# Not on a merge to main: main takes only pull requests that are up to date with it, so the merged tree is the tree
-# these jobs just passed. In the 73 merges after that rule (2026-11-22) the rerun on main failed 4 times, each a
-# flaky test that passed on the next run, and found no break. Windows stays on the pull request: in the 60 pull requests to
-# 2026-11-23 it alone caught a real break in 2 of them before they merged (#209: two mmt at once could not both unpack
-# the package; a timer read as 2.0000000000000004 s), and no release has been cut since 2026-11-08 to catch one later.
-#
-# main runs it only to keep the caches: they are saved from main alone (a pull request's cache can be read by that pull
-# request only), so a push that changes a file of the cache key runs the jobs once and saves them. After changing the
-# cached paths below, or when a cache is gone, run it on main by hand (Actions > CI > Run workflow).
+# Each run checks only the files changed (push: --base github.event.before; pull_request: --base HEAD^1; workflow_dispatch:
+# --all). Draft pull requests skip CI (proven locally/VPS first), and their job name uses an expression so GitHub never
+# marks a skipped draft job as passed for required checks. Caches save from main when a cache key changes or is missing.
 on:
   push:
     branches: [main]
-    paths:
-      - 'fixtures/prism-lab/build.gradle'
-      - 'fixtures/prism-lab/settings.gradle'
-      - 'fixtures/prism-lab/gradle.properties'
-      - 'fixtures/prism-lab/gradle/wrapper/gradle-wrapper.properties'
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
   workflow_dispatch:
@@ -44,10 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      # The merge with main and its first parent, main: the checks run are the ones the pull request's changes can affect.
+      # Full history on push so --base github.event.before always resolves across multi-commit pushes.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -69,7 +50,7 @@ jobs:
           key: ci-${{ runner.os }}-${{ hashFiles('fixtures/prism-lab/build.gradle', 'fixtures/prism-lab/settings.gradle', 'fixtures/prism-lab/gradle.properties', 'fixtures/prism-lab/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: ci-${{ runner.os }}-
       - name: Offline checks
-        run: bun bench/run-tests.ts ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
+        run: bun bench/run-tests.ts ${{ github.event_name == 'pull_request' && '--base HEAD^1' || (github.event_name == 'push' && format('--base {0}', github.event.before) || '--all') }}
       - name: Stop Gradle before the cache save
         if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         run: pkill -f GradleDaemon || true
@@ -103,7 +84,7 @@ jobs:
         with:
           # A space in the path: the Windows launcher broke on it before.
           path: portable workspace
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -126,7 +107,7 @@ jobs:
           restore-keys: ci-${{ runner.os }}-
       - name: Offline checks
         working-directory: portable workspace
-        run: bun bench/run-tests.ts ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
+        run: bun bench/run-tests.ts ${{ github.event_name == 'pull_request' && '--base HEAD^1' || (github.event_name == 'push' && format('--base {0}', github.event.before) || '--all') }}
       - name: Stop Java so Windows can read its cache locks
         if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         shell: pwsh
