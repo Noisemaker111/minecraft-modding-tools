@@ -26,7 +26,9 @@ runs:
       shell: bash
       run: |
         sudo apt-get update -qq
-        sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 >/dev/null
+        # libgl1 and libegl1: a 26.x client loads OpenGL before it asks for a window, and with neither it ends at once
+        # ("There is no OpenGL context management API available", a new GCP Ubuntu 24.04 image); start-check names them.
+        sudo apt-get install -y -qq xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 >/dev/null
         Xvfb :99 -screen 0 1280x720x24 -nolisten tcp &
         echo "DISPLAY=:99" >> "$GITHUB_ENV"
         echo "LIBGL_ALWAYS_SOFTWARE=1" >> "$GITHUB_ENV"

@@ -68,18 +68,89 @@ final class StartCheck {
         /** Why the side has no answer for the jars still in it: a start that failed and named none of them, or a tool fault. */
         String undecided;
         boolean tool;
+        /** Set when nothing could be started on the side at all (Setup): the machine's or the install's fault, never a jar's. */
+        Map<String, Object> environment;
 
         Side(String name) {
             this.name = name;
         }
     }
 
-    /** One launch under the agent: its log, the agent's events and how it ended. */
-    record Launch(String log, List<Map<String, Object>> events, Path logFile, double seconds, long wall, boolean timedOut) {
+    /** One launch under the agent: its log, the agent's events and how it ended (exit: its exit code, null when it was stopped). */
+    record Launch(String log, List<Map<String, Object>> events, Path logFile, double seconds, long wall, boolean timedOut, Integer exit) {
+        Launch(String log, List<Map<String, Object>> events, Path logFile, double seconds, long wall, boolean timedOut) {
+            this(log, events, logFile, seconds, wall, timedOut, null);
+        }
+
         Map<String, Object> stop() {
             for (var event : events) if ("stop".equals(event.get("event"))) return event;
             return null;
         }
+
+        /** How the launch ended, in words: by its own exit code, or stopped for saying nothing. */
+        String ended(PackCheck owner) {
+            if (timedOut) return "it said nothing more for " + owner.options.get("timeout", "300") + " s and was stopped";
+            return exit == null ? "it was stopped" : "it ended with exit code " + exit;
+        }
+    }
+
+    /**
+     * start-check could start nothing on a side: the loader with no mods did not start (its first start), or the wall
+     * did not go up. No jar was in it, so the fault is the machine's or the install's and no jar's: the side has no
+     * verdict, and the answer names the cause, where it was read and what was done, apart from any mod's failure.
+     */
+    static final class Setup extends IOException {
+
+        final String stage, cause;
+        final Path log;
+
+        Setup(String stage, String cause, Path log, String message) {
+            super(message);
+            this.stage = stage;
+            this.cause = cause;
+            this.log = log;
+        }
+
+        Map<String, Object> receipt() {
+            return Json.map("stage", stage, "cause", cause, "fix", fix(cause), "log", log == null ? null : log.toString(), "says", getMessage());
+        }
+    }
+
+    /**
+     * Lines that say why a start could not run at all, before any mod was read: the most telling first. A start-check's
+     * own refused connections (Mojang's services at 127.0.0.1:9) are no cause: every start makes them.
+     */
+    static final List<String> SETUP_SIGNS = List.of("can't be written", "AccessDeniedException", "Permission denied", "No space left on device",
+        "Could not create the Java Virtual Machine", "OutOfMemoryError", "A fatal error has been detected by the Java Runtime Environment",
+        "There is no OpenGL context management API available", "glfwInit failed", "unable to initialize the graphics system", "UnsatisfiedLinkError");
+
+    /**
+     * What to do about a cause, where it is known: a sign of the cause line and the fix. A 26.x client loads OpenGL before
+     * it asks for a window (NativeLibrariesBootstrap), so a machine with no OpenGL library ends it in seconds (a new GCP
+     * Ubuntu 24.04 image, measured); no window or display is needed, only the library.
+     */
+    static final Map<String, String> SETUP_FIXES = new LinkedHashMap<>(Map.of(
+        "There is no OpenGL context management API available", "this machine has no OpenGL library for the client to load; on Linux install Mesa's (libgl1 libegl1 libgl1-mesa-dri, as .github/actions/game/action.yml does)",
+        "glfwInit failed", "this machine has no OpenGL library for the client to load; on Linux install Mesa's (libgl1 libegl1 libgl1-mesa-dri, as .github/actions/game/action.yml does)",
+        "can't be written", "the start could not write in its own folder"));
+
+    /** The fix for a cause line, or null when none is known. */
+    static String fix(String cause) {
+        for (var known : SETUP_FIXES.entrySet()) if (cause.contains(known.getKey())) return known.getValue();
+        return null;
+    }
+
+    /** The one line of a start's log that says why it did not start: a known sign, else the deepest cause of its last exception, else its last line. */
+    static String cause(String log) {
+        List<String> lines = log.lines().map(String::strip).filter(line -> !line.isEmpty() && !line.contains("127.0.0.1:9")).toList();
+        for (String sign : SETUP_SIGNS) for (String line : lines) if (line.contains(sign)) return clipped(line);
+        for (int at = lines.size() - 1; at >= 0; at--) if (lines.get(at).startsWith("Caused by: ") && !lines.get(at).contains("ConnectException")) return clipped(lines.get(at));
+        for (int at = lines.size() - 1; at >= 0; at--) if (lines.get(at).matches(".*(Exception|Error)\\b.*") && !lines.get(at).startsWith("at ")) return clipped(lines.get(at));
+        return lines.isEmpty() ? "it printed nothing" : clipped(lines.get(lines.size() - 1));
+    }
+
+    static String clipped(String line) {
+        return line.length() > 400 ? line.substring(0, 400) + "..." : line;
     }
 
     /**
@@ -123,27 +194,43 @@ final class StartCheck {
             // The two sides are two JVMs with nothing in common, so they run side by side.
             Future<Side> server = sides.equals("client") ? null : beside.submit(() -> server(owner, pack, context, install, agent));
             Future<Side> client = sides.equals("server") ? null : beside.submit(() -> client(owner, pack, context, agent));
-            for (Future<Side> side : new ArrayList<>(java.util.Arrays.asList(server, client))) {
-                if (side == null) continue;
+            Map<String, Future<Side>> started = new LinkedHashMap<>();
+            if (server != null) started.put("server", server);
+            if (client != null) started.put("client", client);
+            for (var side : started.entrySet()) {
                 try {
-                    done.add(side.get());
+                    done.add(side.getValue().get());
                 } catch (ExecutionException failed) {
-                    throw failed.getCause() instanceof Exception e ? e : failed;
+                    // Nothing could start on this side: it gets no verdict and says why, and the other side keeps its own.
+                    if (failed.getCause() instanceof Setup setup) done.add(unstarted(side.getKey(), setup));
+                    else throw failed.getCause() instanceof Exception e ? e : failed;
                 }
             }
         } finally {
             beside.shutdownNow();
         }
         answer(owner, pack, done, result);
-        result.put("wall", Json.map("up", wall.up(), "says", wall.says()));
+        result.put("wall", wall.receipt());
+        // How the starts were kept off the network: appcontainer, userns, or proxy-only where the machine makes no wall.
+        result.put("isolation", wall.mode());
         result.put("details", result.get("details") + "\nNetwork and windows: " + wall.says() + ".");
         return result;
+    }
+
+    /** A side on which start-check could start nothing (Setup): no verdict for any jar, with the cause. */
+    static Side unstarted(String name, Setup setup) {
+        Side side = new Side(name);
+        side.undecided = setup.getMessage();
+        side.tool = true;
+        side.environment = setup.receipt();
+        return side;
     }
 
     /** The answer from what each side found: a verdict per jar and side, the findings, and ok only when nothing failed and nothing was left unchecked. */
     static Map<String, Object> answer(PackCheck owner, PackCheck.Pack pack, List<Side> done, Map<String, Object> result) {
         Map<String, Object> mods = new TreeMap<>();
         Map<String, Object> bySide = new LinkedHashMap<>();
+        Map<String, Object> environment = new LinkedHashMap<>();
         boolean ok = complete(owner);
         for (Side side : done) {
             for (PackCheck.Mod mod : pack.mods()) {
@@ -156,14 +243,17 @@ final class StartCheck {
             for (var entry : side.clash.entrySet()) owner.findings.add(Json.map("kind", "start-check", "severity", "problem", "summary",
                 entry.getKey() + " does not start next to the other jars on the " + side.name + ", and its mixins apply without them: " + entry.getValue(),
                 "suspects", List.of(Json.map("jar", entry.getKey(), "mod", PackCheck.mod(owner.scan, entry.getKey()), "why", List.of(entry.getValue())))));
-            if (side.undecided != null) owner.findings.add(Json.map("kind", "start-check", "severity", "problem", "summary",
+            if (side.undecided != null) owner.findings.add(Json.map("kind", side.environment != null ? "start-check-environment" : "start-check", "severity", "problem", "summary",
                 "The " + side.name + " start gave no answer for " + (side.runs.isEmpty() ? "any jar" : "the jars still in it") + ": " + side.undecided));
             ok &= side.failed.isEmpty() && side.clash.isEmpty() && side.undecided == null && side.unresolved.isEmpty();
+            if (side.environment != null) environment.put(side.name, side.environment);
             bySide.put(side.name, Json.map("failed", side.failed, "clash", side.clash, "leftOut", side.leftOut, "passed", side.passed, "undecided", side.undecided,
-                "unresolved", side.unresolved, "tool", side.tool,
+                "unresolved", side.unresolved, "tool", side.tool, "environment", side.environment,
                 "checks", side.checks, "runs", side.runs));
         }
         result.put("sides", bySide);
+        // Each side on which nothing could start, with why: the machine's or the install's fault, told apart from any jar's.
+        if (!environment.isEmpty()) result.put("environment", environment);
         result.put("verdicts", mods);
         result.put("findings", owner.findings);
         result.put("ok", ok);
@@ -765,10 +855,11 @@ final class StartCheck {
         if (Files.isRegularFile(events)) for (String line : Files.readAllLines(events, StandardCharsets.UTF_8)) if (line.startsWith("{")) read.add(Json.object(Json.parse(line)));
         // Mods log in the system code page as well as UTF-8; a strict read would fail on the first such byte.
         String text = Files.isRegularFile(log) ? new String(Files.readAllBytes(log), StandardCharsets.UTF_8) : "";
+        Integer exit = process.isAlive() || timedOut ? null : process.exitValue();
         // A start whose wall did not go up never ran: that is no verdict about any jar.
-        if (!process.isAlive() && process.exitValue() == WALL_DOWN && text.contains("mmt-wall: ")) throw new IOException(
+        if (exit != null && exit == WALL_DOWN && text.contains("mmt-wall: ")) throw new Setup("wall", clipped(text.strip()), log,
             "start-check starts nothing it cannot keep off the network, and the wall did not go up: " + text.strip() + " (log: " + log + ")");
-        return new Launch(text, read, log, seconds, clock, timedOut);
+        return new Launch(text, read, log, seconds, clock, timedOut, exit);
     }
 
     // ------------------------------------------------------------------ what is made once
@@ -793,7 +884,11 @@ final class StartCheck {
             else command = clientCommand(owner, context, pack, install, agent, instance, side);
             Launch made = launch(owner, command, instance, owner.loader.id() + "-first-" + side);
             if (made.stop() == null) {
-                throw new IOException("The " + owner.loader.id() + " " + side + " did not start with no mods (see " + made.logFile() + "), so its first-start files were not made.");
+                String cause = cause(made.log());
+                String fix = fix(cause);
+                throw new Setup("first start", cause, made.logFile(), "start-check could not start the " + owner.loader.id() + " " + side + " with no mods in it, so no jar was judged"
+                    + " and its first-start files were not made: this machine or the loader's install is at fault, not a mod. Cause: " + cause + " (" + made.ended(owner)
+                    + " after " + Math.round(made.seconds()) + " s; log: " + made.logFile() + ")" + (fix == null ? "" : ". Fix: " + fix));
             }
             for (Object file : files) {
                 Path source = instance.resolve(String.valueOf(file));

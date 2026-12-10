@@ -24,9 +24,23 @@ def run(pack, to, loader, jars=()):
         out["error"] = str(answer.get("error") or done.stdout[-400:] or done.stderr[-400:])[:600]
     else:
         out["sides"] = sides
-        # Whether the operating system kept the starts off the network and off the screen, in mmt's words.
+        # Whether the operating system kept the starts off the network and off the screen, in mmt's words, and which wall
+        # it was (appcontainer, userns, or proxy-only where the machine makes none).
         out["wall"] = answer["result"].get("wall")
+        out["isolation"] = answer["result"].get("isolation")
+        # The sides on which nothing could start (the machine or the loader's install, no jar), with the cause.
+        if answer["result"].get("environment"):
+            out["environment"] = answer["result"]["environment"]
     return out
+
+
+def unstarted(checked):
+    """Why start-check judged no jar on a side, {side: cause}: a side mmt could start nothing on (its environment), or
+    the whole check when mmt printed no answer. Empty when every side started."""
+    found = {side: e.get("says") or e.get("cause") for side, e in (checked.get("environment") or {}).items()}
+    if "error" in checked:
+        found["start-check"] = checked["error"]
+    return found
 
 
 def verdicts(side):

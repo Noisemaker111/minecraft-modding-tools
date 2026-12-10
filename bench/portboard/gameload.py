@@ -552,8 +552,8 @@ def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck
     client_pack(pack, present, on_platform)
     asked = list(present)
     checked = check(pack, to, loader, asked)
-    for line in ([f"start-check gave no answer, so every jar goes to the game: {checked['error']}"] if "error" in checked else []):
-        print(line)
+    for side, why in startcheck.unstarted(checked).items():
+        print(f"start-check gave no answer ({side}), so every jar goes to the game: {why}")
     sides = checked.get("sides", {})
     decided = {side: startcheck.decided(sides.get(side, {})) for side in ("server", "client")}
     for side, side_pack in (("server", pack), ("client", pack.with_name(pack.name + "-client"))):
@@ -704,8 +704,12 @@ def checked_only(loader, frm, to, scope, asked, checked, links, libraries, left,
                "verdicts": {n: said["server"].get(n, "undecided: " + str(sides.get("server", {}).get("undecided") or checked.get("error"))) for n in asked},
                "client": {"mods": len(asked), "verdicts": {n: said["client"].get(n, "undecided: " + str(sides.get("client", {}).get("undecided") or checked.get("error"))) for n in asked}},
                "libraries": libraries, "notStarted": left, "checks": {side: sides[side]["checks"] for side in sides},
-               "runs": {side: sides[side]["runs"] for side in sides}, "wall": checked.get("wall"), "receipt": checked.get("receipt"),
-               "time": {"port": ported_in, "startCheck": checked["seconds"], "all": took}}
+               "runs": {side: sides[side]["runs"] for side in sides}, "wall": checked.get("wall"), "isolation": checked.get("isolation"),
+               "receipt": checked.get("receipt"), "time": {"port": ported_in, "startCheck": checked["seconds"], "all": took}}
+    # A side start-check could start nothing on judged no jar: the machine's or the install's fault, said as such.
+    unstarted = startcheck.unstarted(checked)
+    if unstarted:
+        summary["environment"] = unstarted
     print(f"{'mod':<60} {'server':<12} client")
     for name in asked:
         print(f"{name[:60]:<60} {summary['verdicts'][name].split(':')[0]:<12} {summary['client']['verdicts'][name].split(':')[0]}")
@@ -725,6 +729,10 @@ def checked_only(loader, frm, to, scope, asked, checked, links, libraries, left,
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
         print(f"saved {out}")
+    if unstarted:
+        # No verdict was given on these sides, so the run fails: "undecided" for every jar never passes for an answer.
+        raise SystemExit("start-check judged no jar, as nothing could start (not a mod's fault): "
+                         + "; ".join(f"{side}: {why}" for side, why in unstarted.items()))
     return summary
 
 

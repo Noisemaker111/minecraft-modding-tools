@@ -25,12 +25,29 @@ final class StartWall {
     /** The folders of the pack tools' cache a start is made from: the container reads these, the Java it runs on and the start's own folder, and nothing else of the user's. */
     static final List<String> READ = List.of("loaders", "minecraft", "assets", "agents");
 
-    /** before: what goes in front of a start's command. up: whether the operating system refuses the start every connection. says: that, in the answer's words. */
-    record Wall(List<String> before, boolean up, String says) {}
+    /** The wall each mode puts up: an AppContainer (Windows), a network namespace (Linux), or none, the Java proxy settings alone. */
+    static final String APPCONTAINER = "appcontainer", USERNS = "userns", PROXY_ONLY = "proxy-only";
+
+    /**
+     * before: what goes in front of a start's command. up: whether the operating system refuses the start every
+     * connection. mode: which wall (APPCONTAINER, USERNS or PROXY_ONLY). says: that, in the answer's words. why: for
+     * PROXY_ONLY, why this machine makes no wall, in one plain line; else null.
+     */
+    record Wall(List<String> before, boolean up, String mode, String says, String why) {
+        Map<String, Object> receipt() {
+            return Json.map("up", up, "mode", mode, "says", says, "why", why);
+        }
+    }
+
+    /** Asked once per run: whether a user may make a network namespace does not change between one start and the next. */
+    private static Wall unix;
 
     static Wall of(Path harness, Path cache) throws Exception {
         if (Runtimes.WINDOWS) return windows(harness, cache);
-        return unix();
+        synchronized (StartWall.class) {
+            if (unix == null) unix = unix();
+            return unix;
+        }
     }
 
     /** A start's command behind the wall, and what the start may read and write there. */
@@ -150,25 +167,58 @@ final class StartWall {
         }
         // The quick compiler only: the launcher makes a few calls and waits.
         return new Wall(List.of(java.java().toString(), "--enable-native-access=ALL-UNNAMED", "-XX:TieredStopAtLevel=1", "-Xmx64m", "-cp", launcher.toString(), "MmtWall", "--name", CONTAINER), true,
-            "every start ran in a Windows AppContainer with no capability, on a desktop of its own: Windows refused it every connection (the internet, the local network, other programs here, name lookups) and showed no window of it");
+            APPCONTAINER, "every start ran in a Windows AppContainer with no capability, on a desktop of its own: Windows refused it every connection (the internet, the local network, other programs here, name lookups) and showed no window of it", null);
     }
 
+    /** The kernel settings that let a user make a namespace, as /proc/sys names them: each with the value that forbids it. */
+    static final Map<String, String> USERNS_OFF = new LinkedHashMap<>(Map.of(
+        "kernel/apparmor_restrict_unprivileged_userns", "1", "kernel/unprivileged_userns_clone", "0", "user/max_user_namespaces", "0"));
+
+    /**
+     * Linux: one probe of unshare, its output kept to itself (a refused unshare prints to its own error stream, never
+     * to the run's). It runs where the kernel lets a user make a namespace; else the answer says which setting refuses it.
+     */
     static Wall unix() {
-        String why;
+        String said;
+        boolean found = true;
+        int exit = -1;
+        List<String> unshare = List.of();
         try {
-            List<String> unshare = List.of("unshare", "--user", "--map-user=" + said("id", "-u"), "--map-group=" + said("id", "-g"), "--net", "--");
+            unshare = List.of("unshare", "--user", "--map-user=" + said("id", "-u"), "--map-group=" + said("id", "-g"), "--net", "--");
             List<String> probe = new ArrayList<>(unshare);
             probe.add("true");
             Process tried = new ProcessBuilder(probe).redirectErrorStream(true).start();
-            String answer = new String(tried.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-            if (tried.waitFor(30, TimeUnit.SECONDS) && tried.exitValue() == 0) return new Wall(unshare, true,
-                "every start ran in a network namespace of its own with no interface (unshare) and with no display: the kernel gave it no address to reach and nowhere to show a window");
-            why = answer.isEmpty() ? "unshare ended with " + tried.exitValue() : answer.lines().findFirst().orElse("");
+            said = new String(tried.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+            if (tried.waitFor(30, TimeUnit.SECONDS)) exit = tried.exitValue();
         } catch (IOException | InterruptedException missing) {
-            why = String.valueOf(missing.getMessage());
+            said = String.valueOf(missing.getMessage());
+            found = false;
         }
-        return new Wall(List.of(), false, "NOT walled off: this machine makes no network namespace for a user (" + why
-            + "), so the starts ran with every Java proxy and Mojang address pointed at a closed port, which a mod's own socket or name lookup goes past; no display was given");
+        if (exit == 0) return new Wall(unshare, true, USERNS,
+            "every start ran in a network namespace of its own with no interface (unshare) and with no display: the kernel gave it no address to reach and nowhere to show a window", null);
+        Map<String, String> settings = new LinkedHashMap<>();
+        for (String setting : USERNS_OFF.keySet()) {
+            try {
+                settings.put(setting, Files.readString(Path.of("/proc/sys", setting)).strip());
+            } catch (IOException | RuntimeException absent) {
+                // Not every kernel has every setting.
+            }
+        }
+        String why = whyNoNamespace(found, exit, said, settings);
+        return new Wall(List.of(), false, PROXY_ONLY, "NOT walled off: " + why
+            + ", so the starts ran with every Java proxy and Mojang address pointed at a closed port, which a mod's own socket or name lookup goes past; no display was given", why);
+    }
+
+    /** Why a user may make no network namespace here, in one line: the kernel setting that forbids it, else what unshare said. */
+    static String whyNoNamespace(boolean found, int exit, String said, Map<String, String> settings) {
+        if (!found) return "this machine has no unshare (util-linux) to make a network namespace with";
+        for (var off : USERNS_OFF.entrySet()) {
+            if (!off.getValue().equals(settings.get(off.getKey()))) continue;
+            String name = off.getKey().replace('/', '.');
+            return "the kernel lets no user make a network namespace here (" + name + " = " + off.getValue() + (name.contains("apparmor") ? ", AppArmor's restriction" : "") + ")";
+        }
+        String line = said == null ? "" : said.lines().findFirst().orElse("").strip();
+        return "the kernel refused unshare a network namespace (" + (line.isEmpty() ? "it ended with " + exit : line) + ")";
     }
 
     static String said(String... command) throws IOException, InterruptedException {
