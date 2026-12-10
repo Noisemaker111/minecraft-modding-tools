@@ -37,6 +37,41 @@ final class StandinClasses {
     final Map<String, List<JarPort.Fix>> answers = new HashMap<>();
 
     /**
+     * A stand-in's void name$before(A...): run with copies of a call's first arguments as soon as they are worked out,
+     * before the rest are (KeyFirst). owner is the old class (old names), name the old member, desc the hook's own (new
+     * names), standin the class holding it.
+     */
+    record Before(String owner, String name, String desc, String standin) {}
+
+    /** The hooks run before the rest of a call's arguments, by old class (old names). */
+    final Map<String, List<Before>> befores = new HashMap<>();
+
+    /** The suffix naming a hook run before the rest of a call's arguments are worked out (Before). */
+    static final String BEFORE = "$before";
+
+    /**
+     * The old class a stand-in class answers for: its own name without the stand-in package, or for a part (a top-level
+     * class Old$Part, where the old release has Old and no Old$Part) Old. A loader's folder (FROM-TO.LOADER) cannot write a
+     * second class of the name the shared folder (FROM-TO) stands in for, as both compile together, so it adds members in
+     * a part. Null for a stand-in's own nested class.
+     */
+    String answersFor(String name, byte[] bytes, Set<String> compiled) {
+        String old = name.substring(STANDIN.length());
+        if (port.a.classes.containsKey(old) || !old.contains("$")) {
+            return old;
+        }
+        String outer = old.substring(0, old.lastIndexOf('$'));
+        // A nested class (anonymous ones too) lists itself among its inner classes; a top-level one does not.
+        boolean nested = ClassFile.of().parse(bytes).findAttribute(java.lang.classfile.Attributes.innerClasses()).stream()
+            .flatMap(a -> a.classes().stream())
+            .anyMatch(ic -> ic.innerClass().asInternalName().equals(name));
+        if (!nested && port.a.classes.containsKey(outer) && port.b.classes.containsKey(port.classMap.getOrDefault(outer, outer))) {
+            return outer;
+        }
+        return nested && compiled.contains(STANDIN + outer) ? null : old;
+    }
+
+    /**
      * Reads the stand-ins written for this update (knowledge/standins/FROM-TO/): Java sources, one class per old game
      * class, in the package mmt.standin + the old class's package. Where the game's own code has no answer for an old
      * member (a system the update rewrote), a stand-in implements it on the new game, written from both releases' code.
@@ -77,13 +112,10 @@ final class StandinClasses {
         }
         for (var e : compiled.entrySet()) {
             String name = e.getKey();
-            if (name.contains("$") && compiled.containsKey(name.substring(0, name.lastIndexOf('$'))) && !port.a.classes.containsKey(name.substring(STANDIN.length()))) {
-                continue; // a stand-in's own nested or lambda class
-            }
-            String old = name.substring(STANDIN.length());
-            GameDiff.Cls was = port.a.classes.get(old);
+            String old = answersFor(name, e.getValue(), compiled.keySet());
+            GameDiff.Cls was = old == null ? null : port.a.classes.get(old);
             if (was == null) {
-                continue;
+                continue; // a stand-in's own nested or lambda class, or a class for no old one
             }
             boolean gone = name.equals(port.classMap.get(old));
             ClassModel cm = ClassFile.of().parse(e.getValue());
@@ -91,6 +123,10 @@ final class StandinClasses {
                 int flags = mm.flags().flagsMask();
                 String n = mm.methodName().stringValue();
                 if ((flags & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC)) != (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC) || (flags & Opcodes.ACC_SYNTHETIC) != 0) {
+                    continue;
+                }
+                if (n.endsWith(BEFORE) && n.length() > BEFORE.length() && mm.methodType().stringValue().endsWith(")V")) {
+                    befores.computeIfAbsent(old, k -> new ArrayList<>()).add(new Before(old, n.substring(0, n.length() - BEFORE.length()), mm.methodType().stringValue(), name));
                     continue;
                 }
                 if (n.equals("isInstance") && mm.methodType().stringValue().equals("(Ljava/lang/Object;)Z")) {
