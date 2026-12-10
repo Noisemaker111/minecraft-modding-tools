@@ -32,7 +32,14 @@ nest it.
     constructor and instance members, not `final` with a private constructor): mods' subclasses of the old class extend
     it, even where the route moves the class's values elsewhere, and its public static methods answer the old ones as
     above. A mod extending a gone class whose stand-in cannot be extended does not link.
+  - `void name$before(A...)` a hook, not an answer: run with copies of a call's first arguments as soon as they are
+    worked out, before the rest are (`tools/port/jar/KeyFirst.java`; one or two object arguments). 1.21.1-1.21.2.fabric's
+    `Registry$Fabric.register$before(registry, id)` puts the key a Fabric mod's `Registry.register(registry, id, new
+    Block(...))` registers under where the properties made for the value take it; the answer for `register` takes it out.
   A method that answers no old member stops the port with its name.
+- **Parts:** both folders of an update compile together, so `FROM-TO.LOADER/` cannot write a second class of a name
+  `FROM-TO/` stands in for. A top-level class `Old$Part` (where the old release has `Old` and no `Old$Part`) answers for
+  `Old` as its stand-in would (`StandinClasses.answersFor`).
 - **Closed members:** a stand-in may call what the new game keeps private or protected; the port opens it through the
   mod's access transformer, or reports it when the mod has none.
 - **Sources:** the two releases' own code (decompiled game and loader jars) and the loaders' published migration notes
