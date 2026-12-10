@@ -97,6 +97,12 @@ final class JarPortKeyFirstTest {
                 Object pair = new Object[] { id, Reg.put(REG, id, new Thing(new Props())) };
                 return ((Thing) ((Object[]) pair)[1]).name + "," + first.name;
             }
+            static Thing pair(Object inner, Thing outer) {
+                return new Thing(new Props().setId(((Thing) inner).name + "+" + outer.name));
+            }
+            public static String nested() {
+                return ((Thing) Reg.put(REG, "mine:outer", pair(Reg.put(REG, "mine:inner", new Thing(new Props())), new Thing(new Props())))).name;
+            }
         }
         """;
 
@@ -185,7 +191,99 @@ final class JarPortKeyFirstTest {
         // The id is made, kept in a local, then loaded twice (once for an array, once for the call): the hook goes after
         // the second load, not after the call that made it (a Fabric mod's helper that stopped verifying).
         JarPortTest.expect(run(classes, "stored").equals("mine:kept,mine:first"), "an id loaded from a local: " + run(classes, "stored"));
+
+        // Shared stand-in folder (no .fabric part) works identically on NeoForge and Fabric, and nested calls restore the outer key.
+        sharedAcrossLoaders(scratch, older, newer, mod, a, b, map);
         JarPortTest.finish("JarPortKeyFirstTest");
+    }
+
+    static final String STANDIN_REG_SHARED = """
+        package mmt.standin.net.minecraft.v9;
+        import java.util.ArrayDeque;
+        public final class Reg {
+            private static final Object NONE = new Object();
+            private static final ThreadLocal PREVIOUS = ThreadLocal.withInitial(ArrayDeque::new);
+            private Reg() {}
+            public static void put$before(net.minecraft.v9.Reg registry, String id) {
+                ArrayDeque stack = (ArrayDeque) PREVIOUS.get();
+                Object was = Props.MAKING.get();
+                stack.push(was == null ? NONE : was);
+                Props.MAKING.set(id);
+            }
+            public static Object put(net.minecraft.v9.Reg registry, String id, Object value) {
+                try {
+                    return net.minecraft.v9.Reg.put(registry, id, value);
+                } finally {
+                    ArrayDeque stack = (ArrayDeque) PREVIOUS.get();
+                    if (!stack.isEmpty()) {
+                        Object was = stack.pop();
+                        if (was == NONE) {
+                            Props.MAKING.remove();
+                        } else {
+                            Props.MAKING.set(was);
+                        }
+                    }
+                }
+            }
+            public static void later$before(net.minecraft.v9.Reg registry, String id) {
+                put$before(registry, id);
+            }
+            public static Object later(net.minecraft.v9.Reg registry, String id, long weight, Object value) {
+                try {
+                    return net.minecraft.v9.Reg.later(registry, id, weight, value);
+                } finally {
+                    ArrayDeque stack = (ArrayDeque) PREVIOUS.get();
+                    if (!stack.isEmpty()) {
+                        Object was = stack.pop();
+                        if (was == NONE) {
+                            Props.MAKING.remove();
+                        } else {
+                            Props.MAKING.set(was);
+                        }
+                    }
+                }
+            }
+        }
+        """;
+
+    static void sharedAcrossLoaders(Path scratch, Map<String, byte[]> older, Map<String, byte[]> newer, Map<String, byte[]> mod,
+        GameDiff.Snap a, GameDiff.Snap b, Path map) throws Exception {
+        Path shared = scratch.resolve("shared-standins/1.0-2.0");
+        Files.createDirectories(shared.resolve("net/minecraft/v9"));
+        Files.writeString(shared.resolve("net/minecraft/v9/Props.java"), STANDIN_PROPS);
+        Files.writeString(shared.resolve("net/minecraft/v9/Reg.java"), STANDIN_REG_SHARED);
+
+        for (String loaderName : List.of("fabric", "neoforge")) {
+            Map<String, byte[]> files = new HashMap<>();
+            mod.forEach((name, bytes) -> files.put(name + ".class", bytes));
+            if (loaderName.equals("fabric")) {
+                files.put("fabric.mod.json", "{\"schemaVersion\":1,\"id\":\"n9\",\"version\":\"1\"}".getBytes(StandardCharsets.UTF_8));
+            } else {
+                files.put("META-INF/neoforge.mods.toml", "modLoader=\"javafml\"\nloaderVersion=\"[4,)\"\n[[mods]]\nmodId=\"n9\"\nversion=\"1\"\n".getBytes(StandardCharsets.UTF_8));
+            }
+            JarPort port = new JarPort(a, b, map);
+            port.loader = loaderName;
+            port.oldCode = new GameCode(older::get, null, older);
+            port.newCode = new GameCode(newer::get, null, newer);
+            port.standIn.standins(List.of(shared));
+            List<Map<String, Object>> runs = new ArrayList<>();
+            Map<String, byte[]> ported = JarPortTest.entries(port.port(JarPortTest.jar(files), "key-first-" + loaderName + ".jar", runs));
+            List<String> unlinked = Json.array(runs.get(0).get("unlinked")).stream().map(String::valueOf).toList();
+            JarPortTest.expect(unlinked.isEmpty(), loaderName + " links with shared Reg stand-in: " + unlinked);
+            ClassLoader classes = JarPortBackStandinTest.load(newer, ported);
+            JarPortTest.expect(run(classes, "constant").equals("mine:rock"), loaderName + " direct Reg.put gets id: " + run(classes, "constant"));
+            JarPortTest.expect(run(classes, "nested").equals("mine:inner+mine:outer"),
+                loaderName + " nested Reg.put restores outer id: " + run(classes, "nested"));
+        }
+
+        // Verify the real 1.21.1-1.21.2 stand-in exposes register$before in the shared folder (not Fabric-only).
+        Path realShared = Path.of("knowledge/standins/1.21.1-1.21.2/net/minecraft/core/Registry.java");
+        Path oldFabric = Path.of("knowledge/standins/1.21.1-1.21.2.fabric/net/minecraft/core/Registry$Fabric.java");
+        if (Files.isRegularFile(realShared)) {
+            String src = Files.readString(realShared, StandardCharsets.UTF_8);
+            JarPortTest.expect(src.contains("register$before") && src.contains("registerForHolder$before") && !Files.exists(oldFabric),
+                "1.21.1-1.21.2 shared Registry stand-in carries register$before and Registry$Fabric is retired");
+        }
     }
 
     static String run(ClassLoader classes, String method, Object... args) {
