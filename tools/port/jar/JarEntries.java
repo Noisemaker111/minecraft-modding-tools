@@ -17,18 +17,79 @@ import org.objectweb.asm.commons.Remapper;
 /** What a mod's jar holds as a file: its entries, the jars nested in it, its signatures, and which of them use the game. */
 final class JarEntries {
 
-    /** Parsed constant-pool UTF-8 spans (and optional CONSTANT_Class name-index table). */
-    record ConstantPool(int[] utfOff, int[] utfLen, int[] clsRef, int clsCount) {}
+    @FunctionalInterface
+    interface IntRange {
+        void run(int lo, int hi);
+    }
 
-    /** Parses a class file's constant pool into UTF-8 offsets/lengths (and optional CONSTANT_Class entries), or null if malformed. */
+    /** Executes [0, n) in ForkJoin work-stealing chunks when pool is active; falls back to a direct range call otherwise. */
+    static void runChunks(java.util.concurrent.ForkJoinPool pool, int n, int chunkSize, IntRange body) {
+        int chunks = (n + chunkSize - 1) / chunkSize;
+        if (pool == null || chunks <= 1) {
+            body.run(0, n);
+            return;
+        }
+        List<java.util.concurrent.ForkJoinTask<?>> tasks = new ArrayList<>(chunks);
+        for (int lo = 0; lo < n; lo += chunkSize) {
+            int start = lo;
+            int end = Math.min(n, lo + chunkSize);
+            tasks.add(java.util.concurrent.ForkJoinTask.adapt(() -> body.run(start, end)));
+        }
+        java.util.concurrent.ForkJoinTask.invokeAll(tasks);
+    }
+
+    /** Parsed constant-pool UTF-8 spans (and optional CONSTANT_Class name-index table) backed by a thread-local scratch buffer. */
+    static final class ConstantPool {
+        int[] utfOff = new int[512];
+        int[] utfLen = new int[512];
+        int[] clsRef = new int[256];
+        int cpCount;
+        int clsCount;
+        int endPos;
+
+        int[] utfOff() {
+            return utfOff;
+        }
+
+        int[] utfLen() {
+            return utfLen;
+        }
+
+        int[] clsRef() {
+            return clsRef;
+        }
+
+        int cpCount() {
+            return cpCount;
+        }
+
+        int clsCount() {
+            return clsCount;
+        }
+    }
+
+    private static final ThreadLocal<ConstantPool> CP_SCRATCH = ThreadLocal.withInitial(ConstantPool::new);
+
+    /** Parses a class file's constant pool into a reusable thread-local ConstantPool (callers must not retain across calls). */
     static ConstantPool parseConstantPool(byte[] b, boolean withClasses) {
         if (b == null || b.length < 10 || b[0] != (byte) 0xCA || b[1] != (byte) 0xFE || b[2] != (byte) 0xBA || b[3] != (byte) 0xBE) {
             return null;
         }
         int cpCount = ((b[8] & 0xFF) << 8) | (b[9] & 0xFF);
-        int[] utfOff = new int[cpCount];
-        int[] utfLen = new int[cpCount];
-        int[] clsRef = withClasses ? new int[cpCount] : null;
+        ConstantPool cp = CP_SCRATCH.get();
+        if (cp.utfOff.length < cpCount) {
+            int cap = Math.max(cpCount, cp.utfOff.length * 2);
+            cp.utfOff = new int[cap];
+            cp.utfLen = new int[cap];
+        }
+        if (withClasses && cp.clsRef.length < cpCount) {
+            cp.clsRef = new int[Math.max(cpCount, cp.clsRef.length * 2)];
+        }
+        int[] utfOff = cp.utfOff;
+        int[] utfLen = cp.utfLen;
+        int[] clsRef = withClasses ? cp.clsRef : null;
+        Arrays.fill(utfOff, 0, cpCount, 0);
+        Arrays.fill(utfLen, 0, cpCount, 0);
         int clsCount = 0;
         int pos = 10;
         int end = b.length;
@@ -72,45 +133,65 @@ final class JarEntries {
                 }
             }
         }
-        return new ConstantPool(utfOff, utfLen, clsRef, clsCount);
+        cp.cpCount = cpCount;
+        cp.clsCount = clsCount;
+        cp.endPos = pos;
+        return cp;
     }
 
-    /**
-     * Scans a class file's constant pool (CONSTANT_Class entries and L...; type names inside CONSTANT_Utf8 descriptors/
-     * signatures) and returns true if any referenced internal class name satisfies match. Returns true conservatively
-     * on truncated or unknown constant-pool structures so callers never skip a class unsafely.
-     */
-    static boolean referencesAny(byte[] b, java.util.function.Predicate<String> match) {
-        ConstantPool cp = parseConstantPool(b, true);
-        if (cp == null) {
-            return true;
-        }
-        int[] utfOff = cp.utfOff(), utfLen = cp.utfLen(), clsRef = cp.clsRef();
-        int cpCount = utfOff.length, clsCount = cp.clsCount();
-        // Check CONSTANT_Class entries first (cheapest and most direct hit).
-        for (int k = 0; k < clsCount; k++) {
-            int idx = clsRef[k];
-            if (idx <= 0 || idx >= cpCount || utfOff[idx] == 0) {
-                continue;
-            }
-            int off = utfOff[idx];
-            int len = utfLen[idx];
-            if (len >= 7 && b[off] == 'k' && b[off + 1] == 'o' && b[off + 2] == 't' && b[off + 3] == 'l' && b[off + 4] == 'i' && b[off + 5] == 'n' && (b[off + 6] == '/' || b[off + 6] == 'x')) {
-                continue;
-            }
-            String s = new String(b, off, len, StandardCharsets.UTF_8);
-            if (s.startsWith("[")) {
-                int l = s.indexOf('L');
-                if (l >= 0 && s.endsWith(";")) {
-                    if (match.test(s.substring(l + 1, s.length() - 1))) {
-                        return true;
+    /** Fast internal class name reader directly from classfile header; falls back to ASM ClassReader on unusual inputs. */
+    static String readClassName(byte[] b) {
+        ConstantPool cp = parseConstantPool(b, false);
+        if (cp != null && cp.endPos + 4 <= b.length) {
+            int thisCls = ((b[cp.endPos + 2] & 0xFF) << 8) | (b[cp.endPos + 3] & 0xFF);
+            // Locate CONSTANT_Class #thisCls name index via quick scan of b if needed; fallback to ClassReader only on miss.
+            int pos = 10;
+            for (int i = 1; i < cp.cpCount && pos < cp.endPos; i++) {
+                int tag = b[pos++] & 0xFF;
+                if (i == thisCls && tag == 7 && pos + 2 <= cp.endPos) {
+                    int nameIdx = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
+                    if (nameIdx > 0 && nameIdx < cp.cpCount && cp.utfOff[nameIdx] != 0) {
+                        return new String(b, cp.utfOff[nameIdx], cp.utfLen[nameIdx], StandardCharsets.UTF_8);
+                    }
+                    break;
+                }
+                switch (tag) {
+                    case 1 -> pos += 2 + (((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF));
+                    case 7, 8, 16, 19, 20 -> pos += 2;
+                    case 3, 4, 9, 10, 11, 12, 17, 18 -> pos += 4;
+                    case 5, 6 -> {
+                        pos += 8;
+                        i++;
+                    }
+                    case 15 -> pos += 3;
+                    default -> {
+                        return new ClassReader(b).getClassName();
                     }
                 }
-            } else if (match.test(s)) {
-                return true;
             }
         }
-        // Check L<internalName>; and L<internalName>< inside CONSTANT_Utf8 descriptors/signatures/annotations.
+        return new ClassReader(b).getClassName();
+    }
+
+    private static boolean isSkippableStdPrefix(byte[] b, int off, int len, boolean skipJava) {
+        if (skipJava && len >= 5 && b[off] == 'j' && b[off + 1] == 'a' && b[off + 2] == 'v' && b[off + 3] == 'a'
+            && (b[off + 4] == '/' || (len >= 6 && b[off + 4] == 'x' && b[off + 5] == '/'))) {
+            return true;
+        }
+        return len >= 7 && b[off] == 'k' && b[off + 1] == 'o' && b[off + 2] == 't' && b[off + 3] == 'l'
+            && b[off + 4] == 'i' && b[off + 5] == 'n' && (b[off + 6] == '/' || b[off + 6] == 'x');
+    }
+
+    static String cachedUtf(byte[] b, int[] off, int[] len, String[] cache, int idx) {
+        String s = cache[idx];
+        if (s == null) {
+            s = new String(b, off[idx], len[idx], StandardCharsets.UTF_8);
+            cache[idx] = s;
+        }
+        return s;
+    }
+
+    private static boolean utfDescriptorsMatch(byte[] b, int[] utfOff, int[] utfLen, int cpCount, boolean skipJava, java.util.function.Predicate<String> match) {
         for (int i = 1; i < cpCount; i++) {
             int len = utfLen[i];
             if (len < 4) {
@@ -138,8 +219,8 @@ final class JarEntries {
                     }
                     if (q < lim && (b[q] == ';' || b[q] == '<') && q > start && (hasSlash || p == off || b[p - 1] == '(' || b[p - 1] == ')' || b[p - 1] == ';' || b[p - 1] == '[')) {
                         int clen = q - start;
-                        if (!(clen >= 7 && b[start] == 'k' && b[start + 1] == 'o' && b[start + 2] == 't' && b[start + 3] == 'l' && b[start + 4] == 'i' && b[start + 5] == 'n' && (b[start + 6] == '/' || b[start + 6] == 'x'))) {
-                            String candidate = new String(b, start, clen, StandardCharsets.UTF_8);
+                        if (!isSkippableStdPrefix(b, start, clen, skipJava)) {
+                            String candidate = new String(b, start, clen, StandardCharsets.ISO_8859_1);
                             if (match.test(candidate)) {
                                 return true;
                             }
@@ -150,6 +231,48 @@ final class JarEntries {
             }
         }
         return false;
+    }
+
+    /**
+     * Scans a class file's constant pool (CONSTANT_Class entries and L...; type names inside CONSTANT_Utf8 descriptors/
+     * signatures) and returns true if any referenced internal class name satisfies match. Returns true conservatively
+     * on truncated or unknown constant-pool structures so callers never skip a class unsafely.
+     */
+    static boolean referencesAny(byte[] b, java.util.function.Predicate<String> match) {
+        return referencesAny(b, false, match);
+    }
+
+    static boolean referencesAny(byte[] b, boolean skipJava, java.util.function.Predicate<String> match) {
+        ConstantPool cp = parseConstantPool(b, true);
+        if (cp == null) {
+            return true;
+        }
+        int[] utfOff = cp.utfOff(), utfLen = cp.utfLen(), clsRef = cp.clsRef();
+        int cpCount = cp.cpCount(), clsCount = cp.clsCount();
+        // Check CONSTANT_Class entries first (cheapest and most direct hit).
+        for (int k = 0; k < clsCount; k++) {
+            int idx = clsRef[k];
+            if (idx <= 0 || idx >= cpCount || utfOff[idx] == 0) {
+                continue;
+            }
+            int off = utfOff[idx];
+            int len = utfLen[idx];
+            if (isSkippableStdPrefix(b, off, len, skipJava)) {
+                continue;
+            }
+            String s = new String(b, off, len, StandardCharsets.UTF_8);
+            if (s.startsWith("[")) {
+                int l = s.indexOf('L');
+                if (l >= 0 && s.endsWith(";")) {
+                    if (match.test(s.substring(l + 1, s.length() - 1))) {
+                        return true;
+                    }
+                }
+            } else if (match.test(s)) {
+                return true;
+            }
+        }
+        return utfDescriptorsMatch(b, utfOff, utfLen, cpCount, skipJava, match);
     }
 
     /** Methods (class.name+desc) a class declares twice, which the JVM refuses to load it for (ClassFormatError). */
@@ -169,7 +292,59 @@ final class JarEntries {
         return out;
     }
 
-    /** Where mark first is in data, or -1 (zero-allocation endpoint scan + AVX2-vectorized Arrays.equals). */
+    /** Precomputed Boyer-Moore-Horspool needle for zero-allocation, full-skip byte scanning. */
+    static final class Needle {
+        final byte[] mark;
+        final int[] skip = new int[256];
+
+        Needle(String ascii) {
+            this(ascii.getBytes(StandardCharsets.ISO_8859_1));
+        }
+
+        Needle(byte[] mark) {
+            this.mark = mark;
+            int m = mark.length;
+            Arrays.fill(skip, Math.max(1, m));
+            for (int j = 0; j < m - 1; j++) {
+                skip[mark[j] & 0xFF] = m - 1 - j;
+            }
+        }
+
+        int indexIn(byte[] data) {
+            return indexIn(data, 0);
+        }
+
+        int indexIn(byte[] data, int from) {
+            return bmhSearch(data, mark, skip, from);
+        }
+    }
+
+    private static final ThreadLocal<int[]> BMH_SKIP = ThreadLocal.withInitial(() -> new int[256]);
+
+    private static int bmhSearch(byte[] data, byte[] mark, int[] skip, int from) {
+        int m = mark.length;
+        if (m == 0) {
+            return from;
+        }
+        int last = m - 1;
+        byte lastByte = mark[last];
+        for (int i = from, limit = data.length - m; i <= limit; ) {
+            byte b = data[i + last];
+            if (b == lastByte) {
+                int j = last - 1;
+                while (j >= 0 && data[i + j] == mark[j]) {
+                    j--;
+                }
+                if (j < 0) {
+                    return i;
+                }
+            }
+            i += skip[b & 0xFF];
+        }
+        return -1;
+    }
+
+    /** Where mark first is in data, or -1 (zero-allocation thread-local Boyer-Moore-Horspool). */
     static int indexOf(byte[] data, byte[] mark) {
         return indexOf(data, mark, 0);
     }
@@ -179,29 +354,15 @@ final class JarEntries {
         if (m == 0) {
             return from;
         }
-        int limit = data.length - m;
-        if (from > limit) {
+        if (from > data.length - m) {
             return -1;
         }
-        byte first = mark[0];
-        if (m == 1) {
-            for (int i = from; i <= limit; i++) {
-                if (data[i] == first) {
-                    return i;
-                }
-            }
-            return -1;
+        int[] skip = BMH_SKIP.get();
+        Arrays.fill(skip, m);
+        for (int j = 0; j < m - 1; j++) {
+            skip[mark[j] & 0xFF] = m - 1 - j;
         }
-        int lastIdx = m - 1;
-        byte last = mark[lastIdx];
-        for (int i = from; i <= limit; i++) {
-            if (data[i] == first && data[i + lastIdx] == last) {
-                if (m == 2 || Arrays.equals(data, i + 1, i + lastIdx, mark, 1, lastIdx)) {
-                    return i;
-                }
-            }
-        }
-        return -1;
+        return bmhSearch(data, mark, skip, from);
     }
 
     /** Reads one ZipInputStream entry using a reusable scratch buffer to avoid ZipInputStream.readAllBytes()'s per-entry 8 KB buffer allocation. */
@@ -277,6 +438,7 @@ final class JarEntries {
     }
 
     static final byte[] GAME_PACKAGE = "net/minecraft/".getBytes(StandardCharsets.ISO_8859_1), BLAZE3D_PACKAGE = "com/mojang/blaze3d/".getBytes(StandardCharsets.ISO_8859_1);
+    static final Needle GAME_NEEDLE = new Needle(GAME_PACKAGE), BLAZE3D_NEEDLE = new Needle(BLAZE3D_PACKAGE);
     static final Map<byte[], Boolean> USES_GAME = Collections.synchronizedMap(new WeakHashMap<>());
 
     /** Whether a jar's classes, or those of the jars inside it, refer to a class of the game (its class constants). */
@@ -286,12 +448,14 @@ final class JarEntries {
             return known;
         }
         boolean uses = false;
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+        byte[] buf = new byte[16384];
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(jar))) {
             for (ZipEntry e; !uses && (e = zip.getNextEntry()) != null; ) {
                 if (e.getName().endsWith(".class")) {
-                    uses = !gameClasses(zip.readAllBytes()).isEmpty();
+                    uses = !gameClasses(readZipEntry(zip, baos, buf)).isEmpty();
                 } else if (e.getName().endsWith(".jar")) {
-                    uses = usesGame(zip.readAllBytes());
+                    uses = usesGame(readZipEntry(zip, baos, buf));
                 }
             }
         } catch (IOException notAJar) {
@@ -307,7 +471,7 @@ final class JarEntries {
      */
     static Set<String> gameClasses(byte[] bytes) {
         Set<String> out = new TreeSet<>();
-        if (indexOf(bytes, GAME_PACKAGE) < 0 && indexOf(bytes, BLAZE3D_PACKAGE) < 0) {
+        if (GAME_NEEDLE.indexIn(bytes) < 0 && BLAZE3D_NEEDLE.indexIn(bytes) < 0) {
             return out; // most library classes: no parse
         }
         try {
@@ -332,10 +496,12 @@ final class JarEntries {
      * table of its own (one file for every release), so the port leaves it, and the hand-back too, as it came.
      */
     static String notIn(byte[] jar, java.util.function.Predicate<String> release) {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
+        byte[] buf = new byte[16384];
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(jar))) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 if (e.getName().endsWith(".class") && !e.getName().startsWith("META-INF/versions/")) {
-                    for (String c : gameClasses(zip.readAllBytes())) {
+                    for (String c : gameClasses(readZipEntry(zip, baos, buf))) {
                         if (!release.test(c)) {
                             return c;
                         }
@@ -397,16 +563,23 @@ final class JarEntries {
             if (n.endsWith(".class") || n.endsWith(".jar") || raw.length < 32 || raw.length > 1 << 20) {
                 continue;
             }
-            // Scan raw bytes with O(1) lookup table (zero String allocation unless a 32/40/56/64 hex run is found).
+            // Step-by-32 hex scan: every run of >=32 hex chars covers minStart+31, skipping non-hex regions 32 bytes at a time.
             StringBuilder out = null;
             String text = null;
             int from = 0;
-            for (int i = 0, end = raw.length; i < end; ) {
-                if (!HEX_BYTE[raw[i] & 0xFF]) {
-                    i++;
+            int minStart = 0;
+            int end = raw.length;
+            while (minStart + 31 < end) {
+                int probe = minStart + 31;
+                if (!HEX_BYTE[raw[probe] & 0xFF]) {
+                    minStart = probe + 1;
                     continue;
                 }
-                int start = i;
+                int start = probe;
+                while (start > minStart && HEX_BYTE[raw[start - 1] & 0xFF]) {
+                    start--;
+                }
+                int i = probe + 1;
                 while (i < end && HEX_BYTE[raw[i] & 0xFF]) {
                     i++;
                 }
@@ -425,6 +598,7 @@ final class JarEntries {
                         from = i;
                     }
                 }
+                minStart = i + 1;
             }
             if (out != null) {
                 e.setValue(out.append(text, from, text.length()).toString().getBytes(StandardCharsets.ISO_8859_1));

@@ -175,6 +175,7 @@ public final class JarPort {
         final Set<String> modAnnotated; // classes annotated @Mod (recorded during read() to avoid EveryStart rescan)
         final Set<String> semanticallyUnchanged = new HashSet<>(); // entry keys where rewrite() made zero semantic edits
         boolean modAnnotatedReady;
+        boolean touchJava; // true if rewriteRelevant() or mod.touchable contains any java/ or javax/ class
         List<String> droppedBridges; // class names whose via-bridges failed in rewriteOrReport on a parallel view
         int lowered; // the Java this jar's classes were lowered to (lowerJava), 0 when the new release's Java runs them as they came
 
@@ -475,7 +476,7 @@ public final class JarPort {
     private Set<String> cachedHierarchyChanged;
     private Set<String> cachedRuleOwners;
     private Set<String> cachedRewriteRelevant;
-    private List<byte[]> cachedBeforeMarks;
+    private List<JarEntries.Needle> cachedBeforeMarks;
     private Set<String> cachedGoneInA;
     private Set<String> cachedUnmakeableInA;
     private Set<String> cachedChangedInterfaces;
@@ -612,7 +613,7 @@ public final class JarPort {
         return built;
     }
 
-    List<byte[]> beforeMarks() {
+    List<JarEntries.Needle> beforeMarks() {
         if (cachedBeforeMarks != null) {
             return cachedBeforeMarks;
         }
@@ -626,17 +627,17 @@ public final class JarPort {
                 names.add(b.name());
             }
         }
-        List<byte[]> marks = new ArrayList<>(names.size());
+        List<JarEntries.Needle> marks = new ArrayList<>(names.size());
         for (String n : names) {
-            marks.add(n.getBytes(StandardCharsets.ISO_8859_1));
+            marks.add(new JarEntries.Needle(n));
         }
         cachedBeforeMarks = marks;
         return marks;
     }
 
-    private static boolean containsAnyBytes(byte[] bytes, List<byte[]> marks) {
-        for (byte[] m : marks) {
-            if (JarEntries.indexOf(bytes, m) >= 0) {
+    private static boolean containsAnyBytes(byte[] bytes, List<JarEntries.Needle> marks) {
+        for (JarEntries.Needle m : marks) {
+            if (m.indexIn(bytes) >= 0) {
                 return true;
             }
         }
@@ -2005,7 +2006,7 @@ public final class JarPort {
             // two methods given one intermediary name fail class loading (ClassFormatError). Checked directly in memory.
             @SuppressWarnings("unchecked") List<Object> unlinked = (List<Object>) results.get(results.size() - 1).get("unlinked");
             ModNames.Back back = loaderNames.handBack();
-            ModNames.Back.Jar shared = back == null ? null : back.checkUnpacked(ported.files(), originalsSupplier, unlinked);
+            ModNames.Back.Jar shared = back == null ? null : back.checkUnpacked(ported.files(), originalsSupplier, unlinked, pool);
             if (runtimeNames && back != null && shared != null) {
                 return back.jarUnpacked(ported, shared);
             }
@@ -2134,7 +2135,7 @@ public final class JarPort {
                         isForeign[i] = true;
                         continue;
                     }
-                    if (JarEntries.indexOf(rawBytes, JarEntries.GAME_PACKAGE) >= 0) {
+                    if (JarEntries.GAME_NEEDLE.indexIn(rawBytes) >= 0) {
                         isNative[i] = MOJANG_NAMED.matcher(new String(rawBytes, StandardCharsets.ISO_8859_1)).find();
                     }
                     byte[] after = PortChains.apply(rawBytes, pairs, cIdx, (o, k, nm, d) -> {
@@ -2166,7 +2167,7 @@ public final class JarPort {
                     mod.change("classes built for another loader left as they are");
                     continue;
                 }
-                if (!nativeGame && JarEntries.indexOf(e.getValue(), JarEntries.GAME_PACKAGE) >= 0) {
+                if (!nativeGame && JarEntries.GAME_NEEDLE.indexIn(e.getValue()) >= 0) {
                     nativeGame = MOJANG_NAMED.matcher(new String(e.getValue(), StandardCharsets.ISO_8859_1)).find();
                 }
                 e.setValue(PortChains.apply(e.getValue(), pairs, cIdx, (o, k, nm, d) -> {
@@ -2227,6 +2228,14 @@ public final class JarPort {
             }
         }
         int lastPass = 0;
+        boolean useParallelRewrite = pool != null && rewriteTargets.size() >= 256;
+        byte[][] outArr = useParallelRewrite ? new byte[rewriteTargets.size()][] : null;
+        Mod[] viewArr = useParallelRewrite ? new Mod[rewriteTargets.size()] : null;
+        boolean[] unchangedArr = useParallelRewrite ? new boolean[rewriteTargets.size()] : null;
+        Set<String> prevKept = useParallelRewrite ? new HashSet<>(mod.kept) : null;
+        Set<String> prevUnmoved = useParallelRewrite ? new HashSet<>(mod.unmoved) : null;
+        Set<String> prevSupers = useParallelRewrite ? new HashSet<>(mod.supers.keySet()) : null;
+        Set<String> dirtyOwners = null;
         for (int pass = 0; pass < 8; pass++) {
             lastPass = pass;
             int kept = mod.kept.size(), unmoved = mod.unmoved.size();
@@ -2238,16 +2247,30 @@ public final class JarPort {
                 classG = new HashMap<>();
                 classC = new HashMap<>();
             }
-            if (pool != null && rewriteTargets.size() >= 256) {
+            Set<String> droppedInPass = null;
+            if (useParallelRewrite) {
                 int n = rewriteTargets.size();
-                byte[][] outArr = new byte[n][];
-                Mod[] viewArr = new Mod[n];
-                boolean[] unchangedArr = new boolean[n];
+                Set<String> dirty = dirtyOwners;
                 runChunks(n, 32, (lo, hi) -> {
                     for (int i = lo; i < hi; i++) {
+                        if (dirty != null && outArr[i] != null) {
+                            Mod prevView = viewArr[i];
+                            boolean mustRerun = prevView != null && (!prevView.unmoved.isEmpty() || !prevView.twins.isEmpty() || !prevView.grants.isEmpty()
+                                || prevView.droppedBridges != null || (prevView.widened instanceof LayeredSet<String> lw && !lw.added.isEmpty()));
+                            if (!mustRerun) {
+                                String entryKey = rewriteTargets.get(i).getKey();
+                                String clsName = entryKey.substring(0, entryKey.length() - 6);
+                                byte[] rawBytes = rewriteTargets.get(i).getValue();
+                                if (!dirty.contains(clsName) && (canSkipRewrite(mod, rawBytes) || !JarEntries.referencesAny(rawBytes, !mod.touchJava, dirty::contains))) {
+                                    continue;
+                                }
+                            }
+                        }
                         byte[] rawBytes = rewriteTargets.get(i).getValue();
                         if (canSkipRewrite(mod, rawBytes)) {
                             outArr[i] = rawBytes;
+                            viewArr[i] = null;
+                            unchangedArr[i] = false;
                         } else {
                             Mod view = Mod.rewriteView(mod);
                             boolean[] touched = new boolean[1];
@@ -2267,6 +2290,12 @@ public final class JarPort {
                     }
                     Mod view = viewArr[i];
                     if (view != null) {
+                        if (view.droppedBridges != null) {
+                            if (droppedInPass == null) {
+                                droppedInPass = new HashSet<>();
+                            }
+                            droppedInPass.addAll(view.droppedBridges);
+                        }
                         mergeRewriteView(mod, key, view, carryOut != null, classU, classS, classG, classC);
                     }
                 }
@@ -2316,9 +2345,18 @@ public final class JarPort {
             }
             // Helpers a moved body passes a worked-out parameter to move too, one level more each pass.
             int added = 0;
+            Set<String> newTwinOwners = useParallelRewrite ? new HashSet<>() : null;
             for (var e : mod.twins.entrySet()) {
                 if (twinned.add(e.getKey())) {
-                    added += twin(mod, e.getKey(), e.getValue()) ? 1 : 0;
+                    if (twin(mod, e.getKey(), e.getValue())) {
+                        added++;
+                        if (newTwinOwners != null) {
+                            int dot = e.getKey().indexOf('.');
+                            if (dot > 0) {
+                                newTwinOwners.add(e.getKey().substring(0, dot));
+                            }
+                        }
+                    }
                 }
             }
             if (added > 0) {
@@ -2331,6 +2369,12 @@ public final class JarPort {
             }
             if (mod.kept.size() == kept && mod.unmoved.size() == unmoved && added == 0) {
                 break;
+            }
+            if (useParallelRewrite) {
+                dirtyOwners = computePassDirtyOwners(mod, prevKept, prevUnmoved, prevSupers, newTwinOwners, droppedInPass);
+                prevKept.addAll(mod.kept);
+                prevUnmoved.addAll(mod.unmoved);
+                prevSupers.addAll(mod.supers.keySet());
             }
             // A body that cannot be moved whole stays as it was, an override the game no longer calls, as before the port.
             for (String key : mod.unmoved) {
@@ -2734,7 +2778,7 @@ public final class JarPort {
             return false;
         }
         DataIds pass = new DataIds(dataStep);
-        pass.apply(entries);
+        pass.apply(entries, pool);
         pass.changed.forEach((kind, n) -> mod.changed.merge(kind, n, Integer::sum));
         mod.silent.addAll(pass.silent);
         mod.data.addAll(pass.left);
@@ -3046,6 +3090,79 @@ public final class JarPort {
                 }
             }
         }
+        boolean javaHit = false;
+        for (String s : rel) {
+            if (s.startsWith("java/") || s.startsWith("javax/")) {
+                javaHit = true;
+                break;
+            }
+        }
+        if (!javaHit) {
+            for (String s : t) {
+                if (s.startsWith("java/") || s.startsWith("javax/")) {
+                    javaHit = true;
+                    break;
+                }
+            }
+        }
+        mod.touchJava = javaHit;
+    }
+
+    private static Set<String> computePassDirtyOwners(Mod mod, Set<String> prevKept, Set<String> prevUnmoved,
+                                                      Set<String> prevSupers, Set<String> newTwinOwners, Set<String> droppedInPass) {
+        Set<String> dirty = new HashSet<>();
+        if (mod.kept.size() > prevKept.size()) {
+            Set<String> addedKept = new HashSet<>(mod.kept);
+            addedKept.removeAll(prevKept);
+            for (var be : mod.bridges.entrySet()) {
+                for (Overrides.Bridge br : be.getValue()) {
+                    if (addedKept.contains(br.target() + br.targetDesc())) {
+                        dirty.add(be.getKey());
+                        break;
+                    }
+                }
+            }
+        }
+        if (mod.unmoved.size() > prevUnmoved.size()) {
+            for (String u : mod.unmoved) {
+                if (!prevUnmoved.contains(u)) {
+                    int dot = u.indexOf('.');
+                    if (dot > 0) {
+                        dirty.add(u.substring(0, dot));
+                    }
+                }
+            }
+        }
+        if (mod.supers.size() > prevSupers.size()) {
+            for (String s : mod.supers.keySet()) {
+                if (!prevSupers.contains(s)) {
+                    dirty.add(s);
+                }
+            }
+        }
+        dirty.addAll(mod.raised.keySet());
+        if (newTwinOwners != null) {
+            dirty.addAll(newTwinOwners);
+        }
+        if (droppedInPass != null) {
+            dirty.addAll(droppedInPass);
+        }
+        if (dirty.isEmpty()) {
+            return dirty;
+        }
+        Map<String, List<String>> modSub = new HashMap<>();
+        for (GameDiff.RawCls rc : mod.classes.values()) {
+            if (rc.sup != null && mod.classes.containsKey(rc.sup)) {
+                modSub.computeIfAbsent(rc.sup, k -> new ArrayList<>()).add(rc.name);
+            }
+            for (String iface : rc.ifaces) {
+                if (mod.classes.containsKey(iface)) {
+                    modSub.computeIfAbsent(iface, k -> new ArrayList<>()).add(rc.name);
+                }
+            }
+        }
+        closeDownward(dirty, modSub);
+        return dirty;
     }
 
     private static boolean isSafeNonGameSuper(String name) {
@@ -3055,7 +3172,7 @@ public final class JarPort {
     /** Fast constant-pool prefilter: if a class references zero changed/ruled/mapped/touchable types, rewrite() is an identity no-op. */
     boolean canSkipRewrite(Mod mod, byte[] bytes) {
         Set<String> rel = rewriteRelevant();
-        return !JarEntries.referencesAny(bytes, name -> rel.contains(name) || mod.touchable.contains(name));
+        return !JarEntries.referencesAny(bytes, !mod.touchJava, name -> rel.contains(name) || mod.touchable.contains(name));
     }
 
     // ---- Linking: where the old release declares a member, and whether the new one has it as the JVM sees it.
@@ -3126,7 +3243,7 @@ public final class JarPort {
         for (var e : entries.entrySet()) {
             if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
                 try {
-                    out.computeIfAbsent(new ClassReader(e.getValue()).getClassName(), k -> new ArrayList<>()).add(e.getValue());
+                    out.computeIfAbsent(JarEntries.readClassName(e.getValue()), k -> new ArrayList<>()).add(e.getValue());
                 } catch (RuntimeException unreadable) {
                     // read() skips such a class too
                 }
@@ -3248,25 +3365,9 @@ public final class JarPort {
         }
     }
 
-    @FunctionalInterface
-    interface IntRange {
-        void run(int lo, int hi);
-    }
-
     /** Executes [0, n) in work-stealing chunks on pool (caller's ForkJoinPool worker helps execute). */
-    void runChunks(int n, int chunkSize, IntRange body) {
-        int chunks = (n + chunkSize - 1) / chunkSize;
-        if (chunks <= 1) {
-            body.run(0, n);
-            return;
-        }
-        List<java.util.concurrent.ForkJoinTask<?>> tasks = new ArrayList<>(chunks);
-        for (int lo = 0; lo < n; lo += chunkSize) {
-            int start = lo;
-            int end = Math.min(n, lo + chunkSize);
-            tasks.add(java.util.concurrent.ForkJoinTask.adapt(() -> body.run(start, end)));
-        }
-        java.util.concurrent.ForkJoinTask.invokeAll(tasks);
+    void runChunks(int n, int chunkSize, JarEntries.IntRange body) {
+        JarEntries.runChunks(pool, n, chunkSize, body);
     }
 
     private static void mergeReadMod(Mod target, Mod src) {
@@ -3671,7 +3772,7 @@ public final class JarPort {
         };
         ClassVisitor remap = new ClassRemapper(nests, classOnlyRemapper);
         String[] self = new String[1];
-        List<byte[]> bMarks = beforeMarks();
+        List<JarEntries.Needle> bMarks = beforeMarks();
         Map<String, List<KeyFirst.Point>> keyFirst = bMarks.isEmpty() || !containsAnyBytes(bytes, bMarks) ? Map.of() : KeyFirst.points(this, bytes);
         if (!keyFirst.isEmpty() && touched != null) {
             touched[0] = true;
@@ -4029,32 +4130,31 @@ public final class JarPort {
 
     GameCode code(GameDiff.Snap s) {
         boolean wantNew = s == b;
+        // Read tried BEFORE cached: writer assigns code BEFORE setting tried=true (both volatile), preventing null-publish race.
+        boolean tried = wantNew ? newCodeTried : oldCodeTried;
         GameCode cached = wantNew ? newCode : oldCode;
-        if (cached != null) {
+        if (cached != null || tried) {
             return cached;
-        }
-        if (wantNew ? newCodeTried : oldCodeTried) {
-            return null;
         }
         synchronized (codeLock) {
             if (wantNew) {
                 if (newCode == null && !newCodeTried && (oldCode == null || oldCodeTried)) {
-                    newCodeTried = true;
                     try {
                         newCode = GameCode.of(b.version);
                     } catch (Exception unreadable) {
                         newCode = null;
                     }
+                    newCodeTried = true;
                 }
                 return newCode;
             }
             if (oldCode == null && !oldCodeTried && (newCode == null || newCodeTried)) {
-                oldCodeTried = true;
                 try {
                     oldCode = GameCode.of(a.version);
                 } catch (Exception unreadable) {
                     oldCode = null;
                 }
+                oldCodeTried = true;
             }
             return oldCode;
         }
