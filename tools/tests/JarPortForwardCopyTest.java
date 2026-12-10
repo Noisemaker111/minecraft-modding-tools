@@ -188,8 +188,8 @@ final class JarPortForwardCopyTest {
             "what 2.0 dropped whose 1.0 code uses only 2.0 links; a dropped field, constructor or super call, and a method the game overrides, stay breaks: " + unlinked);
 
         List<String> copiedFor = Json.object(run.get("changed")).keySet().stream().filter(k -> k.startsWith("older game code copied for: ")).toList();
-        JarPortTest.expect(copiedFor.equals(List.of("older game code copied for: [net.minecraft.c9.Box.doubled()I, net.minecraft.c9.Box.label()Ljava/lang/String;, "
-            + "net.minecraft.c9.Box.of(Ljava/lang/String;Ljava/lang/String;)Lnet/minecraft/c9/Box;, net.minecraft.c9.Box.renamedUse()I]")),
+        JarPortTest.expect(copiedFor.equals(List.of("older game code copied for: [net.minecraft.c9.Box.doubled()I, net.minecraft.c9.Box.label()Ljava.lang.String;, "
+            + "net.minecraft.c9.Box.of(Ljava.lang.String;Ljava.lang.String;)Lnet.minecraft.c9.Box;, net.minecraft.c9.Box.renamedUse()I]")),
             "copies only where the port has no answer of its own (routed() follows the route, ruled() the rule): " + copiedFor);
         List<String> carried = ported.keySet().stream().filter(n -> n.startsWith("mmt/standin/")).sorted().toList();
         String home = port.newerCode.copiedHome("forward.jar") + "net/minecraft/c9/Box.class";
