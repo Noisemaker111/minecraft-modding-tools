@@ -112,6 +112,10 @@ final class Overrides {
         } else if (supers.stream().anyMatch(s -> Exposure.declaring(port.b, s, 'm', m.name, mapped) != null)) {
             return; // still overrides as written
         }
+        String[] hook = took == null ? port.finalOverrides.routedHook(mod, rc, m, decl.owner(), supers) : null;
+        if (hook != null && hooked(mod, rc, m, decl.owner(), hook, mapped, supers)) {
+            return;
+        }
         String[] to = moved;
         if (moved[2].equals(mapped) && supers.stream().anyMatch(s -> Exposure.declaring(port.b, s, 'm', to[1], to[2]) != null)) {
             mod.renamedDecl.put(rc.name + "." + m.name + m.desc, new String[] { moved[1], moved[2] });
@@ -221,7 +225,7 @@ final class Overrides {
             params[k + i] = now[i];
         }
         // An old parameter the body never reads ((mc, parent) -> new Screen(parent)) gets a default.
-        if (!sources(paired, via, k, from, steps, i -> unread != null && unread[k + i])) {
+        if (!sources(paired, via, k, from, steps, i -> unread != null && unread[k + i], i -> supplier(was[i]) != null)) {
             return null;
         }
         String newDesc = Type.getMethodDescriptor(Type.getType(port.desc(Type.getReturnType(m.desc).getDescriptor())), params);
@@ -293,7 +297,7 @@ final class Overrides {
         String[][] via = Retype.withoutThis(port.retype.conversions(iface, name, sam, moved, paired));
         int[] from = new int[was.length];
         String[][] steps = new String[was.length][];
-        if (!sources(paired, via, 0, from, steps, i -> false)) {
+        if (!sources(paired, via, 0, from, steps, i -> false, i -> false)) {
             return null;
         }
         Type[] params = new Type[caps.length + now.length];
@@ -513,7 +517,165 @@ final class Overrides {
      * new ones by type (same types in another order, some added, one now narrower), or a default where the mod's body
      * never reads it. The result must serve as the new one. Anything else stays an override the game no longer calls.
      */
+    /**
+     * A mod method overriding a game method the update made final under another descriptor, which now hands its call to
+     * a hook taking more (routedHook: 1.21.2's final void hurt calls hurtServer(ServerLevel, DamageSource, float)): the
+     * method moves under the hook, what the hook takes more at hand for the calls in it. Its super call to the old
+     * method goes to the hook above, given those values (a super call to the old method would reach the final one, and
+     * through it this body again); where the hook above is abstract, to the code the game's own subclasses that relied
+     * on the old method write for it (FinalOverrides.defaultBody). False when it cannot move so.
+     */
+    boolean hooked(JarPort.Mod mod, GameDiff.RawCls rc, GameDiff.RawMeth m, String gameOwner, String[] hook, String mapped, List<String> supers) {
+        boolean calls = port.finalOverrides.callsSuperDirectly(mod, rc.name, m);
+        String[] superTo = null;
+        FinalOverrides.Copy copy = null;
+        if (calls) {
+            GameDiff.Cls impl = null;
+            for (String s : supers) {
+                impl = Exposure.declaring(port.b, s, 'm', hook[1], hook[2]);
+                if (impl != null) {
+                    break;
+                }
+            }
+            if (impl == null) {
+                return false;
+            }
+            if ((impl.methods.get(hook[1] + hook[2]).flags & Opcodes.ACC_ABSTRACT) != 0) {
+                copy = port.finalOverrides.defaultBody(supers.get(0), m.name, m.desc, hook[1], hook[2], rc.name, true);
+                if (copy == null) {
+                    JarPort.why(rc.name + "." + m.name + m.desc, "H no code above for the super call to the hook " + hook[1]);
+                    return false;
+                }
+                superTo = new String[] { rc.name, copy.as(), hook[2], "mod" };
+            } else {
+                superTo = new String[] { impl.name, hook[1], hook[2], "" };
+            }
+        }
+        if (!bridge(mod, rc, m, gameOwner, hook, mapped, supers, true)) {
+            return false;
+        }
+        List<Bridge> own = mod.bridges.get(rc.name);
+        if (calls && own.get(own.size() - 1).via() == null) {
+            own.remove(own.size() - 1); // only a moved body has what the hook takes for the super call
+            return false;
+        }
+        if (copy != null) {
+            mod.copies.computeIfAbsent(rc.name, x -> new ArrayList<>()).add(copy);
+        }
+        if (superTo != null) {
+            mod.superHook.put(rc.name + "." + m.name + m.desc, "given:" + String.join(" ", superTo));
+        }
+        mod.change("override of a method the update made final moved to the hook it calls, given what the hook takes more");
+        return true;
+    }
+
+    /**
+     * Whether a mod method's body calls a game method that now takes a value of a type added among the new parameters
+     * (1.21.2's spawnAtLocation(ItemLike) override calling super.spawnAtLocation(item), now spawnAtLocation(ServerLevel,
+     * ItemLike)): moved to the new signature, that call is given the new parameter (MovedBodies.given).
+     */
+    boolean needsGiven(JarPort.Mod mod, GameDiff.RawCls rc, GameDiff.RawMeth m, Type[] params, Type[] was) {
+        List<Type> added = new ArrayList<>(Arrays.asList(params));
+        for (Type t : was) {
+            added.remove(t);
+        }
+        byte[] bytes = mod.bytes.get(rc.name);
+        if (added.isEmpty() || bytes == null) {
+            return false;
+        }
+        boolean[] needs = { false };
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                return !name.equals(m.name) || !desc.equals(m.desc) ? null : new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String o, String n, String d, boolean itf) {
+                        JarPort.Decl decl = o.startsWith("[") || n.startsWith("<") ? null : port.links.declaringOld(mod, o, 'm', n, d);
+                        if (decl == null || !decl.game()) {
+                            return;
+                        }
+                        String[] r = port.route.method(decl.owner(), n, d);
+                        List<Type> had = Arrays.asList(Type.getArgumentTypes(port.desc(d)));
+                        for (Type t : Type.getArgumentTypes(r[2])) {
+                            needs[0] |= added.contains(t) && !had.contains(t);
+                        }
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return needs[0];
+    }
+
+    /** An old parameter no new one gives, given what the new release's own accessor for its type returns (supplier). */
+    static final int SUPPLIED = -4;
+
+    final Map<String, Optional<String[]>> suppliers = new HashMap<>();
+
+    /**
+     * {owner, name, desc} (new names) of the one public static method of the new release's game classes that takes
+     * nothing and gives type t (new names) exactly, where the old release had none: the update made that value one code
+     * asks for where it was passed (1.21.2's Profiler.get(), as PreparableReloadListener.reload stopped passing its two
+     * ProfilerFillers and the game's own listeners call it instead). Null otherwise.
+     */
+    String[] supplier(Type t) {
+        if (t.getSort() != Type.OBJECT) {
+            return null;
+        }
+        return suppliers.computeIfAbsent(t.getDescriptor(), d -> {
+            String[] found = null;
+            for (GameDiff.Cls c : port.b.classes.values()) {
+                if (c.loader || c.library || (c.flags & Opcodes.ACC_PUBLIC) == 0) {
+                    continue;
+                }
+                for (GameDiff.Meth m : c.methods.values()) {
+                    if ((m.flags & (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC)) == (Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC) && m.desc.equals("()" + d)) {
+                        if (found != null) {
+                            return Optional.empty();
+                        }
+                        found = new String[] { c.name, m.name, m.desc };
+                    }
+                }
+            }
+            String old = "()" + port.oldDesc(d);
+            for (GameDiff.Cls c : found == null ? List.<GameDiff.Cls>of() : port.a.classes.values()) {
+                for (GameDiff.Meth m : c.methods.values()) {
+                    if ((m.flags & Opcodes.ACC_STATIC) != 0 && m.desc.equals(old)) {
+                        return Optional.empty();
+                    }
+                }
+            }
+            return Optional.ofNullable(found);
+        }).orElse(null);
+    }
+
+    /** The call that gives an old parameter of type was (old names) its supplier's value, written in the old release's names. */
+    void supply(MethodVisitor mv, Type was) {
+        String[] s = supplier(Type.getType(port.desc(was.getDescriptor())));
+        GameDiff.Cls holder = port.b.classes.get(s[0]);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, port.inverse.getOrDefault(s[0], s[0]), s[1], port.oldDesc(s[2]), holder != null && (holder.flags & Opcodes.ACC_INTERFACE) != 0);
+    }
+
+    /** convert, with SUPPLIED for an old parameter that is read and that no new one gives where its type has a supplier. */
+    int[] supplied(Type[] params, Type[] was, boolean[] unread) {
+        boolean[] open = new boolean[was.length];
+        for (int j = 0; j < was.length; j++) {
+            open[j] = unread != null && unread[j] || supplier(was[j]) != null;
+        }
+        int[] out = convert(params, was, open);
+        for (int j = 0; out != null && j < was.length; j++) {
+            if (out[j] == -1 && !(unread != null && unread[j])) {
+                out[j] = SUPPLIED;
+            }
+        }
+        return out;
+    }
+
     boolean bridge(JarPort.Mod mod, GameDiff.RawCls rc, GameDiff.RawMeth m, String gameOwner, String[] moved, String mapped, List<String> supers) {
+        return bridge(mod, rc, m, gameOwner, moved, mapped, supers, false);
+    }
+
+    /** bridge; move: the body moves to the new signature wherever it can, never only bridged (hooked). */
+    boolean bridge(JarPort.Mod mod, GameDiff.RawCls rc, GameDiff.RawMeth m, String gameOwner, String[] moved, String mapped, List<String> supers, boolean move) {
         GameDiff.Meth now = null;
         for (String s : supers) {
             GameDiff.Cls holder = Exposure.declaring(port.b, s, 'm', moved[1], moved[2]);
@@ -538,16 +700,24 @@ final class Overrides {
         }
         Type[] was = Type.getArgumentTypes(mapped), params = Type.getArgumentTypes(moved[2]);
         boolean[] unread = unread(mod, rc.name, m.name, m.desc, (m.flags & Opcodes.ACC_STATIC) != 0, was.length);
-        int[] from = convert(params, was, unread);
+        int[] converted = convert(params, was, unread);
+        int[] from = converted != null ? converted : supplied(params, was, unread);
         int access = (rc.flags & Opcodes.ACC_INTERFACE) != 0 ? Opcodes.ACC_PUBLIC : m.flags & (Opcodes.ACC_PUBLIC | Opcodes.ACC_PROTECTED);
+        // A moved body needs stack map frames to carry over.
+        boolean movable = (rc.flags & Opcodes.ACC_INTERFACE) == 0 && (m.flags & Opcodes.ACC_ABSTRACT) == 0 && mod.bytes.get(rc.name) != null
+            && (new ClassReader(mod.bytes.get(rc.name)).readShort(6) & 0xFFFF) >= Opcodes.V1_6;
+        if (from != null && movable && (move || needsGiven(mod, rc, m, params, was))) {
+            // Each old parameter as it was bridged, the body moved so its calls get what the game passes now.
+            mod.bridges.computeIfAbsent(rc.name, k -> new ArrayList<>()).add(new Bridge(moved[1], moved[2], m.name, m.desc, from, m.flags & ~Opcodes.ACC_ABSTRACT, new String[was.length][]));
+            return true;
+        }
         if (from != null) {
             mod.bridges.computeIfAbsent(rc.name, k -> new ArrayList<>()).add(new Bridge(moved[1], moved[2], m.name, m.desc, from, access | Opcodes.ACC_SYNTHETIC, null));
             return true;
         }
         // Parameters that changed type: each old one from a new one, through what the game's own overrides use for it.
-        if ((rc.flags & Opcodes.ACC_INTERFACE) != 0 || (m.flags & Opcodes.ACC_ABSTRACT) != 0 || mod.bytes.get(rc.name) == null
-            || (new ClassReader(mod.bytes.get(rc.name)).readShort(6) & 0xFFFF) < Opcodes.V1_6) {
-            return false; // a moved body needs stack map frames to carry over
+        if (!movable) {
+            return false;
         }
         int[] paired = pair(params, was);
         String[][] via = port.retype.conversions(gameOwner, m.name, m.desc, moved, paired);
@@ -556,7 +726,7 @@ final class Overrides {
         from = new int[was.length];
         String[][] steps = new String[was.length][];
         boolean[] unused = unread;
-        if (!sources(paired, via, 0, from, steps, i -> unused != null && unused[i] || onlyPassed(mod, rc.name, m, Conversions.slots(was)[i]))) {
+        if (!sources(paired, via, 0, from, steps, i -> unused != null && unused[i] || onlyPassed(mod, rc.name, m, Conversions.slots(was)[i]), i -> supplier(was[i]) != null)) {
             return false;
         }
         mod.bridges.computeIfAbsent(rc.name, k -> new ArrayList<>()).add(new Bridge(moved[1], moved[2], m.name, m.desc, from, m.flags & ~Opcodes.ACC_ABSTRACT, steps));
@@ -610,9 +780,10 @@ final class Overrides {
     /**
      * Where each old parameter (paired: its place among the new ones, or -1) comes from, written into from and steps at
      * at + its index: the new parameter it pairs with, else the one the game's code works it out from (via), else none
-     * (-1) where unused says nothing reads it. False when one has no source.
+     * (-1) where unused says nothing reads it, else what its type's supplier gives (SUPPLIED) where supplied says it has
+     * one. False when one has no source.
      */
-    static boolean sources(int[] paired, String[][] via, int at, int[] from, String[][] steps, java.util.function.IntPredicate unused) {
+    static boolean sources(int[] paired, String[][] via, int at, int[] from, String[][] steps, java.util.function.IntPredicate unused, java.util.function.IntPredicate supplied) {
         for (int i = 0; i < paired.length; i++) {
             if (paired[i] >= 0) {
                 from[at + i] = at + paired[i];
@@ -621,6 +792,8 @@ final class Overrides {
                 steps[at + i] = Arrays.copyOfRange(via[i], 1, via[i].length);
             } else if (unused.test(i)) {
                 from[at + i] = -1;
+            } else if (supplied.test(i)) {
+                from[at + i] = SUPPLIED;
             } else {
                 return false;
             }
@@ -805,7 +978,9 @@ final class Overrides {
         int stack = isStatic ? 0 : 1;
         for (int j = 0; j < was.length; j++) {
             int f = br.from()[j];
-            if (f < 0) {
+            if (f == SUPPLIED) {
+                supply(mv, was[j]);
+            } else if (f < 0) {
                 Conversions.pushDefault(mv, was[j]);
             } else {
                 mv.visitVarInsn(now[f].getOpcode(Opcodes.ILOAD), slots[f]);

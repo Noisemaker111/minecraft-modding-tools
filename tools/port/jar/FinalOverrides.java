@@ -55,6 +55,101 @@ final class FinalOverrides {
         return hook == null || (hook.flags & (Opcodes.ACC_FINAL | Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) != 0 ? null : new String[] { fin.name, h, mapped };
     }
 
+    /**
+     * {class, name, desc} (new names) of the overridable method a mod method's game method hands its call to where the
+     * update made it final under another descriptor and the hook takes more than it did (1.21.2: Entity.hurt(DamageSource,
+     * float) gave whether it hurt and was overridden; now a final void hurt hands its call to the abstract
+     * hurtServer(ServerLevel, DamageSource, float)). The route map says where gameOwner's method went, or where the top of
+     * its override family's did (it maps Entity.hurt; LivingEntity's, which no longer exists, it maps nowhere). Null when
+     * the method is not newly final there or calls no such one.
+     */
+    String[] routedHook(JarPort.Mod mod, GameDiff.RawCls rc, GameDiff.RawMeth m, String gameOwner, List<String> supers) {
+        String mapped = port.desc(m.desc);
+        String[] moved = port.route.method(gameOwner, m.name, m.desc);
+        if (moved[2].equals(mapped)) {
+            moved = port.route.method(port.retype.root(gameOwner, m.name, m.desc), m.name, m.desc);
+        }
+        if (moved[2].equals(mapped) || finalBefore(mod, rc, m)) {
+            return null;
+        }
+        for (String s : supers) {
+            GameDiff.Cls k = Exposure.declaring(port.b, s, 'm', moved[1], moved[2]);
+            if (k != null) {
+                return (k.methods.get(moved[1] + moved[2]).flags & Opcodes.ACC_FINAL) == 0 ? null : hookOf(k, moved[1], moved[2], mapped);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * {class, name, desc} (new names) of the one overridable method the final method name+desc of fin calls on its object
+     * that takes each parameter of was (a descriptor, new names) and more, and gives what was gives. Null when there is
+     * not exactly one.
+     */
+    String[] hookOf(GameDiff.Cls fin, String name, String desc, String was) {
+        GameCode code = port.code(port.b);
+        Map<String, String> bodies = code == null ? null : code.bodies(fin.name, x -> x);
+        String body = bodies == null ? null : bodies.get(name + desc);
+        if (body == null) {
+            return null;
+        }
+        Set<String> called = new HashSet<>();
+        Matcher calls = Pattern.compile("(?m)^18[25]:([^\\n.]+)\\.([^\\n.(]+)(\\([^\\n]*)$").matcher(body);
+        while (calls.find()) {
+            String h = calls.group(2), hd = calls.group(3);
+            if (!h.equals(name) && Linking.subtype(port.b, fin.name, calls.group(1)) && Type.getReturnType(hd).equals(Type.getReturnType(was)) && takesMore(hd, was)) {
+                called.add(h + hd);
+            }
+        }
+        if (called.size() != 1) {
+            return null;
+        }
+        String sig = called.iterator().next();
+        String h = sig.substring(0, sig.indexOf('(')), hd = sig.substring(h.length());
+        GameDiff.Cls holder = Exposure.declaring(port.b, fin.name, 'm', h, hd);
+        GameDiff.Meth hook = holder == null ? null : holder.methods.get(h + hd);
+        return hook == null || (hook.flags & (Opcodes.ACC_FINAL | Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) != 0 ? null : new String[] { holder.name, h, hd };
+    }
+
+    /** Whether desc's parameters hold each of was's, as many times, and more besides. */
+    static boolean takesMore(String desc, String was) {
+        List<Type> left = new ArrayList<>(Arrays.asList(Type.getArgumentTypes(desc)));
+        for (Type t : Type.getArgumentTypes(was)) {
+            if (!left.remove(t)) {
+                return false;
+            }
+        }
+        return !left.isEmpty();
+    }
+
+    /**
+     * {name, desc} (old names) of the method of game class k (new names) whose new form the update made final, handing its
+     * call to k's method n (routedHook seen from the hook: Entity.hurt(DamageSource, float) for hurtServer), or null.
+     */
+    String[] hookedBy(GameDiff.Cls k, GameDiff.Meth n) {
+        GameDiff.Cls old = port.a.classes.get(port.inverse.getOrDefault(k.name, k.name));
+        String[] found = null;
+        for (GameDiff.Meth om : old == null ? List.<GameDiff.Meth>of() : old.methods.values()) {
+            if (om.name.startsWith("<") || (om.flags & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL)) != 0) {
+                continue;
+            }
+            String[] moved = port.route.method(old.name, om.name, om.desc);
+            String mapped = port.desc(om.desc);
+            GameDiff.Meth now = moved[2].equals(mapped) ? null : k.methods.get(moved[1] + moved[2]);
+            if (now == null || (now.flags & Opcodes.ACC_FINAL) == 0) {
+                continue;
+            }
+            String[] hook = hookOf(k, moved[1], moved[2], mapped);
+            if (hook != null && hook[1].equals(n.name) && hook[2].equals(n.desc)) {
+                if (found != null) {
+                    return null;
+                }
+                found = new String[] { om.name, om.desc };
+            }
+        }
+        return found;
+    }
+
     /** Whether the game method a mod method overrides was final in the old release too (opened for the mod, then). */
     boolean finalBefore(JarPort.Mod mod, GameDiff.RawCls rc, GameDiff.RawMeth m) {
         for (GameDiff.RawCls c = rc; c != null; c = c.sup == null ? null : mod.classes.get(c.sup)) {
@@ -137,10 +232,21 @@ final class FinalOverrides {
      * and it uses only what the mod class inherits too. Null otherwise.
      */
     Copy defaultBody(String k, String o, String od, String h, String hd, String modClass) {
+        return defaultBody(k, o, od, h, hd, modClass, false);
+    }
+
+    /**
+     * defaultBody; most: the code most of those subclasses write, at least two and more than any other (1.21.2's
+     * Marker, Interaction, AreaEffectCloud... return false from hurtServer, as Entity.hurt's default ended), where the
+     * hook is one the old method's final new form hands its call to (hookedBy) rather than its own split code.
+     */
+    Copy defaultBody(String k, String o, String od, String h, String hd, String modClass, boolean most) {
         GameCode code = port.code(port.b);
         if (code == null) {
             return null;
         }
+        Map<String, Integer> count = new HashMap<>();
+        Map<String, String> from = new HashMap<>();
         Set<String> seen = new HashSet<>();
         String chosen = null;
         for (GameDiff.Cls sub : port.links.declaring(port.b, h + hd, k)) {
@@ -155,7 +261,15 @@ final class FinalOverrides {
             if (text != null && copyable(code, sub.name, h, hd, k)) {
                 seen.add(text);
                 chosen = sub.name;
+                String same = text.replace(sub.name + ".", "this.");
+                count.merge(same, 1, Integer::sum);
+                from.putIfAbsent(same, sub.name);
             }
+        }
+        if (most && seen.size() > 1) {
+            List<Map.Entry<String, Integer>> best = count.entrySet().stream().sorted(Map.Entry.<String, Integer>comparingByValue().reversed()).limit(2).toList();
+            boolean clear = best.get(0).getValue() >= 2 && (best.size() == 1 || best.get(1).getValue() < best.get(0).getValue());
+            return clear ? new Copy(from.get(best.get(0).getKey()), h, hd, h + "$default", Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC) : null;
         }
         return seen.size() == 1 ? new Copy(chosen, h, hd, h + "$default", Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC) : null;
     }
