@@ -20,14 +20,56 @@ import org.objectweb.asm.*;
 final class Retype {
     final JarPort port;
 
-    Retype(JarPort port) {
-        this.port = port;
-    }
-
-    final Map<String, String[][]> learned = new HashMap<>(); // game method key -> per old parameter: {from, steps...} or null
+    final Map<String, String[][]> learned; // game method key -> per old parameter: {from, steps...} or null
     // Shared thread-safe cache across workers of the same step (used only when no class route is dropped).
     Retype shared;
-    final Map<String, String[][]> conversionsCache = new java.util.concurrent.ConcurrentHashMap<>();
+    final Map<String, String[][]> conversionsCache;
+    final Map<String, Object> keyLocks;
+    final Object poolLock;
+    final Map<String, Map<String, Integer>> pool; // "new type>old type" -> steps -> the game's uses
+    final Set<String> pooledPairs;
+    final Map<String, String> followed; // "owner.name+desc#i" -> a reading, CONFLICT, or "" for nothing shown
+    final Map<String, Optional<GameDiff.Body>> bodies;
+    final Map<String, String> followCache;
+    final Map<String, String> canonicalSteps;
+    final Map<String, List<String>> overridersOf;
+
+    Retype(JarPort port) {
+        this.port = port;
+        this.learned = new java.util.concurrent.ConcurrentHashMap<>();
+        this.conversionsCache = new java.util.concurrent.ConcurrentHashMap<>();
+        this.keyLocks = new java.util.concurrent.ConcurrentHashMap<>();
+        this.poolLock = new Object();
+        this.pool = new HashMap<>();
+        this.pooledPairs = new HashSet<>();
+        this.followed = new java.util.concurrent.ConcurrentHashMap<>();
+        this.bodies = Collections.synchronizedMap(new LinkedHashMap<>(256, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Optional<GameDiff.Body>> eldest) {
+                return size() > 2_000;
+            }
+        });
+        this.followCache = new java.util.concurrent.ConcurrentHashMap<>();
+        this.canonicalSteps = new java.util.concurrent.ConcurrentHashMap<>();
+        this.overridersOf = new java.util.concurrent.ConcurrentHashMap<>();
+    }
+
+    /** Per-call scratch view sharing thread-safe caches with base while keeping DFS state (following/asked/cut/filling) private. */
+    private Retype(Retype base) {
+        this.port = base.port;
+        this.shared = null;
+        this.learned = base.learned;
+        this.conversionsCache = base.conversionsCache;
+        this.keyLocks = base.keyLocks;
+        this.poolLock = base.poolLock;
+        this.pool = base.pool;
+        this.pooledPairs = base.pooledPairs;
+        this.followed = base.followed;
+        this.bodies = base.bodies;
+        this.followCache = base.followCache;
+        this.canonicalSteps = base.canonicalSteps;
+        this.overridersOf = base.overridersOf;
+    }
 
     /**
      * For each old parameter of a game method (old owner, name, desc) that paired leaves without a new parameter of the
@@ -42,16 +84,17 @@ final class Retype {
             if (cached != null) {
                 return cached == NONE ? null : cloneConversions(cached);
             }
-            // Warm GameCode outside the Retype monitor so concurrent threads do not stall while client jars/mappings load.
+            // Warm GameCode outside per-key lock so concurrent threads do not stall while client jars/mappings load.
             shared.port.code(shared.port.a);
             shared.port.code(shared.port.b);
+            Object lock = shared.keyLocks.computeIfAbsent("c:" + key, k -> new Object());
             String[][] computed;
-            synchronized (shared) {
+            synchronized (lock) {
                 cached = shared.conversionsCache.get(key);
                 if (cached != null) {
                     return cached == NONE ? null : cloneConversions(cached);
                 }
-                computed = shared.computeConversions(owner, name, desc, moved, paired);
+                computed = new Retype(shared).computeConversions(owner, name, desc, moved, paired);
                 shared.conversionsCache.put(key, computed == null ? NONE : cloneConversions(computed));
             }
             return computed;
@@ -67,11 +110,21 @@ final class Retype {
         return copy;
     }
 
-    private synchronized String[][] computeConversions(String owner, String name, String desc, String[] moved, int[] paired) {
+    private String[][] computeConversions(String owner, String name, String desc, String[] moved, int[] paired) {
         // The whole override family is the evidence: every game class that overrides the topmost declaration.
         String root = root(owner, name, desc);
-        String[][] found = learned.computeIfAbsent(root + "." + name + desc + "->" + moved[1] + moved[2] + Arrays.toString(paired),
-            k -> Objects.requireNonNullElse(learn(root, name, desc, moved, paired), NONE));
+        String lkey = root + "." + name + desc + "->" + moved[1] + moved[2] + Arrays.toString(paired);
+        String[][] found = learned.get(lkey);
+        if (found == null) {
+            Object llock = keyLocks.computeIfAbsent("l:" + lkey, k -> new Object());
+            synchronized (llock) {
+                found = learned.get(lkey);
+                if (found == null) {
+                    found = Objects.requireNonNullElse(learn(root, name, desc, moved, paired), NONE);
+                    learned.put(lkey, found);
+                }
+            }
+        }
         if (filling) {
             return found == NONE ? null : found;
         }
@@ -161,8 +214,6 @@ final class Retype {
         }
         return out;
     }
-    final Map<String, Map<String, Integer>> pool = new HashMap<>(); // "new type>old type" -> steps -> the game's uses
-    final Set<String> pooledPairs = new HashSet<>();
     boolean filling;
 
     /**
@@ -171,25 +222,28 @@ final class Retype {
      */
     String pooled(String got, String had) {
         String key = got + ">" + had;
-        if (pooledPairs.add(key)) {
-            filling = true;
-            try {
-                for (var e : port.route.methods.entrySet()) {
-                    String k = e.getKey();
-                    int dot = k.lastIndexOf('.', k.indexOf('('));
-                    String owner = k.substring(0, dot), rest = k.substring(dot + 1), name = rest.substring(0, rest.indexOf('(')), desc = rest.substring(name.length());
-                    String[] moved = port.route.method(owner, name, desc);
-                    if (!port.a.classes.containsKey(owner) || !port.desc(desc).contains(had) || !moved[2].contains(got) || moved[2].equals(port.desc(desc))) {
-                        continue;
+        String best;
+        synchronized (poolLock) {
+            if (pooledPairs.add(key)) {
+                filling = true;
+                try {
+                    for (var e : port.route.methods.entrySet()) {
+                        String k = e.getKey();
+                        int dot = k.lastIndexOf('.', k.indexOf('('));
+                        String owner = k.substring(0, dot), rest = k.substring(dot + 1), name = rest.substring(0, rest.indexOf('(')), desc = rest.substring(name.length());
+                        String[] moved = port.route.method(owner, name, desc);
+                        if (!port.a.classes.containsKey(owner) || !port.desc(desc).contains(had) || !moved[2].contains(got) || moved[2].equals(port.desc(desc))) {
+                            continue;
+                        }
+                        Type[] was = Type.getArgumentTypes(desc), now = Type.getArgumentTypes(moved[2]);
+                        conversions(owner, name, desc, moved, Overrides.pair(now, Arrays.stream(was).map(t -> Type.getType(port.desc(t.getDescriptor()))).toArray(Type[]::new)));
                     }
-                    Type[] was = Type.getArgumentTypes(desc), now = Type.getArgumentTypes(moved[2]);
-                    conversions(owner, name, desc, moved, Overrides.pair(now, Arrays.stream(was).map(t -> Type.getType(port.desc(t.getDescriptor()))).toArray(Type[]::new)));
+                } finally {
+                    filling = false;
                 }
-            } finally {
-                filling = false;
             }
+            best = agreed(pool.getOrDefault(key, Map.of()));
         }
-        String best = agreed(pool.getOrDefault(key, Map.of()));
         return best != null && stepsLink("0 " + best) ? best : null;
     }
 
@@ -255,12 +309,14 @@ final class Retype {
                 });
             }
         }
-        for (int i = 0; i < was.length; i++) {
-            for (var e : votes.get(i).entrySet()) {
-                String[] parts = e.getKey().split(" ", 2);
-                if (parts.length == 2 && Integer.parseInt(parts[0]) != MixinRetargets.THIS) {
-                    pool.computeIfAbsent(now[Integer.parseInt(parts[0])].getDescriptor() + ">" + port.desc(was[i].getDescriptor()), k -> new HashMap<>())
-                        .merge(parts[1], e.getValue(), Integer::sum);
+        synchronized (poolLock) {
+            for (int i = 0; i < was.length; i++) {
+                for (var e : votes.get(i).entrySet()) {
+                    String[] parts = e.getKey().split(" ", 2);
+                    if (parts.length == 2 && Integer.parseInt(parts[0]) != MixinRetargets.THIS) {
+                        pool.computeIfAbsent(now[Integer.parseInt(parts[0])].getDescriptor() + ">" + port.desc(was[i].getDescriptor()), k -> new HashMap<>())
+                            .merge(parts[1], e.getValue(), Integer::sum);
+                    }
                 }
             }
         }
@@ -405,16 +461,8 @@ final class Retype {
 
     static final int FOLLOW_DEPTH = 8, FOLLOW_CALLERS = 64;
     static final String CONFLICT = "!";
-    final Map<String, String> followed = new HashMap<>(); // "owner.name+desc#i" -> a reading, CONFLICT, or "" for nothing shown
     final Set<String> following = new HashSet<>();
     final Map<String, String> asked = new HashMap<>();
-    // The bodies read last, few enough that a port of many jars does not keep every game method it ever read.
-    final Map<String, Optional<GameDiff.Body>> bodies = new LinkedHashMap<>(256, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Optional<GameDiff.Body>> eldest) {
-            return size() > 2_000;
-        }
-    };
     boolean cut; // a reading was cut short by a loop or the depth: what it found is not kept
 
     /**
@@ -432,17 +480,16 @@ final class Retype {
      * took before matches the reading the game's code has wherever that float was used as it was (GameRenderer
      * .renderLevel's: true; the HUD's: false), and a method whose float reached both is not converted.
      */
-    final Map<String, String> followCache = new java.util.concurrent.ConcurrentHashMap<>();
-
     String[] follow(String owner, String name, String desc, int i) {
         if (shared != null && port.routesDropped == 0) {
             String key = owner + "." + name + desc + "#" + i;
             String cached = shared.followCache.get(key);
             if (cached == null) {
-                synchronized (shared) {
+                Object lock = shared.keyLocks.computeIfAbsent("f:" + key, k -> new Object());
+                synchronized (lock) {
                     cached = shared.followCache.get(key);
                     if (cached == null) {
-                        String r = shared.followed(owner, name, desc, i, 0);
+                        String r = new Retype(shared).followed(owner, name, desc, i, 0);
                         cached = r.isEmpty() || r.equals(CONFLICT) || !shared.stepsLink(r) ? "" : r;
                         shared.followCache.put(key, cached);
                     }
@@ -508,8 +555,6 @@ final class Retype {
         }
         return meant.isEmpty() ? "" : meant.size() > 1 ? CONFLICT : meant.values().iterator().next();
     }
-
-    final Map<String, String> canonicalSteps = new HashMap<>();
 
     /** A reading with each getter written out as what its new body reads from its object, as far as that goes. */
     String canonical(String reading) {
@@ -949,8 +994,6 @@ final class Retype {
         }
         return known.orElse(null);
     }
-
-    final Map<String, List<String>> overridersOf = new HashMap<>();
 
     /** The old release's classes that declare name+desc and are owner or extend it. Asked again for every override of a mod, and the answer is every game class read once. */
     List<String> overriders(String owner, String name, String desc) {

@@ -5,16 +5,16 @@ import org.objectweb.asm.*;
 /** JarPort's rewrite of one method's code: each instruction that uses a changed game member, handed to the fix for its kind of change. */
 final class Sites extends MethodVisitor {
 
-    final RetypedValues retypedValues = new RetypedValues(this);
-    final SuperCalls superCalls = new SuperCalls(this);
-    final MovedCalls movedCalls = new MovedCalls(this);
-    final ConvertedCalls convertedCalls = new ConvertedCalls(this);
-    final VoidedCalls voidedCalls = new VoidedCalls(this);
-    final DefaultedArguments defaultedArguments = new DefaultedArguments(this);
-    final ChainedCalls chainedCalls = new ChainedCalls(this);
-    final RuleAnswers ruleAnswers = new RuleAnswers(this);
-    final MovedBodies movedBodies = new MovedBodies(this);
-    final LambdaSites lambdaSites = new LambdaSites(this);
+    private RetypedValues retypedValues;
+    private SuperCalls superCalls;
+    private MovedCalls movedCalls;
+    private ConvertedCalls convertedCalls;
+    private VoidedCalls voidedCalls;
+    private DefaultedArguments defaultedArguments;
+    private ChainedCalls chainedCalls;
+    private RuleAnswers ruleAnswers;
+    private MovedBodies movedBodies;
+    private LambdaSites lambdaSites;
     final JarPort port;
 
     final JarPort.Mod mod;
@@ -22,26 +22,96 @@ final class Sites extends MethodVisitor {
     final List<String> callers;
     final String key;
     final String where;
-    final Dropped dropped;
+    final boolean[] touched;
+    Dropped dropped;
     final java.util.function.IntSupplier localsSupplier;
     int nextLocal = -1;
     int extraStack; // what code written in place of an instruction may push beyond it
     int fieldsSeen = -1, callsSeen = -1; // the method's field and method instructions so far, as ReadUses numbers them
 
     Sites(JarPort port, JarPort.Mod mod, MethodVisitor mv, int locals, List<String> targets, List<String> callers, String key, String where) {
-        this(port, mod, mv, () -> locals, targets, callers, key, where);
+        this(port, mod, mv, () -> locals, targets, callers, key, where, null);
     }
 
     Sites(JarPort port, JarPort.Mod mod, MethodVisitor mv, java.util.function.IntSupplier localsSupplier, List<String> targets, List<String> callers, String key, String where) {
-        super(Opcodes.ASM9, new Dropped(mod, mv));
+        this(port, mod, mv, localsSupplier, targets, callers, key, where, null);
+    }
+
+    Sites(JarPort port, JarPort.Mod mod, MethodVisitor mv, java.util.function.IntSupplier localsSupplier, List<String> targets, List<String> callers, String key, String where, boolean[] touched) {
+        super(Opcodes.ASM9, mv);
         this.port = port;
-        dropped = (Dropped) this.mv;
         this.mod = mod;
         this.localsSupplier = localsSupplier;
         this.targets = targets;
         this.callers = callers;
         this.key = key;
         this.where = where;
+        this.touched = touched;
+    }
+
+    void touch() {
+        if (touched != null) {
+            touched[0] = true;
+        }
+    }
+
+    void offerDropped(int opcode, String owner, String name, String desc, boolean itf, int size, String unlinked) {
+        touch();
+        if (dropped == null) {
+            dropped = new Dropped(mod, this.mv);
+            this.mv = dropped;
+        }
+        dropped.offer(opcode, owner, name, desc, itf, size, unlinked);
+    }
+
+    RetypedValues retypedValues() {
+        return retypedValues != null ? retypedValues : (retypedValues = new RetypedValues(this));
+    }
+
+    SuperCalls superCalls() {
+        return superCalls != null ? superCalls : (superCalls = new SuperCalls(this));
+    }
+
+    MovedCalls movedCalls() {
+        return movedCalls != null ? movedCalls : (movedCalls = new MovedCalls(this));
+    }
+
+    ConvertedCalls convertedCalls() {
+        return convertedCalls != null ? convertedCalls : (convertedCalls = new ConvertedCalls(this));
+    }
+
+    VoidedCalls voidedCalls() {
+        return voidedCalls != null ? voidedCalls : (voidedCalls = new VoidedCalls(this));
+    }
+
+    DefaultedArguments defaultedArguments() {
+        return defaultedArguments != null ? defaultedArguments : (defaultedArguments = new DefaultedArguments(this));
+    }
+
+    ChainedCalls chainedCalls() {
+        return chainedCalls != null ? chainedCalls : (chainedCalls = new ChainedCalls(this));
+    }
+
+    RuleAnswers ruleAnswers() {
+        return ruleAnswers != null ? ruleAnswers : (ruleAnswers = new RuleAnswers(this));
+    }
+
+    MovedBodies movedBodies() {
+        return movedBodies != null ? movedBodies : (movedBodies = new MovedBodies(this));
+    }
+
+    LambdaSites lambdaSites() {
+        return lambdaSites != null ? lambdaSites : (lambdaSites = new LambdaSites(this));
+    }
+
+    String[] peekNews() {
+        return news == null || news.isEmpty() ? null : news.peek();
+    }
+
+    void popNews() {
+        if (news != null) {
+            news.pop();
+        }
     }
 
     int nextLocal() {
@@ -84,10 +154,19 @@ final class Sites extends MethodVisitor {
     public void visitFieldInsn(int opcode, String owner, String name, String desc) {
         fresh = false;
         fieldsSeen++;
-        port.types(mod, desc, where);
-        owner = mod.shadowTargets.getOrDefault(owner + "." + name, owner);
-        String[] own = mod.renamedDecl.get(owner + "." + name);
+        if (desc.indexOf('L') >= 0) {
+            port.types(mod, desc, where);
+        }
+        if (!mod.shadowTargets.isEmpty()) {
+            String mappedOwner = mod.shadowTargets.get(owner + "." + name);
+            if (mappedOwner != null) {
+                owner = mappedOwner;
+                touch();
+            }
+        }
+        String[] own = mod.renamedDecl.isEmpty() ? null : mod.renamedDecl.get(owner + "." + name);
         if (own != null) {
+            touch();
             super.visitFieldInsn(opcode, owner, own[0], desc);
             return;
         }
@@ -98,31 +177,31 @@ final class Sites extends MethodVisitor {
         }
         boolean read = opcode == Opcodes.GETFIELD || opcode == Opcodes.GETSTATIC;
         String[] t = port.links.target(mod, callers, owner, read ? 'r' : 'f', name, desc, decl);
-        if (t == null && read && chainedCalls.chain(decl.owner() + "." + name, Type.getType(desc), opcode == Opcodes.GETSTATIC, "")) {
-            mod.change("field read through a chain");
-            return;
-        }
-        if (t == null && read) {
-            String[] added = ruleAnswers.fix(List.of(owner, decl.owner()), name, null, opcode == Opcodes.GETSTATIC ? "()" + desc : "(L" + owner + ";)" + desc, opcode == Opcodes.GETFIELD);
-            if (added != null) {
-                invokeAdded(added);
-                mod.change("field read replaced by a port rule");
-                return;
-            }
-        }
-        if (t == null && !read) {
-            // A write through what replaces it ("name=": $0 the receiver unless static, then the value).
-            String[] added = ruleAnswers.fix(List.of(owner, decl.owner()), name + "=", null, opcode == Opcodes.PUTSTATIC ? "(" + desc + ")V" : "(L" + owner + ";" + desc + ")V", opcode == Opcodes.PUTFIELD);
-            if (added != null) {
-                invokeAdded(added);
-                mod.change("field write replaced by a port rule");
-                return;
-            }
-        }
-        if (t == null && read && retypedValues.retyped(opcode, owner, name, desc, decl)) {
-            return;
-        }
         if (t == null) {
+            touch();
+            if (read && chainedCalls().chain(decl.owner() + "." + name, Type.getType(desc), opcode == Opcodes.GETSTATIC, "")) {
+                mod.change("field read through a chain");
+                return;
+            }
+            if (read) {
+                String[] added = ruleAnswers().fix(List.of(owner, decl.owner()), name, null, opcode == Opcodes.GETSTATIC ? "()" + desc : "(L" + owner + ";)" + desc, opcode == Opcodes.GETFIELD);
+                if (added != null) {
+                    invokeAdded(added);
+                    mod.change("field read replaced by a port rule");
+                    return;
+                }
+            } else {
+                // A write through what replaces it ("name=": $0 the receiver unless static, then the value).
+                String[] added = ruleAnswers().fix(List.of(owner, decl.owner()), name + "=", null, opcode == Opcodes.PUTSTATIC ? "(" + desc + ")V" : "(L" + owner + ";" + desc + ")V", opcode == Opcodes.PUTFIELD);
+                if (added != null) {
+                    invokeAdded(added);
+                    mod.change("field write replaced by a port rule");
+                    return;
+                }
+            }
+            if (read && retypedValues().retyped(opcode, owner, name, desc, decl)) {
+                return;
+            }
             // The JVM finds a field by name and type: a reference of another type than the old release's field did not
             // link before the update either (code for another version behind a check, a type of a later release), so
             // the update broke nothing there and it stays as written.
@@ -135,8 +214,14 @@ final class Sites extends MethodVisitor {
         }
         if (!t[1].equals(name) || !t[0].equals(port.cls(owner))) {
             mod.change("field renamed");
+            touch();
         }
-        super.visitFieldInsn(opcode, port.inverse.getOrDefault(t[0], t[0]), t[1], port.oldDesc(t[2]));
+        String newOwner = port.inverse.getOrDefault(t[0], t[0]);
+        String newDesc = port.oldDesc(t[2]);
+        if (!newOwner.equals(owner) || !t[1].equals(name) || !newDesc.equals(desc)) {
+            touch();
+        }
+        super.visitFieldInsn(opcode, newOwner, t[1], newDesc);
     }
 
     boolean gameDeclared(String owner, String name, String desc) {
@@ -147,14 +232,15 @@ final class Sites extends MethodVisitor {
     public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
         fresh = false;
         callsSeen++;
-        String hookCall = opcode == Opcodes.INVOKESPECIAL && mod.superHook.containsKey(mod.self + "." + name + desc) && gameDeclared(owner, name, desc)
+        String hookCall = opcode == Opcodes.INVOKESPECIAL && !mod.superHook.isEmpty() && mod.superHook.containsKey(mod.self + "." + name + desc) && gameDeclared(owner, name, desc)
             ? mod.superHook.get(mod.self + "." + name + desc) : null;
         if (hookCall != null) {
+            touch();
             // A moved override's super call to the method the update made final: to the hook it calls instead.
             if (hookCall.startsWith("given:")) {
                 // A hook taking more than the old method (FinalOverrides.routedHook): only a body moved under the hook
                 // has those values; anywhere else the call stays, reported, as the final method would call back here.
-                if (moved == null || !movedBodies.given(opcode, owner, desc, List.<String[]>of(hookCall.substring(6).split(" ", -1)))) {
+                if (moved == null || !movedBodies().given(opcode, owner, desc, List.<String[]>of(hookCall.substring(6).split(" ", -1)))) {
                     mod.unlinked.add("call: " + Exposure.dotted(port.links.declaringOld(mod, owner, 'm', name, desc).owner()) + "." + name + desc);
                     super.visitMethodInsn(opcode, owner, name, desc, itf);
                 }
@@ -169,22 +255,25 @@ final class Sites extends MethodVisitor {
             }
             return;
         }
-        String[] onNew = retypedValues.onNewType.remove(callsSeen);
+        String[] onNew = retypedValues != null && !retypedValues.onNewType.isEmpty() ? retypedValues.onNewType.remove(callsSeen) : null;
         if (onNew != null) {
+            touch();
             int op = Integer.parseInt(onNew[0]);
             GameDiff.Cls holder = port.b.classes.get(port.cls(onNew[1]));
             super.visitMethodInsn(op, onNew[1], onNew[2], onNew[3], op == Opcodes.INVOKEINTERFACE || holder != null && (holder.flags & Opcodes.ACC_INTERFACE) != 0);
             mod.change("call on a field's value made on its new type");
             return;
         }
-        String[] closing = opcode == Opcodes.INVOKESPECIAL && name.equals("<init>") && !news.isEmpty() && news.peek()[0].equals(owner) ? news.peek() : null;
-        String[] replaced = mod.supers.get(mod.self);
+        String[] closing = opcode == Opcodes.INVOKESPECIAL && name.equals("<init>") && news != null && !news.isEmpty() && news.peek()[0].equals(owner) ? news.peek() : null;
+        String[] replaced = mod.supers.isEmpty() ? null : mod.supers.get(mod.self);
         if (closing == null && replaced != null && opcode == Opcodes.INVOKESPECIAL && name.equals("<init>") && owner.equals(replaced[0])) {
-            superCalls.superCall(replaced, desc, itf);
+            touch();
+            superCalls().superCall(replaced, desc, itf);
             return;
         }
         call(opcode, owner, name, desc, itf);
-        if (closing != null && news.remove(closing) && "null".equals(closing[2])) {
+        if (closing != null && news != null && news.remove(closing) && "null".equals(closing[2])) {
+            touch();
             // Nothing replaced it: the class cannot be made in the new release.
             mod.unlinked.add("new of a class the new release cannot make: " + Exposure.dotted(owner) + " (in " + where + ")");
         }
@@ -238,50 +327,68 @@ final class Sites extends MethodVisitor {
     }
 
     void call(int opcode, String owner, String name, String desc, boolean itf) {
-        String[] own = mod.renamedDecl.get(owner + "." + name + desc);
-        // An override moved under a final game method is still reached through it; only super calls go straight there.
-        if (own != null && (opcode == Opcodes.INVOKESPECIAL || !mod.superHook.containsKey(owner + "." + name + desc))) {
-            super.visitMethodInsn(opcode, owner, own[0], port.oldDesc(own[1]), itf);
-            return;
+        if (!mod.renamedDecl.isEmpty()) {
+            String[] own = mod.renamedDecl.get(owner + "." + name + desc);
+            // An override moved under a final game method is still reached through it; only super calls go straight there.
+            if (own != null && (opcode == Opcodes.INVOKESPECIAL || !mod.superHook.containsKey(owner + "." + name + desc))) {
+                touch();
+                super.visitMethodInsn(opcode, owner, own[0], port.oldDesc(own[1]), itf);
+                return;
+            }
         }
-        String[] through = mod.supers.get(mod.self);
-        if (opcode == Opcodes.INVOKESPECIAL && through != null && owner.equals(through[0]) && !name.startsWith("<") && through[1].startsWith(StandinClasses.STANDIN)) {
+        String[] through = opcode == Opcodes.INVOKESPECIAL && !mod.supers.isEmpty() ? mod.supers.get(mod.self) : null;
+        if (through != null && owner.equals(through[0]) && !name.startsWith("<") && through[1].startsWith(StandinClasses.STANDIN)) {
             // super.m() in a class extended through its stand-in: the stand-in is the superclass now, and writes the old
             // member the kept game class no longer has (1.21.1's EntityRenderer.shouldShowName(Entity)).
             GameDiff.Cls standin = port.b.classes.get(through[1]);
             GameDiff.Meth m = standin == null ? null : standin.methods.get(name + port.desc(desc));
             if (m != null && (m.flags & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT)) == 0) {
+                touch();
                 super.visitMethodInsn(Opcodes.INVOKESPECIAL, port.inverse.getOrDefault(through[1], through[1]), name, desc, false);
                 mod.change("super call to an old method its stand-in superclass writes");
                 return;
             }
         }
         JarPort.Decl decl = owner.startsWith("[") ? null : port.links.declaringOld(mod, owner, 'm', name, desc);
-        if (superCalls.inheritedGone(opcode, owner, name, desc, decl)) {
+        if (opcode != Opcodes.INVOKESTATIC && decl != null && decl.game() && mod.classes.containsKey(owner) && superCalls().inheritedGone(opcode, owner, name, desc, decl)) {
+            touch();
             super.visitMethodInsn(opcode, owner, name, desc, itf);
             return;
         }
-        Overrides.Bridge body = decl == null || decl.game() ? null : mod.bridges.getOrDefault(decl.owner(), List.of()).stream()
-            .filter(br -> br.via() != null && br.target().equals(name) && br.targetDesc().equals(desc)).findFirst().orElse(null);
-        if (body != null) {
-            // The mod's own method moved to the game's new parameter types: a call made where they are at hand follows it.
-            // Only where it works out each old argument as this body does: two handlers may read one tracker two ways.
-            if (moved == null || !sameReadings(body, desc) || !movedBodies.given(opcode, owner, desc, List.<String[]>of(new String[] { decl.owner(), body.name(), body.desc(), "mod" }))) {
-                if (DEBUG) {
-                    System.err.println("kept " + name + desc + " for a call in " + where + " moved=" + (moved != null) + " src=" + (moved == null ? "" : Arrays.toString(moved.track.sources(Type.getArgumentTypes(desc)))));
-                }
-                mod.kept.add(name + desc); // the old methods of that name stay for this call (see port)
-                super.visitMethodInsn(opcode, owner, name, desc, itf);
-            }
-            return;
-        }
-        if (moved != null && decl != null && !decl.game()) {
-            movedBodies.twin(decl.owner(), name, desc);
-        }
         if (decl == null || !decl.game()) {
-            if (decl != null) {
+            if (decl != null && !mod.bridges.isEmpty()) {
+                List<Overrides.Bridge> bl = mod.bridges.get(decl.owner());
+                if (bl != null) {
+                    Overrides.Bridge body = null;
+                    for (Overrides.Bridge br : bl) {
+                        if (br.via() != null && br.target().equals(name) && br.targetDesc().equals(desc)) {
+                            body = br;
+                            break;
+                        }
+                    }
+                    if (body != null) {
+                        touch();
+                        // The mod's own method moved to the game's new parameter types: a call made where they are at hand follows it.
+                        // Only where it works out each old argument as this body does: two handlers may read one tracker two ways.
+                        if (moved == null || !sameReadings(body, desc) || !movedBodies().given(opcode, owner, desc, List.<String[]>of(new String[] { decl.owner(), body.name(), body.desc(), "mod" }))) {
+                            if (DEBUG) {
+                                System.err.println("kept " + name + desc + " for a call in " + where + " moved=" + (moved != null) + " src=" + (moved == null ? "" : Arrays.toString(moved.track.sources(Type.getArgumentTypes(desc)))));
+                            }
+                            mod.kept.add(name + desc); // the old methods of that name stay for this call (see port)
+                            super.visitMethodInsn(opcode, owner, name, desc, itf);
+                        }
+                        return;
+                    }
+                }
+            }
+            if (moved != null && decl != null) {
+                touch();
+                movedBodies().twin(decl.owner(), name, desc);
+            }
+            if (decl != null && !mod.renamedDecl.isEmpty()) {
                 String[] inherited = mod.renamedDecl.get(decl.owner() + "." + name + desc);
                 if (inherited != null && (opcode == Opcodes.INVOKESPECIAL || !mod.superHook.containsKey(decl.owner() + "." + name + desc))) {
+                    touch();
                     super.visitMethodInsn(opcode, owner, inherited[0], port.oldDesc(inherited[1]), itf);
                     return;
                 }
@@ -299,62 +406,66 @@ final class Sites extends MethodVisitor {
             // (gone in 1.19) names MutableComponent's withStyle, which its ported value is.
             t = null;
         }
-        String key = decl.owner() + "." + name + desc;
         boolean superCall = opcode == Opcodes.INVOKESPECIAL;
-        List<String> line = oldLine(owner, decl.owner());
-        if (t != null && !superCall && line.stream().anyMatch(port.standIn.answers::containsKey)) {
-            // A stand-in written for the old member answers it even where the route links it to a new one: it was
-            // written from both releases where the new member does not mean the old (1.21's addVertex ends the vertex
-            // before it, 1.20.6's vertex does not).
-            String opDesc = opcode == Opcodes.INVOKESTATIC ? desc : "(L" + owner + ";" + desc.substring(1);
-            String[] added = ruleAnswers.fix(port.standIn.answers, line, name, desc, opDesc, opcode != Opcodes.INVOKESTATIC);
-            if (added != null) {
-                invokeAdded(added);
-                mod.change("call answered by a stand-in");
-                return;
-            }
-        }
-        if (t != null && superCall && name.equals("<init>") && line.stream().anyMatch(port.standIn.answers::containsKey)
-            && ruleAnswers.made(port.standIn.answers, owner, decl.owner(), desc)) {
-            // new X(...) a stand-in's init answers though the constructor links (1.21.1's new Item.Properties(), which
-            // 1.21.2's items need given their registry key); a super(...) call has no new to answer.
-            mod.change("constructor answered by a stand-in");
-            return;
-        }
-        if (t == null && moved != null) {
-            List<String[]> now = new ArrayList<>();
-            String[] m = port.route.method(decl.owner(), name, desc);
-            String retyped = name.equals("<init>") ? port.constructors.retypedConstructor(decl.owner(), desc) : null;
-            if (retyped != null) {
-                m = new String[] { port.cls(decl.owner()), name, retyped }; // a moved constructor's super(...)
-            }
-            now.add(new String[] { m[0], m[1], m[2], opcode == Opcodes.INVOKESTATIC ? "static" : "" });
-            for (JarPort.Call c : port.rewrites.getOrDefault(key, List.of())) {
-                now.add(new String[] { c.owner(), c.name(), c.desc(), c.isStatic() ? "static" : "" });
-            }
-            if (movedBodies.given(opcode, owner, desc, now) || movedBodies.onOrigin(opcode, owner, decl.owner(), name, desc)) {
-                return;
-            }
-            if (moved.defaulted(Type.getArgumentTypes(desc))) {
-                // The body has no value to pass here: it is not moved after all (see port), and stays as it was.
-                mod.unmoved.add(Sites.this.key);
-                super.visitMethodInsn(opcode, owner, name, desc, itf);
-                return;
-            }
-        }
-        if (t == null && !superCall && movedCalls.rewritten(key, owner, desc, opcode)) {
-            return;
-        }
-        if (t == null && defaultedArguments.defaulted(key, owner, desc, opcode)) {
-            return;
-        }
-        if (t == null && opcode == Opcodes.INVOKEVIRTUAL || t == null && opcode == Opcodes.INVOKEINTERFACE) {
-            if (chainedCalls.chain(key, Type.getReturnType(desc), false, desc)) {
-                mod.change("call through a chain");
+        if (t != null && !port.standIn.answers.isEmpty()) {
+            if (!superCall && hasStandInAnswer(owner, decl.owner())) {
+                // A stand-in written for the old member answers it even where the route links it to a new one: it was
+                // written from both releases where the new member does not mean the old (1.21's addVertex ends the vertex
+                // before it, 1.20.6's vertex does not).
+                List<String> line = oldLine(owner, decl.owner());
+                String opDesc = opcode == Opcodes.INVOKESTATIC ? desc : "(L" + owner + ";" + desc.substring(1);
+                String[] added = ruleAnswers().fix(port.standIn.answers, line, name, desc, opDesc, opcode != Opcodes.INVOKESTATIC);
+                if (added != null) {
+                    touch();
+                    invokeAdded(added);
+                    mod.change("call answered by a stand-in");
+                    return;
+                }
+            } else if (superCall && name.equals("<init>") && hasStandInAnswer(owner, decl.owner())
+                && ruleAnswers().made(port.standIn.answers, owner, decl.owner(), desc)) {
+                touch();
+                // new X(...) a stand-in's init answers though the constructor links (1.21.1's new Item.Properties(), which
+                // 1.21.2's items need given their registry key); a super(...) call has no new to answer.
+                mod.change("constructor answered by a stand-in");
                 return;
             }
         }
         if (t == null) {
+            touch();
+            String key = decl.owner() + "." + name + desc;
+            if (moved != null) {
+                List<String[]> now = new ArrayList<>();
+                String[] m = port.route.method(decl.owner(), name, desc);
+                String retyped = name.equals("<init>") ? port.constructors.retypedConstructor(decl.owner(), desc) : null;
+                if (retyped != null) {
+                    m = new String[] { port.cls(decl.owner()), name, retyped }; // a moved constructor's super(...)
+                }
+                now.add(new String[] { m[0], m[1], m[2], opcode == Opcodes.INVOKESTATIC ? "static" : "" });
+                for (JarPort.Call c : port.rewrites.getOrDefault(key, List.of())) {
+                    now.add(new String[] { c.owner(), c.name(), c.desc(), c.isStatic() ? "static" : "" });
+                }
+                if (movedBodies().given(opcode, owner, desc, now) || movedBodies().onOrigin(opcode, owner, decl.owner(), name, desc)) {
+                    return;
+                }
+                if (moved.defaulted(Type.getArgumentTypes(desc))) {
+                    // The body has no value to pass here: it is not moved after all (see port), and stays as it was.
+                    mod.unmoved.add(Sites.this.key);
+                    super.visitMethodInsn(opcode, owner, name, desc, itf);
+                    return;
+                }
+            }
+            if (!superCall && movedCalls().rewritten(key, owner, desc, opcode)) {
+                return;
+            }
+            if (defaultedArguments().defaulted(key, owner, desc, opcode)) {
+                return;
+            }
+            if (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE) {
+                if (chainedCalls().chain(key, Type.getReturnType(desc), false, desc)) {
+                    mod.change("call through a chain");
+                    return;
+                }
+            }
             String[] moved = port.route.method(decl.owner(), name, desc);
             int[] keep = port.links.linksNew(mod, callers, moved[0], 'm', moved[1], moved[2]) ? MixinRetargets.kept(port.desc(desc), moved[2]) : null;
             if (keep != null) {
@@ -363,7 +474,7 @@ final class Sites extends MethodVisitor {
                 super.visitMethodInsn(opcode, port.inverse.getOrDefault(moved[0], moved[0]), moved[1], port.oldDesc(moved[2]), itf);
                 return;
             }
-            if (port.removals.containsKey(decl.owner() + "." + name + desc) && Type.getReturnType(desc) == Type.VOID_TYPE) {
+            if (port.removals.containsKey(key) && Type.getReturnType(desc) == Type.VOID_TYPE) {
                 drop(desc, new int[0]);
                 if (opcode != Opcodes.INVOKESTATIC) {
                     super.visitInsn(Opcodes.POP);
@@ -374,7 +485,7 @@ final class Sites extends MethodVisitor {
                 mod.change("call removed");
                 return;
             }
-            if (opcode == Opcodes.INVOKESPECIAL && name.equals("<init>") && superCalls.mixinSuper(owner, desc)) {
+            if (opcode == Opcodes.INVOKESPECIAL && name.equals("<init>") && superCalls().mixinSuper(owner, desc)) {
                 mod.change("mixin's super call to its superclass's new constructor");
                 return;
             }
@@ -382,7 +493,7 @@ final class Sites extends MethodVisitor {
                 mod.change("constructor arguments from a port rule");
                 return;
             }
-            if (opcode == Opcodes.INVOKESPECIAL && name.equals("<init>") && ruleAnswers.made(owner, decl.owner(), desc)) {
+            if (opcode == Opcodes.INVOKESPECIAL && name.equals("<init>") && ruleAnswers().made(owner, decl.owner(), desc)) {
                 mod.change("constructor replaced by a factory");
                 return;
             }
@@ -395,7 +506,7 @@ final class Sites extends MethodVisitor {
             }
             if (opcode != Opcodes.INVOKESPECIAL) {
                 String opDesc = opcode == Opcodes.INVOKESTATIC ? desc : "(L" + owner + ";" + desc.substring(1);
-                String[] added = ruleAnswers.fix(List.of(owner, decl.owner()), name, desc, opDesc, opcode != Opcodes.INVOKESTATIC);
+                String[] added = ruleAnswers().fix(List.of(owner, decl.owner()), name, desc, opDesc, opcode != Opcodes.INVOKESTATIC);
                 if (added != null) {
                     invokeAdded(added);
                     mod.change("call replaced by a port rule");
@@ -405,7 +516,7 @@ final class Sites extends MethodVisitor {
             if (opcode == Opcodes.INVOKESPECIAL && !name.equals("<init>") && Sites.this.moved == null) {
                 // Not in a body moved to a game method's new parameters: a stand-in that draws through the new method
                 // (Renderable.render(pose) calls render(graphics)) would call that body back.
-                String[] added = ruleAnswers.fix(port.superFixes, List.of(owner, decl.owner()), name, desc, "(L" + owner + ";" + desc.substring(1), true);
+                String[] added = ruleAnswers().fix(port.superFixes, List.of(owner, decl.owner()), name, desc, "(L" + owner + ";" + desc.substring(1), true);
                 if (added != null) {
                     invokeAdded(added);
                     mod.change("super call answered by a stand-in");
@@ -413,25 +524,28 @@ final class Sites extends MethodVisitor {
                 }
             }
             String unlinked = "call: " + Exposure.dotted(decl.owner()) + "." + name + desc + (WHERE ? " @ " + where + (Sites.this.moved != null ? " (moved)" : "") : "");
-            if (convertedCalls.converted(opcode, owner, decl.owner(), name, desc)) {
+            if (convertedCalls().converted(opcode, owner, decl.owner(), name, desc)) {
                 return;
             }
-            if (retypedValues.resultConverted(opcode, owner, decl.owner(), name, desc)) {
+            if (retypedValues().resultConverted(opcode, owner, decl.owner(), name, desc)) {
                 return;
             }
-            if (movedCalls.relocated(decl.owner(), name, desc)) {
+            if (movedCalls().relocated(decl.owner(), name, desc)) {
                 mod.change("call to where the game or loader moved the method");
                 return;
             }
-            if (!voidedCalls.voided(opcode, owner, decl.owner(), key, name, desc, unlinked)) {
+            if (!voidedCalls().voided(opcode, owner, decl.owner(), key, name, desc, unlinked)) {
                 mod.unlinked.add(unlinked);
             }
             super.visitMethodInsn(opcode, owner, name, desc, itf);
             return;
         }
-        if (!t[1].equals(name) || !t[2].equals(port.desc(desc)) || !t[0].equals(port.cls(owner))) {
+        String mappedDesc = port.desc(desc);
+        if (!t[1].equals(name) || !t[2].equals(mappedDesc) || !t[0].equals(named)) {
             mod.change("call renamed");
+            touch();
         }
+        int origOpcode = opcode;
         boolean nowInterface = itf;
         GameDiff.Cls holder = port.b.classes.get(t[0]);
         // The class may have become an interface under the same name (1.21.2's InteractionResult was an enum).
@@ -443,7 +557,25 @@ final class Sites extends MethodVisitor {
                 opcode = Opcodes.INVOKEVIRTUAL;
             }
         }
-        super.visitMethodInsn(opcode, port.inverse.getOrDefault(t[0], t[0]), t[1], port.oldDesc(t[2]), nowInterface);
+        String newOwner = port.inverse.getOrDefault(t[0], t[0]);
+        String newDesc = port.oldDesc(t[2]);
+        if (opcode != origOpcode || nowInterface != itf || !newOwner.equals(owner) || !t[1].equals(name) || !newDesc.equals(desc)) {
+            touch();
+        }
+        super.visitMethodInsn(opcode, newOwner, t[1], newDesc, nowInterface);
+    }
+
+    boolean hasStandInAnswer(String owner, String declarer) {
+        var answers = port.standIn.answers;
+        if (answers.containsKey(owner) || answers.containsKey(declarer)) {
+            return true;
+        }
+        for (GameDiff.Cls c = port.a.classes.get(owner); c != null && c.sup != null && !c.name.equals(declarer); c = port.a.classes.get(c.sup)) {
+            if (answers.containsKey(c.sup)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     boolean isA(String c, String target) {
@@ -488,7 +620,7 @@ final class Sites extends MethodVisitor {
         for (String o : new LinkedHashSet<>(List.of(owner, declOwner))) {
             for (JarPort.Fix f : port.fixes.getOrDefault(o, List.of())) {
                 Matcher n = f.name().matcher("<init>");
-                if (!n.matches() || f.args() != null && !desc.startsWith(f.args()) || !ruleAnswers.holds(f)) {
+                if (!n.matches() || f.args() != null && !desc.startsWith(f.args()) || !ruleAnswers().holds(f)) {
                     continue;
                 }
                 try {
@@ -559,25 +691,50 @@ final class Sites extends MethodVisitor {
 
     @Override
     public void visitInvokeDynamicInsn(String name, String desc, Handle bsm, Object... args) {
-        port.types(mod, desc, where);
-        if (lambdaSites.callback(name, desc, bsm, args) || moved != null && lambdaSites.capturing(name, desc, bsm, args)) {
+        if (desc.indexOf('L') >= 0) {
+            port.types(mod, desc, where);
+        }
+        if ((!mod.references.isEmpty() || !mod.bridges.isEmpty()) && lambdaSites().callback(name, desc, bsm, args)) {
+            touch();
             return;
         }
-        for (Object o : args) {
-            if (o instanceof Handle h && mod.bridges.getOrDefault(h.getOwner(), List.of()).stream()
-                .anyMatch(br -> br.via() != null && br.target().equals(h.getName()) && br.targetDesc().equals(h.getDesc()))) {
-                mod.kept.add(h.getName() + h.getDesc()); // a lambda body that moved stays too for this lambda, made where it cannot follow
+        if (moved != null && lambdaSites().capturing(name, desc, bsm, args)) {
+            touch();
+            return;
+        }
+        if (!mod.bridges.isEmpty()) {
+            for (Object o : args) {
+                if (o instanceof Handle h) {
+                    List<Overrides.Bridge> bl = mod.bridges.get(h.getOwner());
+                    if (bl != null) {
+                        for (Overrides.Bridge br : bl) {
+                            if (br.via() != null && br.target().equals(h.getName()) && br.targetDesc().equals(h.getDesc())) {
+                                mod.kept.add(h.getName() + h.getDesc()); // a lambda body that moved stays too for this lambda, made where it cannot follow
+                                touch();
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
-        Object[] mapped = args.clone();
-        for (int i = 0; i < mapped.length; i++) {
-            if (mapped[i] instanceof Handle h) {
-                mapped[i] = lambdaSites.handle(h);
-            }
-        }
-        for (Object o : mapped) {
-            if (o instanceof Type t) {
-                port.types(mod, t.getDescriptor(), where);
+        Object[] mapped = args;
+        for (int i = 0; i < args.length; i++) {
+            Object o = args[i];
+            if (o instanceof Handle h) {
+                Handle nh = lambdaSites().handle(h);
+                if (nh != h) {
+                    if (mapped == args) {
+                        mapped = args.clone();
+                    }
+                    mapped[i] = nh;
+                    touch();
+                }
+            } else if (o instanceof Type t) {
+                String td = t.getDescriptor();
+                if (td.indexOf('L') >= 0) {
+                    port.types(mod, td, where);
+                }
             }
         }
         super.visitInvokeDynamicInsn(name, desc, bsm, mapped);
@@ -587,16 +744,30 @@ final class Sites extends MethodVisitor {
     public void visitLdcInsn(Object value) {
         fresh = false;
         if (value instanceof Type t) {
-            port.types(mod, t.getDescriptor(), where);
+            String td = t.getDescriptor();
+            if (td.indexOf('L') >= 0) {
+                port.types(mod, td, where);
+            }
+            super.visitLdcInsn(value);
+            return;
         }
-        super.visitLdcInsn(value instanceof Handle h ? lambdaSites.handle(h) : value);
+        if (value instanceof Handle h) {
+            Handle nh = lambdaSites().handle(h);
+            if (nh != h) {
+                touch();
+            }
+            super.visitLdcInsn(nh);
+            return;
+        }
+        super.visitLdcInsn(value);
     }
 
     @Override
     public void visitTypeInsn(int opcode, String type) {
-        if (opcode == Opcodes.INSTANCEOF && !type.startsWith("[") && !mod.classes.containsKey(type)) {
-            String[] added = ruleAnswers.fix(List.of(type), "instanceof", null, "(Ljava/lang/Object;)Z", false);
+        if (opcode == Opcodes.INSTANCEOF && !type.startsWith("[") && port.fixes.containsKey(type) && !mod.classes.containsKey(type)) {
+            String[] added = ruleAnswers().fix(List.of(type), "instanceof", null, "(Ljava/lang/Object;)Z", false);
             if (added != null) {
+                touch();
                 invokeAdded(added);
                 mod.change("instanceof answered by a stand-in");
                 lastLabel = null;
@@ -607,11 +778,15 @@ final class Sites extends MethodVisitor {
         port.types(mod, type.startsWith("[") ? type : "L" + type + ";", where);
         boolean unmakeable = opcode == Opcodes.NEW && becameUnmakeable(type);
         if (unmakeable) {
+            touch();
             // A class the new release made an interface or abstract (1.21.5's ClickEvent) is never made here: a
             // replacement gives the value (made()), so a null holds the object's place until then, and the frames
             // that named the object not yet constructed name the null.
             super.visitInsn(Opcodes.ACONST_NULL);
             if (lastLabel != null) {
+                if (nulled == null) {
+                    nulled = new HashSet<>();
+                }
                 nulled.add(lastLabel);
             }
         } else {
@@ -619,6 +794,9 @@ final class Sites extends MethodVisitor {
         }
         lastLabel = null;
         if (opcode == Opcodes.NEW) {
+            if (news == null) {
+                news = new ArrayDeque<>(4);
+            }
             news.push(new String[] { type, null, unmakeable ? "null" : null });
             fresh = true;
         } else {
@@ -628,6 +806,9 @@ final class Sites extends MethodVisitor {
 
     /** A game class the old release could make and the new one cannot: an interface or abstract now. Not the mod's own copy. */
     boolean becameUnmakeable(String type) {
+        if (port.routesDropped == 0) {
+            return port.unmakeableInA().contains(type) && !mod.classes.containsKey(type);
+        }
         if (mod.classes.containsKey(type)) {
             return false;
         }
@@ -637,7 +818,7 @@ final class Sites extends MethodVisitor {
     }
 
     Label lastLabel; // the label just before the next instruction, where a new's frames find it
-    final Set<Label> nulled = new HashSet<>(); // the labels of news written as null
+    private Set<Label> nulled; // the labels of news written as null
 
     @Override
     public void visitLabel(Label label) {
@@ -647,11 +828,15 @@ final class Sites extends MethodVisitor {
 
     @Override
     public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+        if (nulled == null) {
+            super.visitFrame(type, numLocal, local, numStack, stack);
+            return;
+        }
         super.visitFrame(type, numLocal, nulls(local, numLocal), numStack, nulls(stack, numStack));
     }
 
     Object[] nulls(Object[] items, int n) {
-        if (items == null || nulled.isEmpty()) {
+        if (items == null || nulled == null || nulled.isEmpty()) {
             return items;
         }
         Object[] out = items.clone();
@@ -665,12 +850,12 @@ final class Sites extends MethodVisitor {
 
     // Objects made with new and not yet constructed, innermost first: {class, "dup" when new was followed by dup,
     // "null" when written as a null}.
-    final Deque<String[]> news = new ArrayDeque<>();
+    private Deque<String[]> news;
     boolean fresh; // the last instruction was a new
 
     @Override
     public void visitInsn(int opcode) {
-        if (opcode == Opcodes.DUP && fresh && !news.isEmpty()) {
+        if (opcode == Opcodes.DUP && fresh && news != null && !news.isEmpty()) {
             news.peek()[1] = "dup";
         }
         fresh = false;

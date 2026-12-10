@@ -1277,18 +1277,46 @@ public final class Exposure {
 
     /** The member a reference names, where the release declares it (the owner or one of its supertypes). */
     static GameDiff.Cls declaring(GameDiff.Snap s, String owner, char kind, String name, String desc) {
-        Deque<String> queue = new ArrayDeque<>(List.of(owner));
+        GameDiff.Cls first = s.classes.get(owner);
+        if (first == null) {
+            return null;
+        }
+        boolean field = kind == 'f';
+        String mkey = field ? null : name + desc;
+        if (field ? first.fields.containsKey(name) : first.methods.containsKey(mkey)) {
+            return first;
+        }
+        if (!field && !name.isEmpty() && name.charAt(0) == '<') {
+            return null; // a constructor is the class's own: a super's with the same parameters does not make it
+        }
+        // Zero-allocation linear walk along single-inheritance chains before falling back to BFS for interfaces.
+        GameDiff.Cls cur = first;
+        while (cur.ifaces.isEmpty()) {
+            if (cur.sup == null) {
+                return null;
+            }
+            cur = s.classes.get(cur.sup);
+            if (cur == null) {
+                return null;
+            }
+            if (field ? cur.fields.containsKey(name) : cur.methods.containsKey(mkey)) {
+                return cur;
+            }
+        }
+        Deque<String> queue = new ArrayDeque<>();
         Set<String> seen = new HashSet<>();
+        seen.add(cur.name);
+        if (cur.sup != null) {
+            queue.add(cur.sup);
+        }
+        queue.addAll(cur.ifaces);
         while (!queue.isEmpty()) {
             GameDiff.Cls c = s.classes.get(queue.poll());
             if (c == null || !seen.add(c.name)) {
                 continue;
             }
-            if (kind == 'f' ? c.fields.containsKey(name) : c.methods.containsKey(name + desc)) {
+            if (field ? c.fields.containsKey(name) : c.methods.containsKey(mkey)) {
                 return c;
-            }
-            if (kind == 'm' && name.startsWith("<")) {
-                return null; // a constructor is the class's own: a super's with the same parameters does not make it
             }
             if (c.sup != null) {
                 queue.add(c.sup);

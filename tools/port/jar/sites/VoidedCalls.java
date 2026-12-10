@@ -39,7 +39,7 @@ final class VoidedCalls {
             GameDiff.Cls named = sites.port.b.classes.getOrDefault(c[0], holder);
             boolean itf = (named.flags & Opcodes.ACC_INTERFACE) != 0;
             int op = isStatic ? Opcodes.INVOKESTATIC : itf ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL;
-            sites.dropped.offer(op, sites.port.inverse.getOrDefault(c[0], c[0]), c[1], sites.port.oldDesc(c[2]), itf, ret.getSize(), unlinked);
+            sites.offerDropped(op, sites.port.inverse.getOrDefault(c[0], c[0]), c[1], sites.port.oldDesc(c[2]), itf, ret.getSize(), unlinked);
             return true;
         }
         return false;
