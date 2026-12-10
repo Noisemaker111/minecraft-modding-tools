@@ -108,8 +108,10 @@ final class NewerCode {
         long again = System.nanoTime();
         JarEntries.Unpacked twice = port.portOnce(jar, name, second, grants, gone);
         JarPort.Stages.add("  forward copy: second port", again);
+        JarPort.Stages.count("forward copy: second ports");
         List<String> after = unlinked(second);
         if (after.size() < before.size() && new HashSet<>(before).containsAll(after)) {
+            JarPort.Stages.count("forward copy: second ports kept");
             results.addAll(second);
             return twice;
         }
