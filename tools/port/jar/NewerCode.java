@@ -50,6 +50,7 @@ final class NewerCode {
         boolean judged;
         Map<String, byte[]> entriesAfterData;
         Map<String, byte[]> rewrittenBeforeBundle;
+        Map<String, List<byte[]>> carriedAll;
         JarPort.Mod firstMod;
         Set<String> planUnlinked;
         Set<String> planSilent;

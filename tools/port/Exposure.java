@@ -257,8 +257,20 @@ public final class Exposure {
         return s;
     }
 
-    /** Populates bytecode Origins onto a declaration-only Snap loaded from SnapCache, when a caller needs method bodies. */
-    static void hydrateOrigins(GameDiff.Snap target, String loader) {
+    private static final int REFS_MAGIC = 0x4D524546; // "MREF"
+    private static final int REFS_SCHEMA = 2;
+    private static final GameDiff.Ref[] EMPTY_REFS = new GameDiff.Ref[0];
+
+    private static String poolAt(String[] pool, int idx) {
+        return idx < 0 ? null : pool[idx];
+    }
+
+    /** Populates bytecode Origins, ops and refs onto a declaration-only Snap loaded from SnapCache. */
+    static void hydrateOrigins(GameDiff.Snap target, String loader, Path snapFile) {
+        Path refsFile = snapFile == null ? null : snapFile.resolveSibling(snapFile.getFileName().toString().replace(".snap", ".refs"));
+        if (tryLoadRefs(refsFile, target)) {
+            return;
+        }
         try {
             Platform p = platform(loader, target.version);
             GameDiff.Client client = GameDiff.client(target.version);
@@ -268,15 +280,147 @@ public final class Exposure {
                 game = injected(game, pg, p.injected());
             }
             GameDiff.Snap full = GameDiff.read(target.version, game, pg, p.classes(), false);
+            full.coded();
             for (GameDiff.Cls c : target.classes.own()) {
+                GameDiff.Cls fc = full.classes.get(c.name);
                 GameDiff.Origin o = full.origins.get(c.name);
                 if (o != null) {
                     c.origin = o;
                     target.origins.put(c.name, o);
                 }
+                if (fc != null) {
+                    for (var me : c.methods.entrySet()) {
+                        GameDiff.Meth fm = fc.methods.get(me.getKey());
+                        if (fm != null && fm.refs != null) {
+                            me.getValue().ops = fm.ops;
+                            me.getValue().refs = fm.refs;
+                        }
+                    }
+                }
+            }
+            if (refsFile != null) {
+                writeRefs(refsFile, target);
             }
         } catch (Exception failed) {
             throw new RuntimeException("failed to hydrate release origins for " + target.version + " (" + loader + ")", failed);
+        }
+    }
+
+    private static boolean tryLoadRefs(Path refsFile, GameDiff.Snap target) {
+        if (refsFile == null || !Files.isRegularFile(refsFile)) {
+            return false;
+        }
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(refsFile), 65536))) {
+            if (in.readInt() != REFS_MAGIC || in.readInt() != REFS_SCHEMA) {
+                return false;
+            }
+            String[] pool = VersionMap.SnapIO.readPool(in);
+            int clsCount = in.readInt();
+            for (int i = 0; i < clsCount; i++) {
+                String clsName = poolAt(pool, in.readInt());
+                GameDiff.Cls c = clsName == null ? null : target.classes.get(clsName);
+                int mCount = in.readInt();
+                for (int j = 0; j < mCount; j++) {
+                    String mKey = poolAt(pool, in.readInt());
+                    int opsIdx = in.readInt();
+                    String ops;
+                    if (opsIdx == -2) {
+                        int len = in.readInt();
+                        ops = new String(in.readNBytes(len), StandardCharsets.UTF_8);
+                    } else {
+                        ops = poolAt(pool, opsIdx);
+                    }
+                    int rCount = in.readInt();
+                    GameDiff.Ref[] refs = rCount == 0 ? EMPTY_REFS : new GameDiff.Ref[rCount];
+                    for (int k = 0; k < rCount; k++) {
+                        char kind = (char) in.readUnsignedByte();
+                        refs[k] = new GameDiff.Ref(kind, poolAt(pool, in.readInt()), poolAt(pool, in.readInt()), poolAt(pool, in.readInt()));
+                    }
+                    if (c != null && mKey != null) {
+                        GameDiff.Meth m = c.methods.get(mKey);
+                        if (m != null) {
+                            m.ops = ops;
+                            m.refs = refs;
+                        }
+                    }
+                }
+            }
+            for (GameDiff.Cls c : target.classes.own()) {
+                for (GameDiff.Meth m : c.methods.values()) {
+                    if (m.refs == null) {
+                        m.ops = "";
+                        m.refs = EMPTY_REFS;
+                    }
+                }
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void writeRefs(Path refsFile, GameDiff.Snap target) {
+        try {
+            List<GameDiff.Cls> own = target.classes.own();
+            VersionMap.SnapIO.Pool pool = new VersionMap.SnapIO.Pool(own.size() * 8);
+            for (GameDiff.Cls c : own) {
+                pool.id(c.name);
+                for (var me : c.methods.entrySet()) {
+                    GameDiff.Meth m = me.getValue();
+                    if (m.refs == null) {
+                        continue;
+                    }
+                    pool.id(me.getKey());
+                    if (m.ops != null && m.ops.length() <= 16384) {
+                        pool.id(m.ops);
+                    }
+                    for (GameDiff.Ref r : m.refs) {
+                        pool.id(r.owner());
+                        pool.id(r.name());
+                        pool.id(r.desc());
+                    }
+                }
+            }
+            VersionMap.SnapIO.writeAtomic(refsFile, out -> {
+                out.writeInt(REFS_MAGIC);
+                out.writeInt(REFS_SCHEMA);
+                pool.write(out);
+                out.writeInt(own.size());
+                for (GameDiff.Cls c : own) {
+                    out.writeInt(pool.id(c.name));
+                    int mCount = 0;
+                    for (GameDiff.Meth m : c.methods.values()) {
+                        if (m.refs != null) {
+                            mCount++;
+                        }
+                    }
+                    out.writeInt(mCount);
+                    for (var me : c.methods.entrySet()) {
+                        GameDiff.Meth m = me.getValue();
+                        if (m.refs == null) {
+                            continue;
+                        }
+                        out.writeInt(pool.id(me.getKey()));
+                        if (m.ops != null && m.ops.length() > 16384) {
+                            byte[] raw = m.ops.getBytes(StandardCharsets.UTF_8);
+                            out.writeInt(-2);
+                            out.writeInt(raw.length);
+                            out.write(raw);
+                        } else {
+                            out.writeInt(pool.id(m.ops));
+                        }
+                        out.writeInt(m.refs.length);
+                        for (GameDiff.Ref r : m.refs) {
+                            out.writeByte(r.kind());
+                            out.writeInt(pool.id(r.owner()));
+                            out.writeInt(pool.id(r.name()));
+                            out.writeInt(pool.id(r.desc()));
+                        }
+                    }
+                }
+            });
+        } catch (Exception ignored) {
+            // Non-fatal: next run will recompute in memory.
         }
     }
 
@@ -401,7 +545,7 @@ public final class Exposure {
                     libs.add(new GameDiff.Classes.LibraryEntries(new GameDiff.Library(artifact, jarPath), entries));
                 }
                 s.classes.librariesFromIndex(libs);
-                s.originHydrator = () -> hydrateOrigins(s, loader);
+                s.originHydrator = () -> hydrateOrigins(s, loader, file);
                 return s;
             } catch (Throwable ignored) {
                 return null;
@@ -1475,16 +1619,44 @@ public final class Exposure {
      * and that no class declares a method twice. A class that names a type neither knows (another mod's) is taken to accept
      * it, as a check that cannot load that class cannot say otherwise. Each line is "reason in Class::method(...) ...".
      */
+    private static java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo hierarchyInfo(GameDiff.Cls c) {
+        return (c.flags & 0x0200) != 0 ? java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo.ofInterface()
+            : java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo.ofClass(c.sup == null ? null : java.lang.constant.ClassDesc.ofInternalName(c.sup));
+    }
+
+    /** Shared immutable ClassHierarchyResolver for a release's classes, libraries, and JDK classes (reused across all jars of a step). */
+    static java.lang.classfile.ClassHierarchyResolver releaseResolver(GameDiff.Snap release) {
+        java.lang.classfile.ClassHierarchyResolver rel = desc -> {
+            String name = desc.descriptorString().substring(1, desc.descriptorString().length() - 1);
+            GameDiff.Cls c = release.classes.get(name);
+            c = c != null ? c : release.libraries.get(name);
+            return c == null ? null : hierarchyInfo(c);
+        };
+        return rel.orElse(JDK_CLASSES)
+            .orElse(desc -> java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo.ofClass(null))
+            .cached(java.util.concurrent.ConcurrentHashMap::new);
+    }
+
+    /** Builds a reusable, thread-safe ClassFile verifier overlaying mod-own classes onto a shared release ClassHierarchyResolver. */
+    static java.lang.classfile.ClassFile verifier(Map<String, GameDiff.Cls> own, java.lang.classfile.ClassHierarchyResolver baseResolver) {
+        Map<String, java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo> ownCache = new java.util.concurrent.ConcurrentHashMap<>(Math.max(16, own.size()));
+        java.lang.classfile.ClassHierarchyResolver ownResolver = desc -> {
+            String name = desc.descriptorString().substring(1, desc.descriptorString().length() - 1);
+            GameDiff.Cls c = own.get(name);
+            if (c == null) {
+                return null;
+            }
+            return ownCache.computeIfAbsent(name, k -> hierarchyInfo(c));
+        };
+        return java.lang.classfile.ClassFile.of(java.lang.classfile.ClassFile.ClassHierarchyResolverOption.of(ownResolver.orElse(baseResolver)));
+    }
+
     /** Builds a reusable, thread-safe ClassFile verifier with a cached ClassHierarchyResolver for one release+mod view. */
     static java.lang.classfile.ClassFile verifier(java.util.function.Function<String, GameDiff.Cls> known) {
         java.lang.classfile.ClassHierarchyResolver resolver = desc -> {
             String name = desc.descriptorString().substring(1, desc.descriptorString().length() - 1);
             GameDiff.Cls c = known.apply(name);
-            if (c != null) {
-                return (c.flags & 0x0200) != 0 ? java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo.ofInterface()
-                    : java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo.ofClass(c.sup == null ? null : java.lang.constant.ClassDesc.ofInternalName(c.sup));
-            }
-            return null;
+            return c == null ? null : hierarchyInfo(c);
         };
         var all = resolver.orElse(JDK_CLASSES)
             .orElse(desc -> java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo.ofClass(null))

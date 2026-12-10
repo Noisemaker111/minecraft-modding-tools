@@ -142,14 +142,18 @@ final class Overrides {
 
     /** Pure bytecode scan of a class's LambdaMetafactory invokedynamics (safe to run in parallel). */
     static List<Object[]> scanLambdas(byte[] bytes) {
-        return scanLambdas(bytes, null);
+        return scanLambdas(bytes, (JarEntries.ByteNameSet) null);
     }
 
     static List<Object[]> scanLambdas(byte[] bytes, Set<String> changedInterfaces) {
+        return scanLambdas(bytes, changedInterfaces == null ? null : new JarEntries.ByteNameSet(changedInterfaces));
+    }
+
+    static List<Object[]> scanLambdas(byte[] bytes, JarEntries.ByteNameSet changedInterfaces) {
         if (bytes == null || bytes.length < 8 || (((bytes[6] & 0xFF) << 8) | (bytes[7] & 0xFF)) < Opcodes.V1_8 || LAMBDA_NEEDLE.indexIn(bytes) < 0) {
             return List.of();
         }
-        if (changedInterfaces != null && (changedInterfaces.isEmpty() || !JarEntries.referencesAny(bytes, changedInterfaces::contains))) {
+        if (changedInterfaces != null && (changedInterfaces.empty || !JarEntries.referencesAny(bytes, changedInterfaces, null))) {
             return List.of();
         }
         List<Object[]> made = new ArrayList<>(); // {interface, method, sam descriptor, impl handle, captured descriptor, made2 descriptor}

@@ -74,10 +74,25 @@ final class DataIds {
      * to (target); null on other steps, or when a report cannot be made.
      */
     record Step(Map<String, String> folders, Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target,
-                boolean optionalTags, Map<String, String> goneRegistryOf, boolean allMinecraft) {
+                boolean optionalTags, Map<String, String> goneRegistryOf, boolean allMinecraft, JarEntries.ByteNameSet interestingIds) {
 
         Step(Map<String, String> folders, Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target, boolean optionalTags) {
             this(folders, renames, origin, target, optionalTags, buildGone(origin, target), allMinecraftIds(renames, origin, target));
+        }
+
+        private Step(Map<String, String> folders, Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target,
+                     boolean optionalTags, Map<String, String> gone, boolean allMc) {
+            this(folders, renames, origin, target, optionalTags, gone, allMc, buildInteresting(renames, gone));
+        }
+
+        private static JarEntries.ByteNameSet buildInteresting(Map<String, String> renames, Map<String, String> gone) {
+            if (renames.isEmpty() && gone.isEmpty()) {
+                return JarEntries.ByteNameSet.EMPTY;
+            }
+            Set<String> ids = new HashSet<>(renames.size() + gone.size());
+            ids.addAll(renames.keySet());
+            ids.addAll(gone.keySet());
+            return new JarEntries.ByteNameSet(ids);
         }
 
         private static Map<String, String> buildGone(Map<String, Set<String>> origin, Map<String, Set<String>> target) {
@@ -136,6 +151,7 @@ final class DataIds {
     final Map<String, String> folders, renames, goneRegistryOf;
     final Map<String, Set<String>> origin, target;
     final boolean optionalTags, allMinecraft;
+    final JarEntries.ByteNameSet interestingIds;
 
     DataIds(Step step) {
         folders = step.folders();
@@ -145,6 +161,7 @@ final class DataIds {
         optionalTags = step.optionalTags();
         goneRegistryOf = step.goneRegistryOf();
         allMinecraft = step.allMinecraft();
+        interestingIds = step.interestingIds();
     }
 
     // ------------------------------------------------------------------ registry reports
@@ -460,8 +477,16 @@ final class DataIds {
                 continue;
             }
             byte[] raw = e.getValue();
-            if (allMinecraft && MINECRAFT_NS.indexIn(raw) < 0 && ESCAPE_NEEDLE.indexIn(raw) < 0) {
-                continue;
+            if (allMinecraft) {
+                int slash2 = file.indexOf('/', 5);
+                boolean isTag = slash2 > 0 && file.startsWith("tags/", slash2 + 1);
+                if (isTag) {
+                    if (MINECRAFT_NS.indexIn(raw) < 0 && ESCAPE_NEEDLE.indexIn(raw) < 0) {
+                        continue;
+                    }
+                } else if (interestingIds.empty || !hasInterestingMinecraftId(raw, interestingIds)) {
+                    continue;
+                }
             }
             files.add(file);
         }
@@ -508,6 +533,31 @@ final class DataIds {
                 }
             }
         }
+    }
+
+    private static boolean hasInterestingMinecraftId(byte[] raw, JarEntries.ByteNameSet interesting) {
+        if (ESCAPE_NEEDLE.indexIn(raw) >= 0) {
+            return true;
+        }
+        int end = raw.length;
+        for (int at = MINECRAFT_NS.indexIn(raw, 0); at >= 0; at = MINECRAFT_NS.indexIn(raw, at + 10)) {
+            int p = at + 10;
+            while (p < end) {
+                int c = raw[p] & 0xFF;
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '/' || c == '-') {
+                    p++;
+                } else {
+                    if (c == '\\') {
+                        return true;
+                    }
+                    break;
+                }
+            }
+            if (p > at + 10 && interesting.contains(raw, at, p - at)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private FileResult processDataFile(String file, byte[] raw) {
