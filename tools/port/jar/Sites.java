@@ -223,6 +223,18 @@ final class Sites extends MethodVisitor {
             super.visitMethodInsn(opcode, owner, own[0], port.oldDesc(own[1]), itf);
             return;
         }
+        String[] through = mod.supers.get(mod.self);
+        if (opcode == Opcodes.INVOKESPECIAL && through != null && owner.equals(through[0]) && !name.startsWith("<") && through[1].startsWith(StandinClasses.STANDIN)) {
+            // super.m() in a class extended through its stand-in: the stand-in is the superclass now, and writes the old
+            // member the kept game class no longer has (1.21.1's EntityRenderer.shouldShowName(Entity)).
+            GameDiff.Cls standin = port.b.classes.get(through[1]);
+            GameDiff.Meth m = standin == null ? null : standin.methods.get(name + port.desc(desc));
+            if (m != null && (m.flags & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT)) == 0) {
+                super.visitMethodInsn(Opcodes.INVOKESPECIAL, port.inverse.getOrDefault(through[1], through[1]), name, desc, false);
+                mod.change("super call to an old method its stand-in superclass writes");
+                return;
+            }
+        }
         JarPort.Decl decl = owner.startsWith("[") ? null : port.links.declaringOld(mod, owner, 'm', name, desc);
         if (superCalls.inheritedGone(opcode, owner, name, desc, decl)) {
             super.visitMethodInsn(opcode, owner, name, desc, itf);
@@ -268,12 +280,13 @@ final class Sites extends MethodVisitor {
         }
         String key = decl.owner() + "." + name + desc;
         boolean superCall = opcode == Opcodes.INVOKESPECIAL;
-        if (t != null && !superCall && (port.standIn.answers.containsKey(owner) || port.standIn.answers.containsKey(decl.owner()))) {
+        List<String> line = oldLine(owner, decl.owner());
+        if (t != null && !superCall && line.stream().anyMatch(port.standIn.answers::containsKey)) {
             // A stand-in written for the old member answers it even where the route links it to a new one: it was
             // written from both releases where the new member does not mean the old (1.21's addVertex ends the vertex
             // before it, 1.20.6's vertex does not).
             String opDesc = opcode == Opcodes.INVOKESTATIC ? desc : "(L" + owner + ";" + desc.substring(1);
-            String[] added = ruleAnswers.fix(port.standIn.answers, List.of(owner, decl.owner()), name, desc, opDesc, opcode != Opcodes.INVOKESTATIC);
+            String[] added = ruleAnswers.fix(port.standIn.answers, line, name, desc, opDesc, opcode != Opcodes.INVOKESTATIC);
             if (added != null) {
                 invokeAdded(added);
                 mod.change("call answered by a stand-in");
@@ -407,6 +420,22 @@ final class Sites extends MethodVisitor {
 
     boolean isA(String c, String target) {
         return port.links.isA(mod, c, target);
+    }
+
+    /**
+     * The classes (old names) a call names its member through: the class it names, the old release's superclasses of it
+     * up to the one declaring the member, and that one. A stand-in written for one of them answers the call: NeoForge
+     * 21.1's RenderPlayerEvent.Pre named getEntity() it inherited through RenderPlayerEvent from PlayerEvent, which 21.2's
+     * RenderPlayerEvent no longer extends.
+     */
+    List<String> oldLine(String owner, String declarer) {
+        List<String> line = new ArrayList<>();
+        line.add(owner);
+        for (GameDiff.Cls c = port.a.classes.get(owner); c != null && c.sup != null && !c.name.equals(declarer); c = port.a.classes.get(c.sup)) {
+            line.add(c.sup);
+        }
+        line.add(declarer);
+        return line;
     }
 
     /**
