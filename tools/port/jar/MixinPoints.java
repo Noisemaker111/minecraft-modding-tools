@@ -83,6 +83,9 @@ final class MixinPoints {
     }
 
     void pointsGone(JarPort.Mod mod, String mixin, String key, List<String> targets, MixinRetargets.Injector inj, String handlerDesc) {
+        if (mod.movedMixins.containsKey(mixin)) {
+            return;
+        }
         for (String text : inj.methods()) {
             List<List<GameDiff.Meth>> into = mod.retargets.containsKey(key + " " + text) ? null : selected(targets, text);
             if (into == null) {
@@ -105,6 +108,9 @@ final class MixinPoints {
                         gone = point[0] + " #" + nth + " of a " + local.getClassName() + " local";
                     }
                 } else if (point[0] != null && point[1] != null && Set.of("INVOKE", "INVOKE_ASSIGN", "FIELD").contains(point[0])) {
+                    if (mod.retargets.containsKey(key + " " + point[1])) {
+                        continue;
+                    }
                     MixinMembers.Found at = port.mixinMembers.find(targets, "target", point[1]);
                     Matcher m = MixinMembers.MEMBER.matcher(point[1]);
                     if ((at.kind() != 'm' && at.kind() != 'f') || !m.matches()) {
@@ -418,7 +424,7 @@ final class MixinPoints {
         for (int i = 0; i < into.size(); i++) {
             MixinMembers.Found f = into.get(i);
             String text = inj.methods().get(i);
-            GameDiff.Meth now = (f.kind() == 'm' || f.kind() == 's') && f.desc() != null ? port.b.method(f.owner(), f.name(), f.desc()) : null;
+            GameDiff.Meth now = (f.kind() == 'm' || f.kind() == 's') && f.desc() != null ? port.mixinMembers.methodOf(port.b, f.owner(), f.name(), f.desc()) : null;
             GameDiff.Meth before = port.mixinMembers.oldMethod(targets, text);
             if (before == null && now == null && f.kind() == 'm' && f.name() != null && f.name().startsWith("lambda$")) {
                 GameDiff.Meth[] lambda = lambda(targets, text, f);

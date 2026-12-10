@@ -302,6 +302,85 @@ final class Fingerprint {
 
     // ------------------------------------------------------------------------------------------ the world
 
+    @FunctionalInterface
+    interface TemplateWork {
+        void into(Path dir) throws Exception;
+    }
+
+    static boolean templateComplete(Path cache) {
+        return Files.isRegularFile(cache.resolve("world").resolve("level.dat")) && Files.isRegularFile(cache.resolve("done"));
+    }
+
+    /**
+     * Builds the seeded world template once in a private sibling temp directory and publishes it atomically into cache:
+     * concurrent probes building the same version/seed never delete each other's files mid-save, and a failed run
+     * leaves no half-built folder behind. If another process publishes first, cleans up temp and returns its world.
+     */
+    static Path templateOnce(Path cache, TemplateWork work) throws Exception {
+        Path world = cache.resolve("world");
+        if (templateComplete(cache)) {
+            return world;
+        }
+        Files.createDirectories(cache.getParent());
+        Path own = PackCheck.own(cache);
+        Files.createDirectories(own);
+        try {
+            work.into(own);
+            Path ownWorld = own.resolve("world");
+            if (!Files.isRegularFile(ownWorld.resolve("level.dat"))) {
+                throw new IOException("The vanilla server made no world in " + own);
+            }
+            Files.deleteIfExists(ownWorld.resolve("session.lock"));
+            Files.writeString(own.resolve("done"), "made " + Instant.now() + "\n");
+            try {
+                Files.move(own, cache, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException taken) {
+                if (templateComplete(cache)) {
+                    return world;
+                }
+                // A folder without level.dat + done is a partial cache left by an older mmt: move it aside atomically.
+                if (Files.exists(cache) && !templateComplete(cache)) {
+                    Path stale = PackCheck.own(cache);
+                    try {
+                        Files.move(cache, stale, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (IOException movedByOther) {
+                        if (templateComplete(cache)) {
+                            return world;
+                        }
+                        if (Files.exists(cache)) {
+                            PackCheck.deleteTree(cache);
+                        }
+                    } finally {
+                        if (Files.exists(stale)) {
+                            PackCheck.deleteTree(stale);
+                        }
+                    }
+                }
+                if (templateComplete(cache)) {
+                    return world;
+                }
+                try {
+                    Files.move(own, cache, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException unsupported) {
+                    try {
+                        Files.move(own, cache);
+                    } catch (IOException raced) {
+                        if (!templateComplete(cache)) {
+                            throw raced;
+                        }
+                    }
+                } catch (IOException raced) {
+                    if (!templateComplete(cache)) {
+                        throw raced;
+                    }
+                }
+            }
+        } finally {
+            PackCheck.deleteTree(own);
+        }
+        return world;
+    }
+
     /**
      * A flat world made by the vanilla dedicated server of the game version, kept per version and seed: fixed seed,
      * creative, easy, no structures, no mob, patrol, trader, phantom or warden spawning, time fixed at noon and clear
@@ -309,69 +388,74 @@ final class Fingerprint {
      */
     static Path template(Path home, String minecraft, long seed, Mmt.Report report) throws Exception {
         Path cache = PackCheck.receipts().resolve("fingerprint-worlds").resolve(minecraft + "-" + seed);
-        Path world = cache.resolve("world");
-        if (Files.isRegularFile(world.resolve("level.dat")) && Files.isRegularFile(cache.resolve("done"))) return world;
-        PackCheck.deleteTree(cache);
-        Files.createDirectories(cache);
-        Runtimes.Jdk java = Runtimes.ensureExact(home, PackLoaders.Vanilla.java(PackCheck.receipts(), home, minecraft));
-        PackLoaders.Context context = new PackLoaders.Context(home, PackCheck.receipts(), report, java);
-        PackLoaders.Vanilla.get(context, minecraft);
-        Path jar = PackCheck.receipts().resolve("minecraft").resolve(minecraft).resolve("server.jar");
-        Files.writeString(cache.resolve("eula.txt"), "eula=true\n");
-        int port;
-        try (var socket = new java.net.ServerSocket(0)) { port = socket.getLocalPort(); }
-        Files.writeString(cache.resolve("server.properties"), String.join("\n",
-            "level-seed=" + seed,
-            "level-type=" + (Versions.compare(minecraft, "1.19") >= 0 ? "minecraft\\:flat" : "flat"),
-            "generate-structures=false",
-            "difficulty=easy",
-            "gamemode=creative",
-            "spawn-protection=0",
-            "online-mode=false",
-            "server-ip=127.0.0.1",
-            "server-port=" + port,
-            "view-distance=4",
-            "simulation-distance=4",
-            "spawn-monsters=false",
-            "spawn-animals=false",
-            "spawn-npcs=false",
-            "enable-rcon=false",
-            "enable-query=false",
-            "sync-chunk-writes=true",
-            "max-tick-time=-1"
-        ) + "\n");
-        Path log = report.log("fingerprint-world-" + minecraft);
-        long started = System.nanoTime();
-        Process server = new ProcessBuilder(java.java().toString(), "-Xmx2G", "-jar", jar.toString(), "nogui")
-            .directory(cache.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        try (Writer console = new OutputStreamWriter(server.getOutputStream(), StandardCharsets.UTF_8)) {
-            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(10);
-            while (!Files.readString(log, StandardCharsets.ISO_8859_1).matches("(?s).*\\]: Done \\(.*")) {
-                if (!server.isAlive()) throw new IOException("The vanilla server stopped before it finished starting: " + Run.tail(log));
-                if (System.nanoTime() > deadline) throw new IOException("The vanilla server did not finish starting in 10 minutes: " + Run.tail(log));
-                Thread.sleep(250);
+        return templateOnce(cache, own -> {
+            Runtimes.Jdk java = Runtimes.ensureExact(home, PackLoaders.Vanilla.java(PackCheck.receipts(), home, minecraft));
+            PackLoaders.Context context = new PackLoaders.Context(home, PackCheck.receipts(), report, java);
+            PackLoaders.Vanilla.get(context, minecraft);
+            Path jar = PackCheck.receipts().resolve("minecraft").resolve(minecraft).resolve("server.jar");
+            Files.writeString(own.resolve("eula.txt"), "eula=true\n");
+            int port;
+            try (var socket = new java.net.ServerSocket(0)) {
+                port = socket.getLocalPort();
             }
-            List<String> commands = new ArrayList<>();
-            for (String rule : List.of("doDaylightCycle", "doWeatherCycle", "doMobSpawning", "doPatrolSpawning", "doTraderSpawning", "doInsomnia", "doWardenSpawning",
-                "advance_time", "advance_weather", "spawn_mobs", "spawn_patrols", "spawn_wandering_traders", "spawn_phantoms", "spawn_wardens")) commands.add("gamerule " + rule + " false");
-            commands.addAll(List.of("time set 6000", "weather clear", "save-all flush", "stop"));
-            for (String command : commands) {
-                console.write(command + "\n");
-                console.flush();
-                Thread.sleep(command.startsWith("save-all") ? 1500 : 150);
+            Files.writeString(own.resolve("server.properties"), String.join("\n",
+                "level-seed=" + seed,
+                "level-type=" + (Versions.compare(minecraft, "1.19") >= 0 ? "minecraft\\:flat" : "flat"),
+                "generate-structures=false",
+                "difficulty=easy",
+                "gamemode=creative",
+                "spawn-protection=0",
+                "online-mode=false",
+                "server-ip=127.0.0.1",
+                "server-port=" + port,
+                "view-distance=4",
+                "simulation-distance=4",
+                "spawn-monsters=false",
+                "spawn-animals=false",
+                "spawn-npcs=false",
+                "enable-rcon=false",
+                "enable-query=false",
+                "sync-chunk-writes=true",
+                "max-tick-time=-1"
+            ) + "\n");
+            Path log = report.log("fingerprint-world-" + minecraft);
+            long started = System.nanoTime();
+            Process server = new ProcessBuilder(java.java().toString(), "-Xmx2G", "-jar", jar.toString(), "nogui")
+                .directory(own.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            try (Writer console = new OutputStreamWriter(server.getOutputStream(), StandardCharsets.UTF_8)) {
+                long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(10);
+                while (!Files.readString(log, StandardCharsets.ISO_8859_1).matches("(?s).*\\]: Done \\(.*")) {
+                    if (!server.isAlive()) {
+                        throw new IOException("The vanilla server stopped before it finished starting: " + Run.tail(log));
+                    }
+                    if (System.nanoTime() > deadline) {
+                        throw new IOException("The vanilla server did not finish starting in 10 minutes: " + Run.tail(log));
+                    }
+                    Thread.sleep(250);
+                }
+                List<String> commands = new ArrayList<>();
+                for (String rule : List.of("doDaylightCycle", "doWeatherCycle", "doMobSpawning", "doPatrolSpawning", "doTraderSpawning", "doInsomnia", "doWardenSpawning",
+                    "advance_time", "advance_weather", "spawn_mobs", "spawn_patrols", "spawn_wandering_traders", "spawn_phantoms", "spawn_wardens")) {
+                    commands.add("gamerule " + rule + " false");
+                }
+                commands.addAll(List.of("time set 6000", "weather clear", "save-all flush", "stop"));
+                for (String command : commands) {
+                    console.write(command + "\n");
+                    console.flush();
+                    Thread.sleep(command.startsWith("save-all") ? 1500 : 150);
+                }
+            } catch (IOException closed) {
+                // the server closed its console when it stopped
             }
-        } catch (IOException closed) {
-            // the server closed its console when it stopped
-        }
-        if (!server.waitFor(5, TimeUnit.MINUTES)) {
-            server.destroyForcibly();
-            throw new IOException("The vanilla server did not stop: " + Run.tail(log));
-        }
-        if (!Files.isRegularFile(world.resolve("level.dat"))) throw new IOException("The vanilla server made no world: " + Run.tail(log));
-        Files.deleteIfExists(world.resolve("session.lock"));
-        Files.writeString(cache.resolve("done"), "made " + Instant.now() + "\n");
-        report.stages.add(Json.map("name", "fingerprint-world-" + minecraft, "seconds", (System.nanoTime() - started) / 1e9, "log", log.toString()));
-        return world;
+            if (!server.waitFor(5, TimeUnit.MINUTES)) {
+                server.destroyForcibly();
+                throw new IOException("The vanilla server did not stop: " + Run.tail(log));
+            }
+            if (!Files.isRegularFile(own.resolve("world").resolve("level.dat"))) {
+                throw new IOException("The vanilla server made no world: " + Run.tail(log));
+            }
+            report.stages.add(Json.map("name", "fingerprint-world-" + minecraft, "seconds", (System.nanoTime() - started) / 1e9, "log", log.toString()));
+        });
     }
 
     static Path gameDirectory(Child child, Map<String, Object> started) throws Exception {

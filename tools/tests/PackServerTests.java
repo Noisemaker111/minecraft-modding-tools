@@ -23,6 +23,7 @@ public final class PackServerTests extends PackCheckFixtures {
             agentSignals(harness, scratch);
             assets(scratch);
             installsSideBySide(scratch);
+            fingerprintTemplatesSideBySide(scratch);
             spawnArea(harness, scratch);
             System.out.println(
                 count +
@@ -87,6 +88,81 @@ public final class PackServerTests extends PackCheckFixtures {
         }
         try (var left = Files.list(dir.getParent())) {
             expect(left.count() == 1, "a failed install leaves no part folder");
+        }
+    }
+
+    // ------------------------------------------------------------------ fingerprint seed-world publish side by side
+    /**
+     * Concurrent Fabric & NeoForge probes building the same fingerprint seed-world template must each build in their
+     * own private sibling directory (never deleting each other's shared directory mid-save), publish atomically into
+     * place, clean up the losing temp folder, replace any pre-existing partial folder cleanly, and leave nothing behind
+     * on failure.
+     */
+    static void fingerprintTemplatesSideBySide(Path scratch) throws Exception {
+        Path root = Files.createDirectories(scratch.resolve("fingerprint-worlds"));
+        Path dir = root.resolve("1.21.6-20261115");
+        var both = new java.util.concurrent.CountDownLatch(2);
+        List<String> broken = Collections.synchronizedList(new ArrayList<>());
+        Fingerprint.TemplateWork work = folder -> {
+            Path world = Files.createDirectories(folder.resolve("world"));
+            String mine = Thread.currentThread().getName();
+            Files.writeString(world.resolve("level.dat"), mine);
+            Files.writeString(world.resolve("session.lock"), "locked");
+            both.countDown();
+            both.await();
+            if (!Files.isRegularFile(world.resolve("level.dat")) || !Files.readString(world.resolve("level.dat")).equals(mine)) {
+                broken.add(folder + " lost its own level.dat while the other probe built");
+            }
+        };
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var a = pool.submit(() -> Fingerprint.templateOnce(dir, work));
+            var b = pool.submit(() -> Fingerprint.templateOnce(dir, work));
+            expect(a.get().equals(dir.resolve("world")) && b.get().equals(dir.resolve("world")),
+                "both concurrent template builds return the published world folder");
+        } finally {
+            pool.shutdown();
+        }
+        expect(broken.isEmpty(), String.join("; ", broken));
+        expect(Files.isRegularFile(dir.resolve("done")) && Files.isRegularFile(dir.resolve("world/level.dat"))
+                && !Files.exists(dir.resolve("world/session.lock")),
+            "published template has done marker and level.dat without session.lock");
+        try (var left = Files.list(root)) {
+            List<String> names = left.map(p -> p.getFileName().toString()).toList();
+            expect(names.equals(List.of(dir.getFileName().toString())), "no .part temp folder left after concurrent publish: " + names);
+        }
+        // Already-complete cache returns immediately without invoking work.
+        boolean[] ran = { false };
+        Path cached = Fingerprint.templateOnce(dir, folder -> ran[0] = true);
+        expect(cached.equals(dir.resolve("world")) && !ran[0], "complete template returns cached world without rebuilding");
+
+        // Stale incomplete folder (no done marker) is replaced atomically.
+        Path stale = root.resolve("1.21.5-20261115");
+        Files.createDirectories(stale.resolve("world"));
+        Files.writeString(stale.resolve("world/level.dat"), "partial");
+        Path replaced = Fingerprint.templateOnce(stale, folder -> {
+            Files.createDirectories(folder.resolve("world"));
+            Files.writeString(folder.resolve("world/level.dat"), "fresh");
+        });
+        expect(replaced.equals(stale.resolve("world")) && Files.readString(replaced.resolve("level.dat")).equals("fresh")
+                && Files.isRegularFile(stale.resolve("done")),
+            "stale incomplete template replaced atomically");
+
+        // Failed build leaves neither cache nor .part folder.
+        Path failed = root.resolve("1.20.4-20261115");
+        try {
+            Fingerprint.templateOnce(failed, folder -> {
+                Files.createDirectories(folder.resolve("world"));
+                Files.writeString(folder.resolve("world/level.dat"), "half");
+                throw new IOException("vanilla server crashed");
+            });
+            expect(false, "a failed template build fails");
+        } catch (IOException expected) {
+            expect(!Files.exists(failed), "a failed template build leaves no cache folder");
+        }
+        try (var left = Files.list(root)) {
+            List<String> names = left.map(p -> p.getFileName().toString()).sorted().toList();
+            expect(names.equals(List.of("1.21.5-20261115", "1.21.6-20261115")), "no .part folder left after stale replace or failure: " + names);
         }
     }
 
