@@ -31,8 +31,7 @@ One JVM property, appended to the node's existing dev launch command:
 -Dfml.modFolders="prismlab%%<node>\build\classes\java\main;prismlab%%<node>\build\resources\main;modlabbridge%%<repo>\bench\bridge\build\libs\modlabbridge-1.0.0.jar"
 ```
 
-In a `.bat`/`.cmd` every literal `%` must be doubled, so `%%` becomes `%%%%` (this is
-exactly what `mmt.ps1` already does for `prismlab`).
+In a `.bat`/`.cmd` every literal `%` must be doubled, so `%%` becomes `%%%%`.
 
 Supporting properties, all optional:
 
@@ -73,7 +72,7 @@ Results from the verified run: `.\ask.ps1 root` →
 captured the host mod's own screen (`shots/host-ui.png`), which is the case that matters:
 a screen belonging to another mod, driven without touching it.
 
-## What the installer must emit
+## What a launcher must add
 
 1. Build the jar once: `bench\bridge\gradlew.bat jar --console=plain` (or ship the jar
    and skip Gradle), then use the absolute jar path.

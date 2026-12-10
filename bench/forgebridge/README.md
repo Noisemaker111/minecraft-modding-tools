@@ -82,7 +82,7 @@ bound, because Forge launches with `-Djava.net.preferIPv6Addresses=system`.
 - **No hot reload.** This jar can only ask; it does not redefine classes. Editing
   the host mod still means a restart, and mixin edits still mean a relaunch.
 - **Commands are `root`, `ping`, `screenshot`, `quit`.** No `ui`, no scenario
-  step, no click - those are the NeoForge bridge plus LabAgent's job.
+  step, no click - those are the NeoForge bridge's job.
 - The socket is bound to loopback only, appears only once a screen exists (or
   after 40 ticks), and gives up waiting after 5 minutes.
 - Pinned to 1.20.1 / Forge 47.x by the classpath it was compiled against; for

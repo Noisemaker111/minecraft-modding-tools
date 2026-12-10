@@ -26,7 +26,7 @@ import javax.tools.ToolProvider;
 
 /**
  * Recompiles this node's mod sources (node overrides plus the parent files they shadow)
- * and swaps the new class bodies into the running NeoForge client through {@code LabAgent}.
+ * and swaps the new class bodies into the running NeoForge client through the hot-swap agent on {@code prismlab.agent.port}.
  *
  * <p>NeoForge has no split client source set: every mod class, the screen included, is
  * loaded by one transforming loader, so a body edit is a plain {@code redefineClasses}.
@@ -210,7 +210,7 @@ final class HotUi {
 	}
 
 	private static String ask(String className, byte[] bytes) {
-		// LabAgent binds InetAddress.getLoopbackAddress(), which is IPv6 ::1 on this PC;
+		// The hot-swap agent binds InetAddress.getLoopbackAddress(), which is IPv6 ::1 on this PC;
 		// "127.0.0.1" is refused here.
 		try (Socket socket = new Socket(java.net.InetAddress.getLoopbackAddress(), AGENT_PORT);
 				PrintWriter out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8);
