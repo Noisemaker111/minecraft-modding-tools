@@ -968,43 +968,32 @@ public final class ModNames {
             return methodNamesFromClasses(classesIn(entries, null));
         }
 
+        private static void scanMethodNames(byte[] bytes, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet) {
+            ClassReader r = new ClassReader(bytes);
+            Set<String> names = out.computeIfAbsent(r.getClassName(), k -> makeSet.get());
+            r.accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                    names.add(name);
+                    return new MethodVisitor(Opcodes.ASM9) {
+                        @Override
+                        public void visitMethodInsn(int opcode, String owner, String called, String d, boolean itf) {
+                            out.computeIfAbsent(owner, k -> makeSet.get()).add(called);
+                        }
+                    };
+                }
+            }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+
         private static Map<String, Set<String>> methodNamesFromClasses(List<byte[]> classes) {
             if (classes.size() >= 128) {
                 Map<String, Set<String>> out = new java.util.concurrent.ConcurrentHashMap<>();
-                classes.parallelStream().forEach(bytes -> {
-                    ClassReader r = new ClassReader(bytes);
-                    Set<String> names = out.computeIfAbsent(r.getClassName(), k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
-                    r.accept(new ClassVisitor(Opcodes.ASM9) {
-                        @Override
-                        public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                            names.add(name);
-                            return new MethodVisitor(Opcodes.ASM9) {
-                                @Override
-                                public void visitMethodInsn(int opcode, String owner, String called, String d, boolean itf) {
-                                    out.computeIfAbsent(owner, k -> java.util.concurrent.ConcurrentHashMap.newKeySet()).add(called);
-                                }
-                            };
-                        }
-                    }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-                });
+                classes.parallelStream().forEach(bytes -> scanMethodNames(bytes, out, java.util.concurrent.ConcurrentHashMap::newKeySet));
                 return out;
             }
             Map<String, Set<String>> out = new HashMap<>();
             for (byte[] bytes : classes) {
-                ClassReader r = new ClassReader(bytes);
-                Set<String> names = out.computeIfAbsent(r.getClassName(), k -> new HashSet<>());
-                r.accept(new ClassVisitor(Opcodes.ASM9) {
-                    @Override
-                    public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                        names.add(name);
-                        return new MethodVisitor(Opcodes.ASM9) {
-                            @Override
-                            public void visitMethodInsn(int opcode, String owner, String called, String d, boolean itf) {
-                                out.computeIfAbsent(owner, k -> new HashSet<>()).add(called);
-                            }
-                        };
-                    }
-                }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                scanMethodNames(bytes, out, HashSet::new);
             }
             return out;
         }
@@ -1100,6 +1089,11 @@ public final class ModNames {
                     }
                 }
             }
+            collectListedNested(entries, release, skipRemap, allClasses, remappedClasses, skippedClasses);
+        }
+
+        private void collectListedNested(Map<String, byte[]> entries, String release, boolean skipRemap,
+                List<byte[]> allClasses, List<byte[]> remappedClasses, List<byte[]> skippedClasses) throws IOException {
             Set<String> listed = JarEntries.listed(entries);
             Set<String> loadedByItself = JarEntries.selfLoaded(entries, listed);
             Set<String> nested = new TreeSet<>(listed);
@@ -1132,17 +1126,7 @@ public final class ModNames {
                     }
                 }
             }
-            Set<String> listed = JarEntries.listed(jars);
-            Set<String> loadedByItself = JarEntries.selfLoaded(jars, listed);
-            Set<String> nested = new TreeSet<>(listed);
-            nested.addAll(loadedByItself);
-            for (String n : nested) {
-                byte[] inner = jars.get(n);
-                if (inner != null && (release == null || BundledMods.fabricLoads(inner, release))) {
-                    boolean innerSkip = skipRemap || (loadedByItself.contains(n) && JarEntries.notIn(inner, game.classes::containsKey) != null);
-                    collectNestedForCheck(inner, release, innerSkip, allClasses, remappedClasses, skippedClasses);
-                }
-            }
+            collectListedNested(jars, release, skipRemap, allClasses, remappedClasses, skippedClasses);
         }
 
         private void checkDeclaredTwice(Jar jar, byte[] bytes, List<? super String> unlinked) {

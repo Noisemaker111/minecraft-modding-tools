@@ -31,7 +31,8 @@
  * (mmt why, tools/cli/Why.java run from source on its output), then the end of what it printed; when why finds no error
  * or cannot run, the raw output alone is shown.
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { copySource } from "./copies.ts";
@@ -50,7 +51,7 @@ const PORT_WITH = ["tools/cli/Json.java", "tools/cli/Route.java", "tools/cli/Ver
 const ASM = ["tools/perf/lib/asm-9.9.jar", "tools/perf/lib/asm-commons-9.9.jar"];
 const PYTHON_EXE = process.env.PYTHON ?? (WINDOWS ? "python" : "python3");
 
-export type Command = { argv: string[]; env?: Record<string, string> };
+export type Command = { argv: string[]; env?: Record<string, string>; onSuccess?: () => void };
 /** A step of a check: one command, or commands that share nothing and run side by side. */
 type Step = Command | { together: Command[] };
 /** What a run does: the checks, and within some of them only part. "all" is every part. */
@@ -226,14 +227,101 @@ type Check = {
   reads?: (changed: string[]) => string[];
 };
 
+const MMT_HOME = join(homedir(), ".mmt");
+
+function hashInputs(paths: string[], extra: string[]): string {
+  const hash = createHash("sha256");
+  for (const item of extra) hash.update(item).update("\0");
+  for (const rel of paths) {
+    hash.update(rel).update("\0");
+    hash.update(readFileSync(join(ROOT, rel)));
+    hash.update("\0");
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
+/** Uses the precompiled Bootstrap.class from ~/.mmt/cli/boot when its source hash matches, skipping source-mode javac. */
+function bootstrapArgs(): string[] {
+  const bootSrc = join(ROOT, "tools", "cli", "Bootstrap.java");
+  const bootDir = join(MMT_HOME, "cli", "boot");
+  const shaFile = join(bootDir, "Bootstrap.sha256");
+  if (existsSync(join(bootDir, "Bootstrap.class")) && existsSync(shaFile)) {
+    const want = createHash("sha256").update(readFileSync(bootSrc)).digest("hex");
+    if (readFileSync(shaFile, "utf8").trim() === want) return ["-cp", bootDir, "Bootstrap", "."];
+  }
+  return ["tools/cli/Bootstrap.java", "."];
+}
+
+let cachedWhyDir: string | null | undefined;
+/** Compiles tools/cli/Why.java once into ~/.mmt/cli/why/<hash> so rootCause() skips source-mode javac (~10x faster). */
+function compiledWhyDir(): string | null {
+  if (cachedWhyDir !== undefined) return cachedWhyDir;
+  const whySrc = join(ROOT, "tools", "cli", "Why.java");
+  if (!existsSync(whySrc)) return (cachedWhyDir = null);
+  const home = defaultHome();
+  const feature = home ? String(jdkFeature(home) ?? "0") : "0";
+  const hash = createHash("sha256").update(feature).update("\0").update(readFileSync(whySrc)).digest("hex").slice(0, 16);
+  const dir = join(MMT_HOME, "cli", "why", hash);
+  const stamp = join(dir, ".stamp");
+  if (existsSync(stamp) && existsSync(join(dir, "Why.class"))) return (cachedWhyDir = dir);
+  const tmp = `${dir}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    mkdirSync(tmp, { recursive: true });
+    const done = Bun.spawnSync(javac(["-nowarn", "-encoding", "UTF-8", "-d", tmp, whySrc], home), { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+    if (done.exitCode !== 0 || !existsSync(join(tmp, "Why.class"))) {
+      rmSync(tmp, { recursive: true, force: true });
+      return (cachedWhyDir = null);
+    }
+    writeFileSync(join(tmp, ".stamp"), hash);
+    mkdirSync(dirname(dir), { recursive: true });
+    try {
+      renameSync(tmp, dir);
+    } catch {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+    return (cachedWhyDir = existsSync(join(dir, "Why.class")) ? dir : null);
+  } catch {
+    rmSync(tmp, { recursive: true, force: true });
+    return (cachedWhyDir = null);
+  }
+}
+
+/** Content-addressed compiled porter classes under ~/.mmt/exposure/test-porter/<hash>, shared by jar-port & port-preflight. */
+function compiledPorterStep(home: string): { dir: string; hash: string; step?: Command } {
+  const sources = porterSources();
+  const hash = hashInputs(sources, [String(jdkFeature(home) ?? 25), ...ASM]);
+  const dir = join(MMT_HOME, "exposure", "test-porter", hash);
+  const stamp = join(dir, ".stamp");
+  if (copyFixtures && existsSync(stamp)) return { dir, hash };
+  const tmp = copyFixtures ? `${dir}.tmp.${process.pid}.${Date.now()}` : dir;
+  if (copyFixtures) mkdirSync(tmp, { recursive: true });
+  return {
+    dir,
+    hash,
+    step: {
+      argv: javac(["--release", "25", "-encoding", "UTF-8", "-nowarn", "-cp", ASM.join(SEP), "-d", tmp, ...sources], home),
+      onSuccess: () => {
+        writeFileSync(join(tmp, ".stamp"), hash);
+        mkdirSync(dirname(dir), { recursive: true });
+        try {
+          if (!existsSync(stamp)) renameSync(tmp, dir);
+          else rmSync(tmp, { recursive: true, force: true });
+        } catch {
+          rmSync(tmp, { recursive: true, force: true });
+        }
+      },
+    },
+  };
+}
+
 export const CHECKS: Record<string, Check> = {
-  package: { jar: false, steps: async () => [{ argv: java(["tools/cli/Bootstrap.java", ".", "package", "--json"]) }] },
+  package: { jar: false, steps: async () => [{ argv: java([...bootstrapArgs(), "package", "--json"]) }] },
   "self-test": {
     jar: true,
     steps: async (plan, fromSource) => {
       const only = plan.suites === "all" ? [] : ["--only", [...plan.suites].join(",")];
-      // From the checkout when no code the jar carries changed: tools/cli/Bootstrap.java compiles it as ./mmt does.
-      const start = fromSource ? ["tools/cli/Bootstrap.java", "."] : ["-jar", JAR];
+      // From the checkout when no code the jar carries changed: Bootstrap compiles it as ./mmt does.
+      const start = fromSource ? bootstrapArgs() : ["-jar", JAR];
       return [{ argv: java([...start, "self-test", "--root", ".", ...only]), env: selfTestEnv }];
     },
   },
@@ -263,11 +351,25 @@ export const CHECKS: Record<string, Check> = {
       const asm = ASM.join(SEP);
       const home = jdk(25);
       const tests = plan.jarTests === "all" ? jarPortTests() : jarPortTests().filter((t) => (plan.jarTests as Set<string>).has(t));
-      // A test class compiles with every helper class it names (JarPortTest), found on the source path.
-      const compile = javac(["--release", "25", "-encoding", "UTF-8", "-nowarn", "-cp", asm, "-sourcepath", "tools/tests", "-d", out,
-        ...porterSources(), ...tests, "tools/tests/TestMains.java"], home);
-      const runAll = java(["-cp", out + SEP + asm, "TestMains", join(out, "scratch"), out + SEP + asm, ...tests.map((t) => basename(t, ".java"))], home);
-      return [{ argv: compile }, { argv: runAll }];
+      const porter = compiledPorterStep(home);
+      const cp = porter.dir + SEP + asm;
+      const allTestJava = walk("tools/tests", (p) => p.endsWith(".java"));
+      const testHash = hashInputs(allTestJava, [porter.hash, ...tests]);
+      const testStamp = join(out, ".stamp");
+      const steps: Step[] = [];
+      if (porter.step) steps.push(porter.step);
+      if (!copyFixtures || !existsSync(testStamp) || readFileSync(testStamp, "utf8").trim() !== testHash) {
+        if (copyFixtures) mkdirSync(out, { recursive: true });
+        // A test class compiles with every helper class it names (JarPortTest), found on the source path.
+        steps.push({
+          argv: javac(["--release", "25", "-encoding", "UTF-8", "-nowarn", "-cp", cp, "-sourcepath", "tools/tests", "-d", out,
+            ...tests, "tools/tests/TestMains.java"], home),
+          onSuccess: () => writeFileSync(testStamp, testHash),
+        });
+      }
+      const runCp = out + SEP + cp;
+      steps.push({ argv: java(["-cp", runCp, "TestMains", join(out, "scratch"), runCp, ...tests.map((t) => basename(t, ".java"))], home) });
+      return steps;
     },
   },
   fingerprint: { jar: true, tests: ["bench/test_fingerprint.py"], steps: async () => [{ argv: [PYTHON_EXE, "bench/test_fingerprint.py", JAR] }] },
@@ -284,8 +386,8 @@ export const CHECKS: Record<string, Check> = {
     jar: false,
     // TypeScript, the launchers bench/dev.test.ts drives, and the CI files bench/smallest-first.test.ts checks.
     reads: (changed) => changed.filter((f) => f === "mmt" || f === "mmt.cmd" || f.endsWith(".ts") || f.startsWith(".github/workflows/") || f.startsWith(".github/actions/")),
-    // Subprocess/git/javac tests and hooks regularly exceed Bun's 5 s default when run concurrently under CI slots.
-    steps: async () => [{ argv: [process.execPath, "test", "--timeout=30000", ...walk("bench", (p) => p.endsWith(".test.ts")).map((p) => "./" + p)] }],
+    // Each .test.ts file is independent; running them side-by-side in Slots cuts wall time from sum to max.
+    steps: async () => [{ together: walk("bench", (p) => p.endsWith(".test.ts")).map((p) => ({ argv: [process.execPath, "test", "--timeout=30000", "./" + p] })) }],
   },
   copies: {
     jar: false,
@@ -300,10 +402,22 @@ export const CHECKS: Record<string, Check> = {
       const out = join(ROOT, ".runs", "preflight-tests");
       const asm = ASM.join(SEP);
       const home = jdk(25);
-      return [
-        { argv: javac(["--release", "25", "-encoding", "UTF-8", "-cp", asm, "-d", out, ...porterSources(), ...PREFLIGHT_TESTS], home) },
-        ...PREFLIGHT_TESTS.map((t) => ({ argv: java(["-cp", out + SEP + asm, basename(t, ".java")], home) })),
-      ];
+      const porter = compiledPorterStep(home);
+      const cp = porter.dir + SEP + asm;
+      const testHash = hashInputs(PREFLIGHT_TESTS, [porter.hash]);
+      const testStamp = join(out, ".stamp");
+      const steps: Step[] = [];
+      if (porter.step) steps.push(porter.step);
+      if (!copyFixtures || !existsSync(testStamp) || readFileSync(testStamp, "utf8").trim() !== testHash) {
+        if (copyFixtures) mkdirSync(out, { recursive: true });
+        steps.push({
+          argv: javac(["--release", "25", "-encoding", "UTF-8", "-cp", cp, "-d", out, ...PREFLIGHT_TESTS], home),
+          onSuccess: () => writeFileSync(testStamp, testHash),
+        });
+      }
+      const runCp = out + SEP + cp;
+      steps.push(...PREFLIGHT_TESTS.map((t) => ({ argv: java(["-cp", runCp, basename(t, ".java")], home) })));
+      return steps;
     },
   },
   "console-accessor": {
@@ -606,7 +720,8 @@ type Result = { line: string; ok: boolean };
  * only the JDK); null when it finds none or cannot run, and the raw output alone is shown. */
 export async function rootCause(output: string, javaExe?: string): Promise<string | null> {
   if (!output.trim()) return null;
-  const why = [join(ROOT, "tools", "cli", "Why.java"), "-"];
+  const whyDir = compiledWhyDir();
+  const why = whyDir ? ["-cp", whyDir, "Why", "-"] : [join(ROOT, "tools", "cli", "Why.java"), "-"];
   try {
     const proc = Bun.spawn(javaExe ? [javaExe, QUICK, ...why] : java(why), { cwd: ROOT, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     proc.stdin.write(output);
@@ -643,6 +758,7 @@ export async function execute(name: string, command: Command, javaExe?: string):
   const took = ((performance.now() - started) / 1000).toFixed(0);
   const shown = command.argv.join(" ");
   if (code !== 0) return { line: await failure(name, took, shown, out, err, javaExe), ok: false };
+  command.onSuccess?.();
   const last = out.trim().split(/\r?\n/).pop()?.slice(0, 160) ?? "";
   return { line: `ok   ${name} (${took} s): ${shown.slice(-90)}  ${last.startsWith("{") ? "" : last}`, ok: true };
 }

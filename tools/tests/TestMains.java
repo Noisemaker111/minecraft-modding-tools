@@ -49,26 +49,73 @@ public final class TestMains {
 
     record Outcome(String name, boolean ok, double seconds, String output) {}
 
+    /** Sort by compiled class-file size descending so the heaviest test starts at t=0 without hardcoding test names. */
+    static long classBytes(List<Path> dirs, String name) {
+        String rel = name.replace('.', '/') + ".class";
+        for (Path dir : dirs) {
+            Path file = dir.resolve(rel);
+            try {
+                if (Files.isRegularFile(file)) {
+                    return Files.size(file);
+                }
+            } catch (IOException ignored) {
+                // fall through
+            }
+        }
+        return 0L;
+    }
+
     public static void main(String[] args) throws Exception {
         Path scratch = Path.of(args[0]);
-        List<URL> path = new ArrayList<>();
-        for (String entry : args[1].split(File.pathSeparator)) path.add(Path.of(entry).toUri().toURL());
+        List<URL> jarUrls = new ArrayList<>();
+        List<URL> dirUrls = new ArrayList<>();
+        List<Path> dirPaths = new ArrayList<>();
+        for (String entry : args[1].split(File.pathSeparator)) {
+            Path p = Path.of(entry);
+            URL url = p.toUri().toURL();
+            if (entry.endsWith(".jar")) {
+                jarUrls.add(url);
+            } else {
+                dirUrls.add(url);
+                dirPaths.add(p);
+            }
+        }
+        // Stateless library JARs (ASM) load once into a shared parent; each test still isolates all porter/test classes.
+        ClassLoader sharedLibs = jarUrls.isEmpty()
+            ? ClassLoader.getPlatformClassLoader()
+            : new URLClassLoader("shared-libs", jarUrls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader());
+        URL[] testDirs = dirUrls.toArray(URL[]::new);
         List<String> tests = Arrays.asList(args).subList(2, args.length);
-        PrintStream out = System.out, err = System.err;
+        List<Integer> order = new ArrayList<>(tests.size());
+        for (int i = 0; i < tests.size(); i++) {
+            order.add(i);
+        }
+        order.sort(Comparator.comparingLong((Integer i) -> classBytes(dirPaths, tests.get(i))).reversed());
+        PrintStream out = System.out;
+        PrintStream err = System.err;
         System.setOut(new PrintStream(new Routed(out), true, StandardCharsets.UTF_8));
         System.setErr(new PrintStream(new Routed(err), true, StandardCharsets.UTF_8));
         long started = System.nanoTime();
         var pool = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors());
-        List<Future<Outcome>> runs = new ArrayList<>();
-        for (String test : tests) runs.add(pool.submit(() -> run(test, path, scratch.resolve(test))));
+        @SuppressWarnings("unchecked")
+        Future<Outcome>[] runs = new Future[tests.size()];
+        for (int i : order) {
+            String test = tests.get(i);
+            runs[i] = pool.submit(() -> run(test, testDirs, sharedLibs, scratch.resolve(test)));
+        }
         int failed = 0;
         for (Future<Outcome> run : runs) {
             Outcome outcome = run.get();
-            if (!outcome.ok()) failed++;
+            if (!outcome.ok()) {
+                failed++;
+            }
             String text = outcome.output().strip();
             String last = text.isEmpty() ? "" : text.substring(text.lastIndexOf('\n') + 1);
-            if (outcome.ok()) out.printf("ok   %s (%.1f s)  %s%n", outcome.name(), outcome.seconds(), last);
-            else out.printf("FAIL %s (%.1f s)%n%s%n", outcome.name(), outcome.seconds(), tail(text, 4000));
+            if (outcome.ok()) {
+                out.printf("ok   %s (%.1f s)  %s%n", outcome.name(), outcome.seconds(), last);
+            } else {
+                out.printf("FAIL %s (%.1f s)%n%s%n", outcome.name(), outcome.seconds(), tail(text, 4000));
+            }
         }
         pool.shutdownNow();
         out.printf("%d of %d tests passed in one JVM in %.1f s%n", tests.size() - failed, tests.size(), (System.nanoTime() - started) / 1e9);
@@ -77,7 +124,7 @@ public final class TestMains {
         System.exit(failed == 0 ? 0 : 1);
     }
 
-    static Outcome run(String test, List<URL> path, Path scratch) {
+    static Outcome run(String test, URL[] testDirs, ClassLoader sharedLibs, Path scratch) {
         var buffer = new ByteArrayOutputStream();
         var own = new PrintStream(buffer, true, StandardCharsets.UTF_8);
         OWN.set(own);
@@ -85,7 +132,7 @@ public final class TestMains {
         boolean ok;
         Thread thread = Thread.currentThread();
         ClassLoader before = thread.getContextClassLoader();
-        try (var loader = new URLClassLoader(test, path.toArray(URL[]::new), ClassLoader.getPlatformClassLoader())) {
+        try (var loader = new URLClassLoader(test, testDirs, sharedLibs)) {
             thread.setContextClassLoader(loader);
             var main = loader.loadClass(test).getMethod("main", String[].class);
             main.setAccessible(true); // most test classes are package-private

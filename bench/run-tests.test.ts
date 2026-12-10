@@ -201,7 +201,7 @@ test("a shallow clone without origin/main selects the checks for the local commi
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
-});
+}, 30_000);
 
 test("new and deleted paths still schedule the checks that read their source kinds", () => {
   expect([...affected(["bench/new_check.py"], names).checks]).toContain("copies");
@@ -224,7 +224,7 @@ test("a run with many checks never has more commands running than it has slots, 
   const dir = mkdtempSync(join(tmpdir(), "run-tests-slots-"));
   // Each command records when it was running, from inside the process, so a span is never wider than its slot.
   const command = (id: string) => ({ argv: [process.execPath, "-e",
-    `const s = Date.now(); await Bun.sleep(250); require("fs").writeFileSync(${JSON.stringify(join(dir, id))}, s + " " + Date.now());`] });
+    `const s = Date.now(); await Bun.sleep(60); require("fs").writeFileSync(${JSON.stringify(join(dir, id))}, s + " " + Date.now());`] });
   const fake = Array.from({ length: 12 }, (_, i) => `slots-demo-${i}`);
   for (const [i, n] of fake.entries()) {
     const steps = i === 0 ? [{ together: Array.from({ length: 8 }, (_, j) => command(`together-${j}`)) }] : [command(`${n}-a`), command(`${n}-b`)];

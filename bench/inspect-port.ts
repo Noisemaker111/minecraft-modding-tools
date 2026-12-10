@@ -282,6 +282,7 @@ async function inspect(version: string, ref: Ref, home: string, bytecode: boolea
       }
       return Boolean(ref.descriptor && result.matches.length);
     };
+    const OBJECT_METHODS = new Set(["equals", "hashCode", "toString", "getClass", "notify", "notifyAll", "wait", "clone", "finalize", "<init>", "registerNatives"]);
     // Search the class chain first. Interface declarations follow, and nearer signatures hide inherited copies.
     const visited = new Set([cls.owner]);
     const interfaces: string[] = [];
@@ -289,6 +290,7 @@ async function inspect(version: string, ref: Ref, home: string, bytecode: boolea
       if (collect(current) || ref.name.startsWith("<")) return result;
       interfaces.push(...current.interfaces);
       if (!current.superclass || visited.has(current.superclass)) break;
+      if (current.superclass === "java.lang.Object" && !OBJECT_METHODS.has(ref.name)) break;
       visited.add(current.superclass);
       current = await read(current.superclass);
     }
