@@ -2,31 +2,29 @@
 
 Keep current work and decisions here. Link evidence and remove items when they land or are acknowledged.
 
-## Active (1 local Neon track)
+## Active
 
-- **Speed Redesign Round 2B (Neon)** ([Speed Redesign Round 2B](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Ac26dff3a-474e-461b-8ab3-8ec3cce17c5f%3Adelegate-task%3Ammt-speed-r2b-neon), local worktree, Gemini 4 Neon high): finishes Exp 11 from `.runs/exp11-wip.patch` (`DataIds`, `redigest`, `ModNames.Back` parallelization, GC), fixes the NeoForge `cobblemon` CME and `JarPort.portOnce` universal-jar NeoForge AT selection, and drives 150-jar `JarPort` under 15 s / 180 CPU-s. Ledger: [PERF.md](PERF.md).
+- **Wave 3 Cloud Scoreboard Refresh** (`cloud-exposure.yml` triggered on `main` after Speed Round 2B + Engine Rail 3B + Wave 3A–3D): refreshes all 9,581 direct hops, multi-hop jumps, `→ 26.3`, and `any-version` on `origin/generated` (running on the new 6.2× faster `JarPort`).
 
-## Queued next
+## Wave 4 (queued after scoreboard refresh)
 
-- **Right after Speed Round 2B lands (then trigger full cloud scoreboard sweep `./mmt dev cloud exposure`):**
-  - P0 concurrency fix: `Retype.java` lock-inversion deadlock (`Retype.pooled` ↔ `computeConversions:121/123` ↔ `learn:313`) + verify `JarPortJavaTest` parallel margin on `dev-box`.
-  - 2-line `ModNames.Back` counterpart for pre-26.1 Fabric `@Definition(field=...)` intermediary hand-back (`ModNames.java` `MEMBER_KEYS` + `key.equals("field")`, unblocking `sound` on `1.21.6`).
-  - Mixed-mixin splitting & `@WrapOperation` frame-safe receiver retyping (unblocks `cubes-without-borders` 19/21 any-version on `26.2`), `StructureProcessorType`/`StructureProcessor.codec()` MapCodec registry dispatch (YUNG's 19/21 any-version mods), NeoForge `1.20.4→1.20.5` native tick-event stand-ins (now unblocked by `StandinClasses.openFor` protected super-ctors!), `Screen.renderBackground` `INVOKESPECIAL` super-call bridge, `RecipeSerializer.codec()`/`fromNetwork()`, `ScreenMouseEvents` SAM parameter unpacking, and `1.21.1→1.21.2` NeoForge callback adapters.
+- Reconcile refreshed Wave 3 scoreboard numbers (`origin/generated`) and rank remaining blocked hops + `any-version` near-misses.
+- **Engine Rail 4:**
+  - Mixed-mixin splitting & `@WrapOperation` frame-safe receiver retyping (`cubes-without-borders` 19/21 any-version on `26.2`), `StructureProcessorType`/`StructureProcessor.codec()` MapCodec registry dispatch (YUNG's 19/21 any-version mods), `Screen.renderBackground` `INVOKESPECIAL` super-call bridge, `RecipeSerializer.codec()`/`fromNetwork()`, `ScreenMouseEvents` SAM parameter unpacking, and `1.21.1→1.21.2` NeoForge callback adapters (`IUnbakedGeometry.bake`, `ICustomIngredient.items()`, `GuiGraphics.renderTooltipInternal`).
+  - Speed Round 3 (optional next 2–3×): fix multi-pass `mod.widened` reset quirk to unlock incremental `forward copy` on multi-pass jars (`cobblemon` 2.6 s), incremental route-drop re-port in `PortVerifier.fitting` (11–12 thread-s), avoid `ClassWriter(COMPUTE_MAXS)` on untouched methods, and widen `JarPortJavaTest` parallel margin on busy Linux hosts.
+- **Stand-in follow-up:** NeoForge `1.20.4→1.20.5` native tick-event adapters (now unblocked by `StandinClasses.openFor` protected super-ctors — 32–39 jars!) and remaining top-blocked hops from the refreshed scoreboard.
 - Bridge mirrors and canonical version layers remain open. Use [roadmap steps](../coverage/roadmap/) for the other goals.
 
 ## Evidence
 
-- **Speed Redesign Exp 7–10** harvested & landed on `main` (`1a293ad2`..`a96df045`; `4/4` `jar-port`/`bun-tests`/`copies`/`port-preflight` passed in **19 s**, `68/68` `jar-port` in **6.2 s**, `copies` down another `-32` lines to 2,011):
-  - `1a293ad2` Exp 7: `knowledge/standins/` edits mapped straight to `jar-port` (cutting stand-in `dev test` from 178 s to ~6–10 s) + parallel `bun-tests`.
-  - `0325c9ba` Exp 8: compact binary release & mojmap snapshots, lazy library diff, immutable template.
-  - `030a9348` Exp 9: intra-jar parallelism, lock-free caches, header-diff verifier.
-  - `a96df045` Exp 10: class-only remapper, lazy `Sites`/`Dropped`, fast CP scanners, lock-free `Retype` (bringing 151-jar `JarPort` to ~`25.2 s` wall / `281.5 CPU-s` vs `116.3 s` / `765.6 CPU-s` baseline = **4.6× wall, 2.7× CPU**).
-
-- **Speed Redesign Round 1** landed on `main` (`23278cf4`..`b1ca03a4`; full floor/experiment ledger in [PERF.md](PERF.md); verified on `main`: `4/4` `jar-port`/`bun-tests`/`copies`/`port-preflight` in **10 s**, `68/68` `jar-port` in **5.6 s**, `228/228` `test_exposure.py`, `test_quick_jvm.py`, `614/614` `self-test`, 150/150 exact `fabric:1.21.1:1.21.2` verdict parity, `-62` copied lines):
-  - CLI `Bootstrap` cold: `6.14 s` (20–32 s busy VPS) / `28.45 CPU-s` → **`0.14 s` / `0.14 CPU-s`** (**44× wall, 200× CPU**); warm `0.61 s` → **`0.14 s`** (**4.4× wall, 13× CPU**).
-  - `JarPort --report-only` (150 jars, 8w): `116.3 s` / `765.6 CPU-s` / `7.1 GB` → **`32.0–38.7 s` / `368.6–440.6 CPU-s` / `4.7–4.9 GB`** (**3.0–3.6× wall, 1.7–2.1× CPU, -2.3 GB RAM**).
-  - `start-check` non-game overhead: `5.1 s` → **`0.85 s`** (**6.0×**; `static-checks` **23.4×**, `modrinth-sides` **216×**).
-  - `mmt dev test`: `bun-tests` `27.2 s` → **`6.86–9 s`** (**3–4×**); `jar-port` `19.4 s` → **`5.17–10 s`** (**2–3.75×**). Permanent JSONL stage timing via `./mmt dev perf`.
+- **Speed Redesign Rounds 1–2B** landed on `main` (`23278cf4`..`56068425`, Exp 0–16; full ledger in [PERF.md](PERF.md); verified on `main`: **73/73 `jar-port` in 5.6 s**, **56/56 `bun-tests` in 7 s**, **3/3 `port-preflight`**, `copies` 2,011 lines / `-94` vs start, **228/228 `test_exposure.py`**, `test_quick_jvm.py`, 151/151 exact Fabric + 150/150 NeoForge parity, 0 CMEs, 0 diffs):
+  - **151-jar Fabric `JarPort` (8w):** `116.3 s` / `765.6 CPU-s` / `7.1 GB` → **`18.87 s` / `228.5–232.7 CPU-s` / `4.74 GB`** (**6.16× wall, 3.35× CPU, -2.3 GB RAM**; `cobblemon` tail `102.6 s → 15.1–17.3 s`).
+  - **150-jar NeoForge `JarPort` (8w):** **`22.83 s`** warm, `150/150` readable (`lithostitched` `DataIds` null-key NPE fixed), `0` CMEs (`Retype` `routesDropped > 0` CME + `poolLock` AB-BA deadlock fixed), `JarPortConcurrencyTest` passing.
+  - **`--affected` (151 jars):** `13.7 s` / `57.6 CPU-s` / `2.0 GB` → **`1.39–1.57 s` / `9.6–11.4 CPU-s` / `0.81 GB`** (**8.7–9.9× wall, 5.5× CPU**).
+  - **1-mod `JarPort` (`chat-heads`):** `15.1 s` → **`1.65–1.95 s` / `6.4–7.7 CPU-s` / `0.59 GB`** (`releases read` `4–5 s → 0.2–0.3 s`).
+  - **CLI `Bootstrap` cold:** `6.14 s` (20–32 s busy VPS) / `28.45 CPU-s` → **`0.14 s` / `0.14 CPU-s`** (**44× wall, 200× CPU**).
+  - **`start-check` non-game overhead:** `5.1 s` → **`0.85 s`** (**6.0×**); **stand-in `dev test`:** `178 s` → **`6 s`** (**30×**); **`bun-tests`:** `27.2 s` → **`7 s`** (**4×**). Permanent JSONL stage timing via `./mmt dev perf`.
+  - Also landed: universal-jar NeoForge AT routing (`d556206b` + `JarPortUniversalAtTest`) and pre-26.1 Fabric `@Definition(field=...)` intermediary hand-back (`ModNames.Back`).
 
 - Wave 3 landed on `main` (**+96** direct-hop links + **4/4 `→ 26.3` regression recovered**, 0 regressions):
   - **Engine Rail 3B** (`e32325ae`/`9b25787e`, **71/71 `jar-port` in 4.7 s**, **77/77 `pack-server`**, `copies` green):
