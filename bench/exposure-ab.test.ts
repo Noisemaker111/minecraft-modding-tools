@@ -68,8 +68,18 @@ function runCli(args: string[]): { exitCode: number; stdout: string; stderr: str
   };
 }
 
+async function runCliAsync(args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const proc = Bun.spawn([process.execPath, join(ROOT, "bench", "exposure-ab.ts"), ...args], {
+    cwd: ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  return { exitCode, stdout, stderr };
+}
+
 function git(args: string[], cwd: string): string {
-  const proc = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
   if (proc.exitCode !== 0) {
     throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${proc.stderr.toString()}`);
   }
@@ -249,8 +259,6 @@ test("worktree lifecycle, missing ref error, shallow fallback, and end-to-end A/
   mkdirSync(repo, { recursive: true });
   try {
     git(["init", "--quiet", "-b", "main"], repo);
-    git(["config", "user.name", "Test"], repo);
-    git(["config", "user.email", "test@example.com"], repo);
 
     // Minimal repo structure with a stub bench/exposure.py whose output depends on a committed state file.
     mkdirSync(join(repo, "bench", "exposure", "mods"), { recursive: true });
@@ -320,7 +328,18 @@ test("worktree lifecycle, missing ref error, shallow fallback, and end-to-end A/
     expect(kept.base.sha).toBe(shaBefore);
     expect(kept.files).toEqual({ "fabric:1.21.1:1.21.2": "fabric-1.21.1-1.21.2.json" });
     expect(e2eRun.stderr).toContain(`--base-receipt ${receiptDir}`);
-    const fromReceipt = runCli(["--root", repo, "--base-receipt", receiptDir, "--json"]);
+    const someDir = join(root, "receipt-a");
+    const fileUrl = `file://${repo.replaceAll("\\", "/")}`;
+    // Independent read-only receipt checks + missing-ref check + shallow clone run in parallel.
+    const [fromReceipt, fewer, badRun] = await Promise.all([
+      runCliAsync(["--root", repo, "--base-receipt", receiptDir, "--json"]),
+      runCliAsync(["--root", repo, "--base-receipt", receiptDir, "--mods", "a", "--json"]),
+      runCliAsync(["--root", repo, "--base", "no-such-ref-xyz", "--pairs", "fabric:1.21.1:1.21.2"]),
+      (async () => {
+        const proc = Bun.spawn(["git", "clone", "--quiet", "--depth=1", fileUrl, shallow], { cwd: root, stdout: "pipe", stderr: "pipe" });
+        if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
+      })(),
+    ]);
     expect(fromReceipt.exitCode).toBe(0);
     const viaReceipt = JSON.parse(fromReceipt.stdout);
     expect(viaReceipt.mode).toBe("receipt");
@@ -329,42 +348,41 @@ test("worktree lifecycle, missing ref error, shallow fallback, and end-to-end A/
     expect(viaReceipt.pairs[0].seconds.base).toBeUndefined();
     expect(fromReceipt.stderr).not.toContain("creating detached worktree");
     expect(fromReceipt.stderr).toContain("stub state=after");
-    writeFileSync(join(repo, "state.txt"), "before\n"); // unstaged: the head is the working tree as it is
-    const unstaged = runCli(["--root", repo, "--base-receipt", receiptDir, "--json"]);
-    expect(unstaged.exitCode).toBe(0);
-    expect(JSON.parse(unstaged.stdout).totals.newlyLinked).toBe(0);
-    writeFileSync(join(repo, "state.txt"), "after\n");
     // A head run of fewer mods than the receipt holds counts over the mods both ran.
-    const fewer = runCli(["--root", repo, "--base-receipt", receiptDir, "--mods", "a", "--json"]);
     expect(fewer.exitCode).toBe(0);
     const scoped = JSON.parse(fewer.stdout).pairs[0];
     expect(scoped.scoped).toEqual({ before: 2, after: 1 });
     expect(scoped.modsThatLink).toEqual({ before: 0, after: 1, delta: 1 });
     expect(scoped.brokenUses).toEqual({ before: 1, after: 0, delta: -1 });
     expect(scoped.newlyLinked).toEqual(["a--a.jar"]);
-    // A receipt of some mods has no base for others; a receipt names its pairs.
-    const someDir = join(root, "receipt-a");
-    expect(runCli(["--root", repo, "--base", "HEAD~1", "--pairs", "fabric:1.21.1:1.21.2", "--mods", "a", "--save-base", someDir]).exitCode).toBe(0);
-    expect(JSON.parse(readFileSync(join(someDir, "receipt.json"), "utf8")).mods).toBe("a");
-    const outside = runCli(["--root", repo, "--base-receipt", someDir, "--mods", "b"]);
-    expect(outside.exitCode).toBe(2);
-    expect(outside.stderr).toContain("no base for b");
-    const otherPair = runCli(["--root", repo, "--base-receipt", someDir, "--pairs", "fabric:1.21.1:1.21.2,neoforge:1.21.1:1.21.2"]);
-    expect(otherPair.exitCode).toBe(2);
-    // One saved jars summary is a receipt of its pair and mods.
-    const single = runCli(["--root", repo, "--base-receipt", join(someDir, "fabric-1.21.1-1.21.2.json"), "--json"]);
-    expect(single.exitCode).toBe(0);
-    expect(JSON.parse(single.stdout).pairs[0].newlyLinked).toEqual(["a--a.jar"]);
-
     // 2. Missing ref fails cleanly with exit 2 and leaves no worktree.
-    const badRun = runCli(["--root", repo, "--base", "no-such-ref-xyz", "--pairs", "fabric:1.21.1:1.21.2"]);
     expect(badRun.exitCode).toBe(2);
     expect(badRun.stderr).toContain("no-such-ref-xyz");
     expect(git(["worktree", "list", "--porcelain"], repo).split(/\r?\n/).filter((l) => l.startsWith("worktree "))).toHaveLength(1);
 
+    // A receipt of some mods has no base for others; a receipt names its pairs.
+    expect(runCli(["--root", repo, "--base", "HEAD~1", "--pairs", "fabric:1.21.1:1.21.2", "--mods", "a", "--save-base", someDir]).exitCode).toBe(0);
+    expect(JSON.parse(readFileSync(join(someDir, "receipt.json"), "utf8")).mods).toBe("a");
+    const [outside, otherPair, single] = await Promise.all([
+      runCliAsync(["--root", repo, "--base-receipt", someDir, "--mods", "b"]),
+      runCliAsync(["--root", repo, "--base-receipt", someDir, "--pairs", "fabric:1.21.1:1.21.2,neoforge:1.21.1:1.21.2"]),
+      runCliAsync(["--root", repo, "--base-receipt", join(someDir, "fabric-1.21.1-1.21.2.json"), "--json"]),
+    ]);
+    expect(outside.exitCode).toBe(2);
+    expect(outside.stderr).toContain("no base for b");
+    expect(otherPair.exitCode).toBe(2);
+    // One saved jars summary is a receipt of its pair and mods.
+    expect(single.exitCode).toBe(0);
+    expect(JSON.parse(single.stdout).pairs[0].newlyLinked).toEqual(["a--a.jar"]);
+
+    // Unstaged edit: the head is the working tree as it is.
+    writeFileSync(join(repo, "state.txt"), "before\n");
+    const unstaged = runCli(["--root", repo, "--base-receipt", receiptDir, "--json"]);
+    expect(unstaged.exitCode).toBe(0);
+    expect(JSON.parse(unstaged.stdout).totals.newlyLinked).toBe(0);
+    writeFileSync(join(repo, "state.txt"), "after\n");
+
     // 3. Shallow clone fallback: HEAD~1 cannot rev-parse locally, so prepareCheckout fetches parent into isolated dir.
-    const fileUrl = `file://${repo.replaceAll("\\", "/")}`;
-    git(["clone", "--quiet", "--depth=1", fileUrl, shallow], root);
     const runDir = join(shallow, ".runs", "exposure-ab", "run-test-shallow");
     const prepared = prepareCheckout("HEAD~1", "base", shallow, runDir, () => {});
     try {

@@ -99,13 +99,6 @@ export function jarPortTests(): string[] {
   return walk("tools/tests", (p) => /^tools\/tests\/(JarPort\w*Test|Game\w*Test|ModNames\w*Test|SourceAnswers\w*Test)\.java$/.test(p));
 }
 
-/** The stand-in sources a porter test compiles itself, found by the knowledge/standins/ paths its source names. */
-function standinsTestsRead(): string[] {
-  const named = new Set<string>();
-  for (const test of jarPortTests()) for (const m of read(test).matchAll(/"(knowledge\/standins\/[^"]+)"/g)) named.add(m[1]);
-  return gitFiles().filter((f) => [...named].some((n) => f.startsWith(n)));
-}
-
 /** self-test's suites, name -> main class, as tools/cli/Installation.java lists them. */
 export function suites(): Map<string, string> {
   const out = new Map<string, string>();
@@ -591,7 +584,6 @@ export function affected(changed: string[], names: string[]): Plan {
   const porterTests = new Set(jarPortTests());
   let testTexts: Map<string, string> | undefined;
   const javaTests = () => testTexts ??= new Map(walk("tools/tests", (p) => p.endsWith(".java")).map((p) => [p, read(p)]));
-  let standins: Set<string> | undefined;
   const jarWide = () => {
     for (const n of names) if (CHECKS[n].jar && !CHECKS[n].reads) plan.checks.add(n);
     plan.suites = "all";
@@ -653,12 +645,17 @@ export function affected(changed: string[], names: string[]): Plan {
       plan.why.push(`${f}: runs itself`);
       continue;
     }
-    if ((f.startsWith(PORT + "/") && f.endsWith(".java")) || ASM.includes(f) ||
-      (f.startsWith("knowledge/standins/") && (standins ??= new Set(standinsTestsRead())).has(f))) {
+    if ((f.startsWith(PORT + "/") && f.endsWith(".java")) || ASM.includes(f)) {
       plan.checks.add("jar-port");
       plan.jarTests = "all";
       if (inJar(f)) (plan.checks.add("self-test"), (plan.suites = addAll(plan.suites, ["port", "port-scaffold", "port-repair"])));
       plan.why.push(`${f}: the porter: its tests and self-test's port suites`);
+      continue;
+    }
+    if (f.startsWith("knowledge/standins/")) {
+      plan.checks.add("jar-port");
+      plan.jarTests = "all";
+      plan.why.push(`${f}: stand-in source: runs jar-port`);
       continue;
     }
     if (!inJar(f)) {
@@ -687,7 +684,7 @@ export function affected(changed: string[], names: string[]): Plan {
 export function selfTestFromSource(changed: string[] | null, plan: Plan): boolean {
   if (changed === null) return false;
   if ([...plan.checks].some((n) => n !== "self-test" && CHECKS[n].jar)) return false;
-  return !changed.some((f) => inJar(f) && f.endsWith(".java") && !f.startsWith("tools/tests/"));
+  return !changed.some((f) => inJar(f) && f.endsWith(".java") && !f.startsWith("tools/tests/") && !f.startsWith("knowledge/standins/"));
 }
 
 /** The available comparison and the files changed, including staged, unstaged and new files. */
