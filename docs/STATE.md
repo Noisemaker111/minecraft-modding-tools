@@ -2,17 +2,26 @@
 
 Keep current work and decisions here. Link evidence and remove items when they land or are acknowledged.
 
-## Wave 3
+## Wave 3A (running)
 
-- Wait for the Wave 2 full scoreboard sweep on `main` (`./mmt dev cloud exposure`) and reconcile compounded multi-hop gains (`jumps` and `→ 26.3`) on the [generated scoreboard](https://github.com/Noisemaker111/minecraft-modding-tools/tree/generated/scoreboard).
-- Second pass on top remaining blocked hops after the refresh: `1.20.4→1.20.5`, `1.21.1→1.21.2`, `1.21.5→1.21.6`, `1.21.8→1.21.9`, `26.1.2→26.2`, plus older Fabric hops (`1.15.2→1.16`, `1.19.3→1.19.4`, `1.20.1→1.20.2` incl. withheld `7f84692d` `REPORT_BUTTON_LOCATION` now that Mixin superclass-move is fixed).
-- Engine rail next: add NightConfig types to NeoForge porter snapshots (unblocks NeoForge config blockers on `1.20.6→1.21` and `1.21.x`), share `Registry$Fabric` pre-construction hook across loaders for direct `Registry.register` calls, and surface unflagged client Mixin target signature redesigns (`FogRenderer.setupColor`).
+- **Engine Rail** ([Wave 3 Engine Rail](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Aa59ac7d8-eabc-4291-980d-b7e617e82e49%3Adelegate-task%3Ammt-w3-engine-rail), local worktree, Gemini 4 Neon high): root-cause and fix the Wave 2 `-4` `→ 26.3` regression (`fabric:1.20.1:26.3` `crash-assistant`; `neoforge:1.21.1:26.3` `better-stats`, `e4mc`, `veinminer` — all `call, game: linked`), add NightConfig types to NeoForge porter snapshots, share `Registry$Fabric` pre-construction hook across loaders (`1.21.1-1.21.2*`), and surface unflagged client Mixin target signature redesigns (`FogRenderer.setupColor`).
+- **Hop `1.20.4→1.20.5`** ([Wave 3: Hop 1.20.4 -> 1.20.5](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:fed04933a073e30eabf25195d6a624146a64aa130f91d02414fea8bf5e3df963), `dev-box`, Opus 5.5 high): Fabric `59/150`, NeoForge `53/150` (#1 blocked hop).
+- **Hop `26.1.2→26.2`** ([Wave 3: Hop 26.1.2 -> 26.2](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:aac33792077aa57d97bf12e452893790f3584cf98cdea6a34fac60cacb5780bf), `dev-box`, GPT-6.2 Sol high): Fabric `56/149`, NeoForge `59/149` (#2 blocked hop).
+- **Hop `1.21.8→1.21.9`** ([Wave 3: Hop 1.21.8 -> 1.21.9](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:e7d1a5b4a82baab825433ca9200c9144eadda251b366072f1babee00aa56759e), `dev-box`, Opus 5.5 high): Fabric `63/149`, NeoForge `62/149` (#3 blocked hop).
+- **Hop `1.21.5→1.21.6`** ([Wave 3: Hop 1.21.5 -> 1.21.6](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:549428f2bcc24f26c33e9545dc98018a1bef288edd7617f7d2487b82ea0c146f), `dev-box`, Opus 5.5 high): Fabric `66/150`, NeoForge `68/150` (#5 blocked hop).
+- **Hop `1.20.1→1.20.2`** ([Wave 3: Hop 1.20.1 -> 1.20.2](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:63d99ff8a9fb4aaad1ba7f94836088302520b4523f361c1354f860f3822a5ff1), `dev-box`, GPT-6.2 Sol high): Fabric `77/150` (Fabric any-version base release + re-evaluating withheld `7f84692d` `REPORT_BUTTON_LOCATION`).
+
+## Wave 3B (queued next)
+
+- `1.21.1→1.21.2` (Fabric `63/149`, NeoForge `68/149` — runs once Engine Rail finishes sharing `Registry$Fabric`), `1.19.2→1.19.3` (Fabric `66/150`), `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
 - Bridge mirrors and canonical version layers remain open. Use [roadmap steps](../coverage/roadmap/) for the other goals.
 
 ## Evidence
 
-- Wave 1 refreshed scoreboard (`2026-12-10`, 75/75 green before Wave 2): `6,931/9,581` total (`72.3%`, `+137`), big updates `52.3%` (`+126`), multi-hop jumps `48.0%` (`+85`), loader-only `118`.
-- Wave 2 landed 9/9 straight onto `main` through [`9119b833`](https://github.com/Noisemaker111/minecraft-modding-tools/commit/9119b833): **+114 newly linked direct-hop mod ports** across 8 hops (`1.16.5→1.17` +20, `1.18.2→1.19` +9, `1.19.4→1.20` +14, `1.20.6→1.21` +16, `1.21.3→1.21.4` +20, `1.21.4→1.21.5` +15, `1.21.10→1.21.11` +7, `26.2→26.3` +13) with 0 regressions, plus Engine Rail (`KeyFirst` Fabric `setId` unblocking `handcrafted` server start, Mixin superclass-move retargeting unblocking `no-chat-reports` server start, and `MovedCalls.forwardedTo` alias fix; 65/65 `jar-port`), `./mmt dev` CLI (`41717eb4`), and `--timeout=30000` Bun CI fix (`b9b060ed`).
+- Wave 2 refreshed scoreboard (`2026-12-10`, `origin/generated` [`e587d4a9`](https://github.com/Noisemaker111/minecraft-modding-tools/commit/e587d4a9), run [`48508795553`](https://github.com/Noisemaker111/minecraft-modding-tools/actions/runs/48508795553), `main` at `820e04dd`):
+  - **Total updates:** `7,045/9,581` (`73.5%`, `+114` vs Wave 1 `6,931/9,581`); **Big updates:** `2,853/5,238` (`54.5%`, `+114`); **Small updates:** `4,192/4,343` (`96.5%`, 0 regressions); **Loader-only:** `122` (`+4`).
+  - **Multi-hop jumps:** `1,707/3,443` (`49.6%`, `+54` net: `fabric 1.16.5→1.17.1` `+20`, `fabric 1.19.4→1.20.1` `+14`, `fabric 1.18.2→1.19.2` `+8`, `fabric 1.20.6→1.21.1` `+8`, `neoforge 1.20.6→1.21.1` `+8`, offset by `-4` on `→ 26.3`).
+  - **Newest (`→ 26.3`):** `23/299` (`7.7%`, `-4` regression: `fabric 1.20.1→26.3` `crash-assistant`; `neoforge 1.21.1→26.3` `better-stats`, `e4mc`, `veinminer`, all `call, game: linked`), dropping **any-version** `11→10/300` (`neoforge:e4mc` lost) and **breaks left** `8,444→8,450`. Assigned to Wave 3 Engine Rail.
 - [Porting loop](../bench/README.md#porting-loop) for focused proof. Kept evidence lives in the [port ledger](../coverage/ledger.json), [measures](../coverage/measures.json) and [exposure receipts](../bench/exposure/).
 
 ## Open decisions
