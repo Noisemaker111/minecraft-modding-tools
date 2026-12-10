@@ -341,31 +341,31 @@ final class MixinRetargets {
         "Lcom/llamalad7/mixinextras/injector/ModifyReceiver;"
     );
 
-    /** Index of the first MixinExtras sugar parameter (@Local, @Share, @Cancellable) of handler, or its parameter count if none. */
-    int firstSugarParam(JarPort.Mod mod, String key, GameDiff.RawMeth handler) {
-        int count = Type.getArgumentTypes(handler.desc).length;
-        byte[] bytes = mod.bytes.get(key.substring(0, key.indexOf('.')));
+    /** Visits one handler method's ASM model (with its generic signature) when bytes is present. */
+    static void visitHandler(byte[] bytes, GameDiff.RawMeth handler, int flags, java.util.function.Function<String, MethodVisitor> body) {
         if (bytes == null) {
-            return count;
+            return;
         }
-        int[] first = { count };
         new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
             public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                if (!name.equals(handler.name) || !desc.equals(handler.desc)) {
-                    return null;
-                }
-                return new MethodVisitor(Opcodes.ASM9) {
-                    @Override
-                    public AnnotationVisitor visitParameterAnnotation(int parameter, String d, boolean visible) {
-                        if (d.startsWith(SUGAR) && parameter < first[0]) {
-                            first[0] = parameter;
-                        }
-                        return null;
-                    }
-                };
+                return name.equals(handler.name) && desc.equals(handler.desc) ? body.apply(signature) : null;
             }
-        }, ClassReader.SKIP_CODE);
+        }, flags);
+    }
+
+    /** Index of the first MixinExtras sugar parameter (@Local, @Share, @Cancellable) of handler, or its parameter count if none. */
+    int firstSugarParam(JarPort.Mod mod, String key, GameDiff.RawMeth handler) {
+        int[] first = { Type.getArgumentTypes(handler.desc).length };
+        visitHandler(mod.bytes.get(key.substring(0, key.indexOf('.'))), handler, ClassReader.SKIP_CODE, sig -> new MethodVisitor(Opcodes.ASM9) {
+            @Override
+            public AnnotationVisitor visitParameterAnnotation(int parameter, String d, boolean visible) {
+                if (d.startsWith(SUGAR) && parameter < first[0]) {
+                    first[0] = parameter;
+                }
+                return null;
+            }
+        });
         return first[0];
     }
 
