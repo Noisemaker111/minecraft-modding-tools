@@ -42,6 +42,9 @@ final class Retype {
             if (cached != null) {
                 return cached == NONE ? null : cloneConversions(cached);
             }
+            // Warm GameCode outside the Retype monitor so concurrent threads do not stall while client jars/mappings load.
+            shared.port.code(shared.port.a);
+            shared.port.code(shared.port.b);
             String[][] computed;
             synchronized (shared) {
                 cached = shared.conversionsCache.get(key);
@@ -64,7 +67,7 @@ final class Retype {
         return copy;
     }
 
-    private String[][] computeConversions(String owner, String name, String desc, String[] moved, int[] paired) {
+    private synchronized String[][] computeConversions(String owner, String name, String desc, String[] moved, int[] paired) {
         // The whole override family is the evidence: every game class that overrides the topmost declaration.
         String root = root(owner, name, desc);
         String[][] found = learned.computeIfAbsent(root + "." + name + desc + "->" + moved[1] + moved[2] + Arrays.toString(paired),
