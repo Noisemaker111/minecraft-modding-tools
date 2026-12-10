@@ -108,33 +108,9 @@ final class CarriedLibraries {
                 continue;
             }
             String version = version(library);
-            if (fabric) {
-                byte[] meta = written.get("fabric.mod.json");
-                Map<String, Object> fmj = Json.object(Json.parse(new String(meta, StandardCharsets.UTF_8)));
-                List<Object> jars = new ArrayList<>(fmj.get("jars") instanceof List<?> l ? l : List.of());
-                jars.add(new LinkedHashMap<>(Map.of("file", path)));
-                fmj.put("jars", jars);
-                written.put("fabric.mod.json", Json.write(fmj).getBytes(StandardCharsets.UTF_8));
-            } else {
-                byte[] list = written.get("META-INF/jarjar/metadata.json");
-                Map<String, Object> meta = list == null ? new LinkedHashMap<>() : Json.object(Json.parse(new String(list, StandardCharsets.UTF_8)));
-                List<Object> jars = new ArrayList<>(meta.get("jars") instanceof List<?> l ? l : List.of());
-                Map<String, Object> jar = new LinkedHashMap<>();
-                Map<String, Object> identifier = new LinkedHashMap<>();
-                String artifact = library.artifact();
-                identifier.put("group", artifact.substring(0, artifact.lastIndexOf('/')).replace('/', '.'));
-                identifier.put("artifact", artifact.substring(artifact.lastIndexOf('/') + 1));
-                Map<String, Object> range = new LinkedHashMap<>();
-                range.put("range", "[" + version + ",)");
-                range.put("artifactVersion", version);
-                jar.put("identifier", identifier);
-                jar.put("version", range);
-                jar.put("path", path);
-                jar.put("isObfuscated", false);
-                jars.add(jar);
-                meta.put("jars", jars);
-                written.put("META-INF/jarjar/metadata.json", Json.write(meta).getBytes(StandardCharsets.UTF_8));
-            }
+            String artifact = library.artifact();
+            String group = artifact.substring(0, artifact.lastIndexOf('/')).replace('/', '.');
+            JarEntries.listNested(written, fabric, path, group, artifact.substring(artifact.lastIndexOf('/') + 1), version);
             written.put(path, jar(library, version));
             times.put(path, 0L);
             mod.change("library carried: " + library.artifact() + " " + version + " (" + port.b.version + " runs without it)");
@@ -158,18 +134,6 @@ final class CarriedLibraries {
         files.put("META-INF/MANIFEST.MF", manifest.replace("\r\n", "\n").getBytes(StandardCharsets.UTF_8));
         files.put("fabric.mod.json", ("{\"schemaVersion\": 1, \"id\": \"" + id(library) + "\", \"version\": \"" + version + "\", \"name\": \""
             + library.artifact().substring(library.artifact().lastIndexOf('/') + 1) + "\"}").getBytes(StandardCharsets.UTF_8));
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        try (ZipOutputStream out = new ZipOutputStream(buffer)) {
-            Set<String> folders = new HashSet<>();
-            for (var e : files.entrySet()) {
-                JarEntries.folders(out, folders, e.getKey(), Map.of());
-                ZipEntry entry = new ZipEntry(e.getKey());
-                entry.setTime(0L);
-                out.putNextEntry(entry);
-                out.write(e.getValue());
-                out.closeEntry();
-            }
-        }
-        return buffer.toByteArray();
+        return JarEntries.zip(files);
     }
 }

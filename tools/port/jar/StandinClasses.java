@@ -757,35 +757,8 @@ final class StandinClasses {
      * and one class each on Fabric. Returns where the jar goes; the metadata is written into entries.
      */
     String carryTypes(Map<String, byte[]> entries, boolean fabric) {
-        String file = "mmt-standin-types-" + typesTag() + ".jar";
-        if (fabric) {
-            String path = "META-INF/jars/" + file;
-            Map<String, Object> meta = Json.object(Json.parse(new String(entries.get("fabric.mod.json"), StandardCharsets.UTF_8)));
-            List<Object> jars = new ArrayList<>(meta.get("jars") instanceof List<?> l ? l : List.of());
-            jars.add(new LinkedHashMap<>(Map.of("file", path)));
-            meta.put("jars", jars);
-            entries.put("fabric.mod.json", Json.write(meta).getBytes(StandardCharsets.UTF_8));
-            return path;
-        }
-        String path = "META-INF/jarjar/" + file;
-        byte[] list = entries.get("META-INF/jarjar/metadata.json");
-        Map<String, Object> meta = list == null ? new LinkedHashMap<>() : Json.object(Json.parse(new String(list, StandardCharsets.UTF_8)));
-        List<Object> jars = new ArrayList<>(meta.get("jars") instanceof List<?> l ? l : List.of());
-        Map<String, Object> jar = new LinkedHashMap<>();
-        // Keys put one by one: Map.of's order changes from one JVM to the next, and the same port must write the same jar.
-        Map<String, Object> identifier = new LinkedHashMap<>();
-        identifier.put("group", "mmt.standin");
-        identifier.put("artifact", "types-" + typesTag());
-        Map<String, Object> version = new LinkedHashMap<>();
-        version.put("range", "[1,)");
-        version.put("artifactVersion", "1");
-        jar.put("identifier", identifier);
-        jar.put("version", version);
-        jar.put("path", path);
-        jar.put("isObfuscated", false);
-        jars.add(jar);
-        meta.put("jars", jars);
-        entries.put("META-INF/jarjar/metadata.json", Json.write(meta).getBytes(StandardCharsets.UTF_8));
+        String path = (fabric ? "META-INF/jars/" : "META-INF/jarjar/") + "mmt-standin-types-" + typesTag() + ".jar";
+        JarEntries.listNested(entries, fabric, path, "mmt.standin", "types-" + typesTag(), "1");
         return path;
     }
 
@@ -807,19 +780,7 @@ final class StandinClasses {
         for (String name : standinTypes()) {
             files.put(move.map(name) + ".class", relocate(standins.get(name), move));
         }
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        try (ZipOutputStream out = new ZipOutputStream(buffer)) {
-            Set<String> folders = new HashSet<>();
-            for (var e : files.entrySet()) {
-                JarEntries.folders(out, folders, e.getKey(), Map.of());
-                ZipEntry entry = new ZipEntry(e.getKey());
-                entry.setTime(0L);
-                out.putNextEntry(entry);
-                out.write(e.getValue());
-                out.closeEntry();
-            }
-        }
-        return buffer.toByteArray();
+        return JarEntries.zip(files);
     }
 
     static byte[] relocate(byte[] bytes, org.objectweb.asm.commons.Remapper move) {
