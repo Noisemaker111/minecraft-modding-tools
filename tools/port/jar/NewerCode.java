@@ -34,16 +34,62 @@ final class NewerCode {
      * in another shape the port links to (renamed, retyped, relocated, voided), which the copy must not shadow. Returns
      * the members copied (owner.name+desc, a's names), the jar's classes rewritten in entries.
      */
+    /** Precomputed copy result passed straight into portOnce so forward-copy never runs copy() twice. */
+    record Copied(Map<String, byte[]> entries, List<String> members) {}
+
+    /** Reusable nested-jar results from the first port of portForward (copy() only edits .class files, never nested jars). */
+    static final class FirstCarry {
+        Map<String, byte[]> portedNested;
+        List<Map<String, Object>> nestedResults;
+        Map<String, Integer> nestedChanges;
+        boolean nestedTypesUsed;
+        Map<String, byte[]> nestedTreeStandins;
+        Map<String, GameDiff.Library> nestedLibsUsed;
+    }
+
     List<String> copy(Map<String, byte[]> entries, String jarName, Set<String> only) {
         boolean back = JarPort.compareVersions(port.a.version, port.b.version) > 0;
         if (back ? only != null : only == null || only.isEmpty()) {
+            return List.of();
+        }
+        // Fast byte prefilter for forward copies: a class whose constant pool lacks every unlinked method name cannot call any of them.
+        List<byte[]> needles = null;
+        if (only != null) {
+            Set<String> methodNames = new HashSet<>();
+            for (String member : only) {
+                int dot = member.indexOf('.');
+                int paren = member.indexOf('(');
+                if (dot >= 0 && paren > dot) {
+                    methodNames.add(member.substring(dot + 1, paren));
+                }
+            }
+            needles = new ArrayList<>(methodNames.size());
+            for (String n : methodNames) {
+                needles.add(n.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+            }
+        }
+        List<Map.Entry<String, byte[]>> candidates = new ArrayList<>();
+        for (var e : entries.entrySet()) {
+            if (!e.getKey().endsWith(".class") || e.getKey().startsWith("META-INF/versions/")) {
+                continue;
+            }
+            byte[] bytes = e.getValue();
+            if (needles != null && !containsAny(bytes, needles)) {
+                continue;
+            }
+            if (port.loaderNames.otherLoader(bytes)) {
+                continue;
+            }
+            candidates.add(e);
+        }
+        if (candidates.isEmpty()) {
             return List.of();
         }
         Map<String, GameDiff.RawCls> own = new HashMap<>();
         for (var e : entries.entrySet()) {
             if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
                 try {
-                    GameDiff.RawCls rc = GameDiff.parse(e.getValue());
+                    GameDiff.RawCls rc = JarPort.parseHeaderOnly(e.getValue());
                     own.put(rc.name, rc);
                 } catch (RuntimeException unreadable) {
                     // read (and reported) with the jar's classes
@@ -52,10 +98,7 @@ final class NewerCode {
         }
         Copier copier = new Copier(port, () -> port.code(port.a), own, copiedHome(jarName), only);
         Map<String, byte[]> redirected = new HashMap<>();
-        for (var e : entries.entrySet()) {
-            if (!e.getKey().endsWith(".class") || e.getKey().startsWith("META-INF/versions/") || port.loaderNames.otherLoader(e.getValue())) {
-                continue;
-            }
+        for (var e : candidates) {
             byte[] out = copier.redirect(e.getValue());
             if (out != null) {
                 redirected.put(e.getKey(), out);
@@ -69,6 +112,15 @@ final class NewerCode {
         return copier.called.stream().sorted().map(Exposure::dotted).toList();
     }
 
+    private static boolean containsAny(byte[] bytes, List<byte[]> needles) {
+        for (byte[] n : needles) {
+            if (JarEntries.indexOf(bytes, n) >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * A port forward of one jar: ported as it is, then, where calls stay unlinked that a's own code can answer on b, ported
      * again with copies of that code (copy). The second port is kept only when what stays unlinked is fewer and every bit
@@ -79,7 +131,8 @@ final class NewerCode {
         Set<String> typesBefore = new TreeSet<>(port.standIn.usedComponents);
         Map<String, byte[]> carriedBefore = new TreeMap<>(port.olderJava.treeStandins);
         List<Map<String, Object>> first = new ArrayList<>();
-        JarEntries.Unpacked once = port.portOnce(jar, name, first, grants, null);
+        FirstCarry carry = new FirstCarry();
+        JarEntries.Unpacked once = port.portOnce(jar, name, first, grants, null, null, carry, null);
         List<String> before = unlinked(first);
         Set<String> gone = new TreeSet<>();
         for (String u : before) {
@@ -93,9 +146,10 @@ final class NewerCode {
             return once;
         }
         long trying = System.nanoTime();
-        boolean copies = !copy(new LinkedHashMap<>(jar.files()), name, gone).isEmpty();
+        Map<String, byte[]> copiedEntries = new LinkedHashMap<>(jar.files());
+        List<String> copiedMembers = copy(copiedEntries, name, gone);
         JarPort.Stages.add("  forward copy: what to copy", trying);
-        if (!copies) {
+        if (copiedMembers.isEmpty()) {
             results.addAll(first);
             return once;
         }
@@ -107,7 +161,7 @@ final class NewerCode {
         port.olderJava.treeStandins.putAll(carriedBefore);
         List<Map<String, Object>> second = new ArrayList<>();
         long again = System.nanoTime();
-        JarEntries.Unpacked twice = port.portOnce(jar, name, second, grants, gone);
+        JarEntries.Unpacked twice = port.portOnce(jar, name, second, grants, gone, new Copied(copiedEntries, copiedMembers), null, carry);
         JarPort.Stages.add("  forward copy: second port", again);
         JarPort.Stages.count("forward copy: second ports");
         List<String> after = unlinked(second);

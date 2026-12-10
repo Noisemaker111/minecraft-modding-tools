@@ -1269,11 +1269,26 @@ public final class GameDiff {
 
     static Path verified(String[] dl, String name) throws Exception {
         Path p = VersionMap.fetch(dl[0], name);
+        Path stamp = p.resolveSibling(p.getFileName().toString() + ".verified");
+        long size = Files.size(p);
+        long mtime = Files.getLastModifiedTime(p).toMillis();
+        String expected = size + ":" + mtime + ":" + dl[1].toLowerCase(Locale.ROOT);
+        if (Files.isRegularFile(stamp)) {
+            try {
+                if (expected.equals(Files.readString(stamp, StandardCharsets.UTF_8).trim())) {
+                    return p;
+                }
+            } catch (IOException ignored) {}
+        }
         String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(Files.readAllBytes(p)));
         if (!sha.equalsIgnoreCase(dl[1])) {
+            Files.deleteIfExists(stamp);
             Files.delete(p);
             throw new IOException(name + " failed its sha1 check");
         }
+        try {
+            Files.writeString(stamp, expected, StandardCharsets.UTF_8);
+        } catch (IOException ignored) {}
         return p;
     }
 

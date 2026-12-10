@@ -452,9 +452,10 @@ public final class Exposure {
                 }
             }
             if (names != null) {
-                bytes = new ModNames(names).jar(bytes, new ModNames.Counts());
+                classes.addAll(new ModNames(names).remappedClasses(bytes, "net/fabricmc/"));
+            } else {
+                classes.addAll(classes(bytes, "net/fabricmc/"));
             }
-            classes.addAll(classes(bytes, "net/fabricmc/"));
         }
         classes.removeIf(Exposure::isMixin);
         return new Platform(null, classes, access.toString(), injected, api == null ? null : api.getFileName().toString(), List.of());
@@ -1210,7 +1211,8 @@ public final class Exposure {
      * and that no class declares a method twice. A class that names a type neither knows (another mod's) is taken to accept
      * it, as a check that cannot load that class cannot say otherwise. Each line is "reason in Class::method(...) ...".
      */
-    static List<String> verify(byte[] bytes, java.util.function.Function<String, GameDiff.Cls> known) {
+    /** Builds a reusable, thread-safe ClassFile verifier with a cached ClassHierarchyResolver for one release+mod view. */
+    static java.lang.classfile.ClassFile verifier(java.util.function.Function<String, GameDiff.Cls> known) {
         java.lang.classfile.ClassHierarchyResolver resolver = desc -> {
             String name = desc.descriptorString().substring(1, desc.descriptorString().length() - 1);
             GameDiff.Cls c = known.apply(name);
@@ -1220,16 +1222,26 @@ public final class Exposure {
             }
             return null;
         };
-        var all = resolver.orElse(JDK_CLASSES).orElse(desc -> java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo.ofClass(null));
+        var all = resolver.orElse(JDK_CLASSES)
+            .orElse(desc -> java.lang.classfile.ClassHierarchyResolver.ClassHierarchyInfo.ofClass(null))
+            .cached(java.util.concurrent.ConcurrentHashMap::new);
+        return java.lang.classfile.ClassFile.of(java.lang.classfile.ClassFile.ClassHierarchyResolverOption.of(all));
+    }
+
+    static List<String> verify(java.lang.classfile.ClassFile cf, byte[] bytes) {
         List<String> out = new ArrayList<>();
         try {
-            for (VerifyError e : java.lang.classfile.ClassFile.of(java.lang.classfile.ClassFile.ClassHierarchyResolverOption.of(all)).verify(bytes)) {
+            for (VerifyError e : cf.verify(bytes)) {
                 out.add(String.valueOf(e.getMessage()));
             }
         } catch (RuntimeException unreadable) {
             out.add("unreadable by the verifier: " + unreadable.getMessage());
         }
         return out;
+    }
+
+    static List<String> verify(byte[] bytes, java.util.function.Function<String, GameDiff.Cls> known) {
+        return verify(verifier(known), bytes);
     }
 
     // The JDK's own cache is a plain HashMap, and JarPort verifies on several threads at once.
@@ -1248,8 +1260,11 @@ public final class Exposure {
         final Map<String, String> classRewrites = new HashMap<>();
 
         static Route read(Path file) throws java.io.IOException {
+            return of(Json.read(file));
+        }
+
+        static Route of(Map<String, Object> map) {
             Route r = new Route();
-            Map<String, Object> map = Json.read(file);
             for (Object o : Json.array(map.getOrDefault("classes", List.of()))) {
                 var c = Json.object(o);
                 r.classes.put(internal(Json.text(c, "from", "")), internal(Json.text(c, "to", "")));
@@ -1283,6 +1298,16 @@ public final class Exposure {
                 var w = Json.object(o);
                 r.classRewrites.put(internal(Json.text(w, "from", "")), internal(Json.text(w, "to", "")));
             }
+            return r;
+        }
+
+        Route copy() {
+            Route r = new Route();
+            r.classes.putAll(classes);
+            r.methods.putAll(methods);
+            r.fields.putAll(fields);
+            r.rewrites.addAll(rewrites);
+            r.classRewrites.putAll(classRewrites);
             return r;
         }
 

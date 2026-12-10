@@ -138,9 +138,11 @@ final class Overrides {
      * parameter worked out from a new one as the game's own code does (graphics.pose()), and the lambda is made for the
      * new method (Sites.capturing writes it). One that cannot move is reported: the interface's method would go unwritten.
      */
+    private static final byte[] LAMBDA_METAFACTORY = "java/lang/invoke/LambdaMetafactory".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+
     void lambdas(JarPort.Mod mod, GameDiff.RawCls rc) {
         byte[] bytes = mod.bytes.get(rc.name);
-        if (bytes == null || (new ClassReader(bytes).readShort(6) & 0xFFFF) < Opcodes.V1_8) {
+        if (bytes == null || (new ClassReader(bytes).readShort(6) & 0xFFFF) < Opcodes.V1_8 || JarEntries.indexOf(bytes, LAMBDA_METAFACTORY) < 0) {
             return;
         }
         List<Object[]> made = new ArrayList<>(); // {interface, method, sam descriptor, impl handle, captured descriptor}
@@ -954,7 +956,7 @@ final class Overrides {
                 if (targets.stream().anyMatch(t -> !mod.classes.containsKey(t) && !port.a.classes.containsKey(t))) {
                     callers.add(owner);
                 }
-                Sites sites = new Sites(port, mod, shift, mod.maxLocals.getOrDefault(key, 0), targets, callers, key, Exposure.dotted(owner) + "." + name);
+                Sites sites = new Sites(port, mod, shift, mod.maxLocals(owner, key), targets, callers, key, Exposure.dotted(owner) + "." + name);
                 sites.moved = shift;
                 return sites;
             }
