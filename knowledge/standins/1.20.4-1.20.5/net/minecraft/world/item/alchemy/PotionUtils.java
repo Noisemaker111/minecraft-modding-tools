@@ -3,8 +3,12 @@ package mmt.standin.net.minecraft.world.item.alchemy;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.item.ItemStack;
@@ -18,6 +22,8 @@ import net.minecraft.world.item.alchemy.PotionContents;
  * two defaults: a stack without a potion used the empty potion color and a potion without effects used the water color.
  * Custom effects were decoded from NBT on each read. Use PotionContents.customEffects(), which copies the instances,
  * so callers can edit that list's effects without changing the stack's component.
+ * The raw-tag overloads still take 1.20.4's Potion and custom_potion_effects keys. Both releases decode effect
+ * entries by resource ID and use the same keys for duration, amplifier, visibility and hidden effects.
  */
 public final class PotionUtils {
 
@@ -36,6 +42,31 @@ public final class PotionUtils {
 
     public static List getCustomEffects(ItemStack stack) {
         return new ArrayList(contents(stack).customEffects());
+    }
+
+    public static Potion getPotion(ItemStack stack) {
+        Optional potion = contents(stack).potion();
+        return potion.isPresent()
+            ? (Potion) ((Holder) potion.get()).value()
+            : mmt.standin.net.minecraft.world.item.alchemy.Potion.byName("minecraft:empty");
+    }
+
+    public static Potion getPotion(CompoundTag tag) {
+        return mmt.standin.net.minecraft.world.item.alchemy.Potion.byName(tag == null ? "minecraft:empty" : tag.getString("Potion"));
+    }
+
+    public static List getAllEffects(CompoundTag tag) {
+        List effects = new ArrayList(getPotion(tag).getEffects());
+        if (tag != null) {
+            ListTag custom = tag.getList("custom_potion_effects", Tag.TAG_COMPOUND);
+            for (int i = 0; i < custom.size(); i++) {
+                MobEffectInstance effect = MobEffectInstance.load(custom.getCompound(i));
+                if (effect != null) {
+                    effects.add(effect);
+                }
+            }
+        }
+        return effects;
     }
 
     public static int getColor(ItemStack stack) {
