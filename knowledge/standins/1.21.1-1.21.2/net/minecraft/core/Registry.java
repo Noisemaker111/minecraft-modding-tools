@@ -1,6 +1,7 @@
 package mmt.standin.net.minecraft.core;
 
 import java.util.Optional;
+import net.minecraft.core.HolderOwner;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.MappedRegistry;
 
@@ -24,6 +25,10 @@ public final class Registry {
 
     public static HolderSet.Named getOrCreateTag(net.minecraft.core.Registry self, TagKey key) {
         return tag(self, key);
+    }
+
+    public static HolderOwner holderOwner(net.minecraft.core.Registry self) {
+        return self;
     }
 
     static HolderSet.Named tag(net.minecraft.core.Registry registry, TagKey key) {

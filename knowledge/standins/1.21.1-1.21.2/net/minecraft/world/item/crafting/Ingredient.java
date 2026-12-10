@@ -8,6 +8,8 @@ import net.minecraft.core.HolderSet;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.ItemStack;
 
@@ -31,7 +33,18 @@ import net.minecraft.world.item.ItemStack;
  */
 public final class Ingredient {
 
+    private static net.minecraft.world.item.crafting.Ingredient empty;
+
     private Ingredient() {}
+
+    public static net.minecraft.world.item.crafting.Ingredient EMPTY() {
+        if (empty == null) {
+            empty = net.minecraft.world.item.crafting.Ingredient.of(
+                HolderSet.emptyNamed(BuiltInRegistries.ITEM, TagKey.create(Registries.ITEM, ResourceLocation.withDefaultNamespace("empty")))
+            );
+        }
+        return empty;
+    }
 
     public static ItemStack[] getItems(net.minecraft.world.item.crafting.Ingredient self) {
         List holders = self.items();

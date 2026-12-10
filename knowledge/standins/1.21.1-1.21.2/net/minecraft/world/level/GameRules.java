@@ -18,4 +18,8 @@ public final class GameRules {
     public static void visitGameRuleTypes(net.minecraft.world.level.GameRules.GameRuleTypeVisitor visitor) {
         new net.minecraft.world.level.GameRules(FeatureFlags.REGISTRY.allFlags()).visitGameRuleTypes(visitor);
     }
+
+    public static net.minecraft.world.level.GameRules init() {
+        return new net.minecraft.world.level.GameRules(FeatureFlags.DEFAULT_FLAGS);
+    }
 }

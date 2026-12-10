@@ -1,6 +1,8 @@
 package mmt.standin.net.minecraft.world.item;
 
+import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -26,6 +28,11 @@ public final class ArmorItem {
     public static EquipmentSlot getEquipmentSlot(net.minecraft.world.item.ArmorItem self) {
         Equippable equippable = (Equippable) self.components().get(DataComponents.EQUIPPABLE);
         return equippable == null ? EquipmentSlot.MAINHAND : equippable.slot();
+    }
+
+    public static Holder getEquipSound(net.minecraft.world.item.ArmorItem self) {
+        Equippable equippable = (Equippable) self.components().get(DataComponents.EQUIPPABLE);
+        return equippable == null ? SoundEvents.ARMOR_EQUIP_GENERIC : equippable.equipSound();
     }
 
     public static int getDefense(net.minecraft.world.item.ArmorItem self) {

@@ -1,6 +1,8 @@
 package mmt.standin.net.minecraft.world.level;
 
+import java.util.List;
 import java.util.Map;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerExplosion;
 
 /**
@@ -23,5 +25,31 @@ public final class Explosion {
 
     public static float radius(net.minecraft.world.level.Explosion self) {
         return self.radius();
+    }
+
+    public static Level level(net.minecraft.world.level.Explosion self) {
+        return self.level();
+    }
+
+    public static List getToBlow(net.minecraft.world.level.Explosion self) {
+        return self instanceof ServerExplosion server ? server.calculateExplodedPositions() : List.of();
+    }
+
+    public static double x(net.minecraft.world.level.Explosion self) {
+        return self.center().x;
+    }
+
+    public static double y(net.minecraft.world.level.Explosion self) {
+        return self.center().y;
+    }
+
+    public static double z(net.minecraft.world.level.Explosion self) {
+        return self.center().z;
+    }
+
+    public static void finalizeExplosion(net.minecraft.world.level.Explosion self, boolean spawnParticles) {
+        if (self instanceof ServerExplosion server) {
+            server.explode();
+        }
     }
 }
