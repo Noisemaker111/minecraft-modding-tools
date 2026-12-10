@@ -81,10 +81,37 @@ final class FixExpr {
     /** The operands ($N) an expression uses. */
     static Set<Integer> operands(Node n) {
         Set<Integer> out = new TreeSet<>();
+        for (Node x : nodes(n)) {
+            if (x instanceof Arg a) {
+                out.add(a.index());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether an expression makes a call for what it does (x..m(args)), which is no Java expression: a jar port lowers
+     * it, a source port cannot write it. False for one that does not parse.
+     */
+    static boolean cascades(String expr) {
+        if (!expr.contains("..")) {
+            return false;
+        }
+        try {
+            return nodes(parse(expr)).stream().anyMatch(x -> x instanceof Then);
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    /** n and every node under it. */
+    static List<Node> nodes(Node n) {
+        List<Node> out = new ArrayList<>();
         Deque<Node> todo = new ArrayDeque<>(List.of(n));
         while (!todo.isEmpty()) {
-            switch (todo.pop()) {
-                case Arg a -> out.add(a.index());
+            Node x = todo.pop();
+            out.add(x);
+            switch (x) {
                 case Get g -> todo.push(g.target());
                 case Invoke i -> {
                     todo.push(i.target());
@@ -105,43 +132,6 @@ final class FixExpr {
             }
         }
         return out;
-    }
-
-    /**
-     * Whether an expression makes a call for what it does (x..m(args)), which is no Java expression: a jar port lowers
-     * it, a source port cannot write it. False for one that does not parse.
-     */
-    static boolean cascades(String expr) {
-        if (!expr.contains("..")) {
-            return false;
-        }
-        Deque<Node> todo = new ArrayDeque<>();
-        try {
-            todo.push(parse(expr));
-        } catch (RuntimeException unreadable) {
-            return false;
-        }
-        while (!todo.isEmpty()) {
-            switch (todo.pop()) {
-                case Then t -> {
-                    return true;
-                }
-                case Get g -> todo.push(g.target());
-                case Invoke i -> {
-                    todo.push(i.target());
-                    i.args().forEach(todo::push);
-                }
-                case New w -> w.args().forEach(todo::push);
-                case Cast c -> todo.push(c.expr());
-                case Sum a -> {
-                    todo.push(a.left());
-                    todo.push(a.right());
-                }
-                default -> {
-                }
-            }
-        }
-        return false;
     }
 
     static final Set<String> PRIMITIVES = Set.of("boolean", "byte", "char", "short", "int", "long", "float", "double");
