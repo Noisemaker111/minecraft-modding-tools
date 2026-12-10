@@ -2,6 +2,10 @@
 
 Keep current work and decisions here. Link evidence and remove items when they land or are acknowledged.
 
+## Speed Redesign (priority — running)
+
+- **100x Speed Redesign (Neon)** ([Speed Redesign: 100x faster MMT tests, JarPort, A/B, CLI & start-check (Neon)](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Aa59ac7d8-eabc-4291-980d-b7e617e82e49%3Adelegate-task%3Ammt-speed-100x-neon), local worktree, Gemini 4 Neon high): profiles every stage (`JarPort`/A-B, `Bootstrap.java` CLI, `start-check`, `dev test`), writes `docs/PERF.md` with physical floors and permanent JSONL timing, and redesigns the biggest CPU-second and wall-time bottlenecks away (VPS hit load avg `42.9` during Wave 3A: 4× `JarPort -Xmx10g` @ 128–249% CPU + 6× `start-check` JVMs + 4× `Bootstrap.java` compiles).
+
 ## Wave 3A (running)
 
 - **Engine Rail** ([Wave 3 Engine Rail](t3-thread://v2/571f4cf9-2c09-4137-a581-56cf432fe6dd/thread:delegated-task:command%3Amcp%3Aa59ac7d8-eabc-4291-980d-b7e617e82e49%3Adelegate-task%3Ammt-w3-engine-rail), local worktree, Gemini 4 Neon high): root-cause and fix the Wave 2 `-4` `→ 26.3` regression (`fabric:1.20.1:26.3` `crash-assistant`; `neoforge:1.21.1:26.3` `better-stats`, `e4mc`, `veinminer` — all `call, game: linked`), add NightConfig types to NeoForge porter snapshots, share `Registry$Fabric` pre-construction hook across loaders (`1.21.1-1.21.2*`), and surface unflagged client Mixin target signature redesigns (`FogRenderer.setupColor`).
@@ -11,7 +15,7 @@ Keep current work and decisions here. Link evidence and remove items when they l
 - **Hop `1.21.5→1.21.6`** ([Wave 3: Hop 1.21.5 -> 1.21.6](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:85a3709a31bbbbc57373c759c8e19cdeae0fa13437f9370be0e567ab82a2d813), `dev-box`, GPT-6.2 Sol high): Fabric `66/150`, NeoForge `68/150` (#5 blocked hop).
 - **Hop `1.20.1→1.20.2`** ([Wave 3: Hop 1.20.1 -> 1.20.2](t3-thread://v2/81dc8b78-cb23-4386-a430-c2f5790dc1bf/mcp:launch:63d99ff8a9fb4aaad1ba7f94836088302520b4523f361c1354f860f3822a5ff1), `dev-box`, GPT-6.2 Sol high): Fabric `77/150` (Fabric any-version base release + re-evaluating withheld `7f84692d` `REPORT_BUTTON_LOCATION`).
 
-## Wave 3B (queued next)
+## Wave 3B (held until Speed Redesign lands)
 
 - `1.21.1→1.21.2` (Fabric `63/149`, NeoForge `68/149` — runs once Engine Rail finishes sharing `Registry$Fabric`), `1.19.2→1.19.3` (Fabric `66/150`), `1.21.11→26.1` (Fabric `67/149`, NeoForge `78/149`), `1.15.2→1.16` (Fabric `75/150`), and `1.19.3→1.19.4` (Fabric `90/150`).
 - Bridge mirrors and canonical version layers remain open. Use [roadmap steps](../coverage/roadmap/) for the other goals.
