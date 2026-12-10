@@ -535,9 +535,11 @@ public final class JarPort {
             String old = type.substring(StandinClasses.STANDIN.length());
             typesChanged |= closure.contains(old) || closure.contains(old.contains("$") ? old.substring(0, old.indexOf('$')) : old);
         }
-        for (String c : changed) {
-            // A removed stand-in may have been a type: the types jar every carrier holds lost it.
-            typesChanged |= !port.standIn.standins.containsKey(StandinClasses.STANDIN + c);
+        for (String c : closure) {
+            // A removed stand-in may have been a type, and an edited one for a class the new release lacks may have been
+            // one before the edit, or stopped being one (StandinClasses.standinTypes): the types jar every carrier holds changed.
+            String outer = c.contains("$") ? c.substring(0, c.indexOf('$')) : c;
+            typesChanged |= !port.standIn.standins.containsKey(StandinClasses.STANDIN + c) || !now.classes.containsKey(outer);
         }
         // Every old class that is or extends one of them (superclasses and interfaces, in the old release).
         Set<String> named = new HashSet<>(closure);
