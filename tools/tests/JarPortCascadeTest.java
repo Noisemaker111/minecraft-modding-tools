@@ -35,6 +35,9 @@ final class JarPortCascadeTest {
                 made.begin(mode);
                 return made;
             }
+            public int size() {
+                return 3;
+            }
         }
         """;
 
@@ -78,6 +81,9 @@ final class JarPortCascadeTest {
                 Buf b = tess.begin(7);
                 return b.mode();
             }
+            public static int size(Tess tess) {
+                return tess.size();
+            }
         }
         """;
 
@@ -99,7 +105,8 @@ final class JarPortCascadeTest {
                 && JarPort.covers("1.0 -> 2.0", "1.0", "2.0") && !JarPort.covers("2.0 -> 3.0", "1.0", "2.0") && !JarPort.covers("1.20.6 -> 1.20.4", "1.21.1", "1.20.6"),
             "an update back is crossed by a port back over it, and only by one; an update forward only by a port forward over it");
 
-        String back = "{\"id\": \"begin-back\", \"jump\": \"2.0 -> 1.0\", \"inClass\": {\"net.minecraft.c8.Tess.begin\": \"$0.getBuilder()..begin($1)\"}}";
+        String back = "{\"id\": \"begin-back\", \"jump\": \"2.0 -> 1.0\", \"inClass\": {\"net.minecraft.c8.Tess.begin\": \"$0.getBuilder()..begin($1)\", "
+            + "\"net.minecraft.c8.Tess.size\": \"$0.nothing()\"}}";
         String forward = "{\"id\": \"begin-forward\", \"jump\": \"1.0 -> 2.0\", \"inClass\": {\"net.minecraft.c8.Tess.begin\": \"$0.getBuilder()..begin($1)\"}}";
         Path backBook = scratch.resolve("fixes-back.json"), forwardBook = scratch.resolve("fixes-forward.json");
         Files.writeString(backBook, "{\"rules\": [" + back + "]}");
@@ -126,18 +133,20 @@ final class JarPortCascadeTest {
         Path learnedMap = scratch.resolve("route-learned.json");
         Files.writeString(learnedMap, "{\"learned\": [" + String.join(",\n", lines) + "]}");
         Ported fromGame = port(scratch, newer, older, mod, null, learnedMap);
-        JarPortTest.expect(fromGame.unlinked.isEmpty() && run(older, fromGame).equals("7;7"),
+        JarPortTest.expect(fromGame.unlinked.isEmpty() && run(older, fromGame).equals("7;7;3"),
             "and the learned update back ports the mod, which runs on 1.0: " + fromGame.unlinked);
 
         Ported done = port(scratch, newer, older, mod, backBook);
-        JarPortTest.expect(done.unlinked.isEmpty(), "the rule for the update back links the call: " + done.unlinked);
+        // Tess.size(), which 2.0 added, is copied back from 2.0's code although a rule names it: one that does not link
+        // on 1.0 answers nothing.
+        JarPortTest.expect(done.unlinked.isEmpty(), "the rule for the update back links the call, and one that does not link leaves the copy: " + done.unlinked);
         String trace = run(older, done);
-        JarPortTest.expect(trace.equals("7;7"),
+        JarPortTest.expect(trace.equals("7;7;3"),
             "the ported call begins the older release's builder with the mod's mode and hands that builder on: " + trace);
         JarPortTest.finish("JarPortCascadeTest");
     }
 
-    /** n8.Draw.go on a fresh 1.0 Tess, then that Tess's builder's mode: "7;7" when the call began it with 7. */
+    /** n8.Draw.go on a fresh 1.0 Tess, then that Tess's builder's mode: then Draw.size: "7;7;3" when the call began it with 7 and size() ran 2.0's code. */
     static String run(Map<String, byte[]> older, Ported ported) {
         Map<String, byte[]> classes = new HashMap<>(older);
         for (var e : ported.entries.entrySet()) {
@@ -160,7 +169,8 @@ final class JarPortCascadeTest {
             Object t = tess.getConstructor().newInstance();
             Object got = loader.loadClass("n8.Draw").getMethod("go", tess).invoke(null, t);
             Object builder = tess.getMethod("getBuilder").invoke(t);
-            return got + ";" + loader.loadClass("net.minecraft.c8.Buf").getMethod("mode").invoke(builder);
+            Object size = loader.loadClass("n8.Draw").getMethod("size", tess).invoke(null, t);
+            return got + ";" + loader.loadClass("net.minecraft.c8.Buf").getMethod("mode").invoke(builder) + ";" + size;
         } catch (ReflectiveOperationException | LinkageError failed) {
             return "failed: " + (failed.getCause() == null ? failed : failed.getCause());
         }
