@@ -593,9 +593,10 @@ final class JarPortStandinTest {
         return end(w);
     }
 
-    /** The update's jar of stand-in types a ported jar nests, as its metadata lists it, read into its files. */
+    /** The update's jars of stand-in types a ported jar nests, as its metadata lists them, read into their combined files. */
     static Map<String, byte[]> types(Map<String, byte[]> ported, boolean fabric) throws Exception {
         String list = new String(ported.getOrDefault(fabric ? "fabric.mod.json" : "META-INF/jarjar/metadata.json", new byte[0]), StandardCharsets.UTF_8);
+        Map<String, byte[]> combined = new LinkedHashMap<>();
         for (String n : ported.keySet()) {
             if (n.matches("META-INF/(jarjar|jars)/mmt-standin-types-[0-9a-f]+\\.jar")) {
                 JarPortTest.expect(list.contains(n), "the jar of types is listed where the loader reads nested jars: " + list);
@@ -603,10 +604,10 @@ final class JarPortStandinTest {
                 String manifest = new String(files.getOrDefault("META-INF/MANIFEST.MF", new byte[0]), StandardCharsets.UTF_8);
                 JarPortTest.expect(manifest.contains("FMLModType: GAMELIBRARY") && files.containsKey("fabric.mod.json"),
                     "the jar of types loads with the game on NeoForge and as a mod on Fabric: " + files.keySet());
-                return files;
+                combined.putAll(files);
             }
         }
-        return Map.of();
+        return combined;
     }
 
     /** class n9.lib.Maker: static Zone make() { return new Zone(); } (Zone, a class the update dropped). */

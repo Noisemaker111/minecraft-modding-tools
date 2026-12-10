@@ -78,6 +78,7 @@ public final class JarPort {
         final Map<String, Map<String, String>> raised = new TreeMap<>(); // mixin class -> name+desc (new names) of a target method the update moved to a superclass -> that class (MixinMembers.movedUp)
         final Map<String, String[]> accessors = new HashMap<>(); // class.method+desc -> {Accessor|Invoker, value or null}
         final Set<String> shadowFields = new HashSet<>(); // mixin class.field annotated @Shadow; its other fields are its own
+        final Set<String> shadowMethods = new HashSet<>(); // mixin class.method+desc annotated @Shadow or @Overwrite
         final Map<String, String> shadowTargets = new HashMap<>(); // mixin class.field -> the target (old name) whose field the update broke
         final Map<String, String> accessorTargets = new HashMap<>(); // class.method+desc -> the target's new name to write
         final Set<String> widened = new HashSet<>(); // "owner.name" or "owner.name+desc" the mod's access transformer opens
@@ -1275,7 +1276,7 @@ public final class JarPort {
         List<String> copied = newerCode.copy(entries, name, olderCopies);
         boolean outermost = grants == null;
         if (outermost) {
-            standIn.typesUsed = false;
+            standIn.usedComponents.clear();
             libraries.used.clear();
             olderJava.treeStandins.clear();
             Map<String, List<byte[]>> all = new HashMap<>();
@@ -1448,14 +1449,18 @@ public final class JarPort {
         if (outermost) {
             olderJava.carryStandins(mod, entries);
         }
-        String typesPath = null;
-        if (outermost && standIn.typesUsed) {
+        Map<String, String> typesPaths = new LinkedHashMap<>();
+        if (outermost && !standIn.usedComponents.isEmpty()) {
             try {
-                typesPath = standIn.carryTypes(entries, fmj != null);
-                mod.change("stand-in types carried in " + typesPath);
+                for (String comp : standIn.usedComponents) {
+                    String typesPath = standIn.carryTypes(entries, fmj != null, comp);
+                    typesPaths.put(comp, typesPath);
+                    mod.change("stand-in types carried in " + typesPath);
+                }
             } catch (RuntimeException unreadable) {
                 // Metadata Json cannot read cannot list the jar, and the loader loads no jar it does not list.
                 mod.unlinked.add("stand-in types not carried: the jar's metadata cannot be read (" + unreadable.getMessage() + ")");
+                typesPaths.clear();
             }
         }
         Map<String, byte[]> written = new LinkedHashMap<>();
@@ -1512,12 +1517,14 @@ public final class JarPort {
             }
             written.put(n, data);
         }
-        if (typesPath != null) {
+        for (var e : typesPaths.entrySet()) {
+            String comp = e.getKey();
+            String typesPath = e.getValue();
             // Written after the loop: the types are on the new release already, so this step does not port them again.
             if (written.containsKey(typesPath)) {
                 throw new ZipException("duplicate entry: " + typesPath);
             }
-            byte[] types = standIn.typesJar();
+            byte[] types = standIn.typesJar(comp);
             libraries.scanJar(types, typesPath);
             written.put(typesPath, types);
             times.put(typesPath, 0L);
@@ -1664,7 +1671,8 @@ public final class JarPort {
                                 if (value instanceof Type t) {
                                     targets.add(t.getInternalName());
                                 } else if (value instanceof String s) {
-                                    targets.add(s.replace('.', '/'));
+                                    String t = s.startsWith("L") && s.endsWith(";") ? s.substring(1, s.length() - 1) : s;
+                                    targets.add(t.replace('.', '/'));
                                 }
                             }
                         };
@@ -1714,6 +1722,9 @@ public final class JarPort {
                                     l.values().add(new Object[] { n, d, value });
                                 }
                             };
+                        }
+                        if (annotation.equals(MixinMembers.SHADOW) || annotation.equals(MixinMembers.OVERWRITE)) {
+                            mod.shadowMethods.add(rc.name + "." + name + desc);
                         }
                         if (MixinRetargets.INJECTORS.contains(annotation)) {
                             MixinRetargets.Injector inj = new MixinRetargets.Injector(annotation, new ArrayList<>(), new ArrayList<>(), new int[] { -1 }, new int[] { -1, -1, -1 }, new boolean[1], new boolean[1]);

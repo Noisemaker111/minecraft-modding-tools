@@ -12,6 +12,7 @@ final class MixinMembers {
     }
 
     static final String SHADOW = "Lorg/spongepowered/asm/mixin/Shadow;";
+    static final String OVERWRITE = "Lorg/spongepowered/asm/mixin/Overwrite;";
 
     /**
      * A mixin's code that casts its own this ((Access) (Object) this) relies on each target being that type, or, when the
@@ -210,7 +211,7 @@ final class MixinMembers {
                 mod.change("mixin method renamed");
                 return new String[] { prefix + moved[1] };
             }
-            if ((access & Opcodes.ACC_ABSTRACT) != 0 || (access & Opcodes.ACC_PRIVATE) == 0) {
+            if ((access & Opcodes.ACC_ABSTRACT) != 0 || (access & Opcodes.ACC_PRIVATE) == 0 || mod.shadowMethods.contains(mixin + "." + name + desc)) {
                 mod.unlinked.add("mixin method gone: " + Exposure.dotted(t) + "." + bare + desc + " (in " + Exposure.dotted(mixin) + ")");
             }
             return null;
@@ -317,6 +318,32 @@ final class MixinMembers {
     static final Pattern MEMBER = Pattern.compile("(?:L([^;]+);)?([\\w$<>]+)(?:(\\(.*)|:(.+))?");
 
     /**
+     * Normalizes Mixin's dot-separated owner.member(desc) selectors (e.g. net/minecraft/client/renderer/FogRenderer.setupColor(...)V
+     * or net.minecraft.client.renderer.FogRenderer.setupColor(...)V) into standard Lowner;member(desc) form so MEMBER matches them.
+     */
+    static String normalizeSelector(String text) {
+        if (text == null || text.isEmpty() || text.startsWith("L") || text.contains("*") || text.contains(" ")) {
+            return text;
+        }
+        int paren = text.indexOf('(');
+        int colon = text.indexOf(':');
+        int cut = paren >= 0 && colon >= 0 ? Math.min(paren, colon) : paren >= 0 ? paren : colon >= 0 ? colon : text.length();
+        int dot = text.lastIndexOf('.', cut - 1);
+        if (dot <= 0) {
+            return text;
+        }
+        String owner = text.substring(0, dot).replace('.', '/');
+        String rest = text.substring(dot + 1);
+        if (cut == text.length() && !owner.contains("/")) {
+            return text;
+        }
+        if (!owner.matches("[\\w/$]+") || !rest.matches("[\\w$<>]+(?:\\(.*|:.*)?")) {
+            return text;
+        }
+        return "L" + owner + ";" + rest;
+    }
+
+    /**
      * One member string of a mixin annotation in the new release's names, or as written when it cannot be read or does
      * not link; handler is the class.method+desc whose annotation it is in, where a retarget may apply.
      */
@@ -352,7 +379,8 @@ final class MixinMembers {
         if (key.equals("method") && handler != null && mod.injectors.containsKey(handler)) {
             movedUp(mod, targets, text, handler.substring(0, handler.indexOf('.')));
         }
-        Found f = find(targets, key, text);
+        String handlerDesc = handler != null && handler.indexOf('(') >= 0 ? handler.substring(handler.indexOf('(')) : null;
+        Found f = find(targets, key, text, handlerDesc);
         if (f.report() != null && f.report().contains(".lambda$") && handler != null && mod.injectors.containsKey(handler)) {
             // A lambda the new release no longer has stops the game only where the injector requires its place.
             MixinRetargets.Injector inj = mod.injectors.get(handler);
@@ -544,10 +572,15 @@ final class MixinMembers {
     }
 
     Found find(List<String> targets, String key, String text) {
+        return find(targets, key, text, null);
+    }
+
+    Found find(List<String> targets, String key, String text, String handlerDesc) {
         if (text.contains("*") || text.contains(" ") || text.isEmpty() || key.equals("value") && !text.contains("(") && !text.contains(";")) {
             return keep(text); // wildcards, @At("HEAD") and friends
         }
-        Matcher m = MEMBER.matcher(text);
+        String normalized = normalizeSelector(text);
+        Matcher m = MEMBER.matcher(normalized);
         if (!m.matches()) {
             return keep(text);
         }
@@ -597,13 +630,21 @@ final class MixinMembers {
             if (descs.isEmpty()) {
                 // A descriptor the old game jar lacks (the loader patched that method's parameters, as NeoForge 1.20.4 did
                 // WorldOpenFlows.loadLevel): the string is kept as written, so Mixin finds it only if the new class has a
-                // method of that name at all.
-                if (mdesc != null && !named(port.a, o, name).isEmpty() && named(port.b, port.cls(o), name).isEmpty()) {
-                    return new Found(text, "mixin target gone: " + Exposure.dotted(o) + "." + name + mdesc, null, (char) 0, null, null, null, null);
+                // method of that name whose vanilla signature did not change out from under the patch.
+                List<GameDiff.Meth> oldNamed = mdesc == null ? List.of() : named(port.a, o, name);
+                if (!oldNamed.isEmpty()) {
+                    List<GameDiff.Meth> newNamed = named(port.b, port.cls(o), name);
+                    if (newNamed.isEmpty()) {
+                        return new Found(text, "mixin target gone: " + Exposure.dotted(o) + "." + name + mdesc, null, (char) 0, null, null, null, null);
+                    }
+                    if (Exposure.declaring(port.b, port.cls(o), 'm', name, port.desc(mdesc)) == null
+                        && oldNamed.stream().noneMatch(gm -> Exposure.declaring(port.b, port.cls(o), 'm', name, port.desc(gm.desc)) != null)) {
+                        return new Found(text, "mixin target changed signature: " + Exposure.dotted(o) + "." + name + mdesc, null, (char) 0, null, null, null, null);
+                    }
                 }
                 continue;
             }
-            String d = descs.get(0);
+            String d = pickOverload(o, name, descs, key, mdesc, handlerDesc);
             GameDiff.Cls decl = Exposure.declaring(port.a, o, 'm', name, d);
             String[] moved = port.route.method(decl == null ? o : decl.name, name, d);
             String mapped = port.desc(d);
@@ -674,9 +715,36 @@ final class MixinMembers {
         return out;
     }
 
+    /**
+     * When a mixin targets an overloaded method by name alone (mdesc == null), picks the overload that matches the
+     * handler's captured parameters before its CallbackInfo, so a broken overload does not hide behind a kept one.
+     */
+    String pickOverload(String owner, String name, List<String> descs, String key, String mdesc, String handlerDesc) {
+        if (descs.size() == 1 || mdesc != null || !key.equals("method")) {
+            return descs.get(0);
+        }
+        if (handlerDesc != null) {
+            Type[] params = Type.getArgumentTypes(handlerDesc);
+            int ci = MixinRetargets.callbackAt(params);
+            if (ci > 0) {
+                List<Type> captured = Arrays.asList(Arrays.copyOf(params, ci));
+                List<String> matching = descs.stream().filter(d -> Arrays.asList(Type.getArgumentTypes(d)).equals(captured)).toList();
+                if (matching.size() == 1) {
+                    return matching.get(0);
+                }
+            }
+        }
+        for (String d : descs) {
+            if (Exposure.declaring(port.b, port.cls(owner), 'm', name, port.desc(d)) != null) {
+                return d;
+            }
+        }
+        return descs.get(0);
+    }
+
     /** The old release's method a mixin "method" string names in one of the targets, or null. */
     GameDiff.Meth oldMethod(List<String> targets, String text) {
-        Matcher m = MEMBER.matcher(text);
+        Matcher m = MEMBER.matcher(normalizeSelector(text));
         if (!m.matches() || m.group(4) != null) {
             return null;
         }

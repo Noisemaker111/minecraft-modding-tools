@@ -332,8 +332,45 @@ final class MixinRetargets {
         mod.retargets.put(key + " " + point[1], at.changed());
     }
 
+    static final Set<String> SINGLE_OWN_INJECTORS = Set.of(
+        "Lorg/spongepowered/asm/mixin/injection/ModifyArgs;",
+        "Lorg/spongepowered/asm/mixin/injection/ModifyVariable;",
+        "Lorg/spongepowered/asm/mixin/injection/ModifyConstant;",
+        "Lcom/llamalad7/mixinextras/injector/ModifyExpressionValue;",
+        "Lcom/llamalad7/mixinextras/injector/ModifyReturnValue;",
+        "Lcom/llamalad7/mixinextras/injector/ModifyReceiver;"
+    );
+
+    /** Index of the first MixinExtras sugar parameter (@Local, @Share, @Cancellable) of handler, or its parameter count if none. */
+    int firstSugarParam(JarPort.Mod mod, String key, GameDiff.RawMeth handler) {
+        int count = Type.getArgumentTypes(handler.desc).length;
+        byte[] bytes = mod.bytes.get(key.substring(0, key.indexOf('.')));
+        if (bytes == null) {
+            return count;
+        }
+        int[] first = { count };
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                if (!name.equals(handler.name) || !desc.equals(handler.desc)) {
+                    return null;
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public AnnotationVisitor visitParameterAnnotation(int parameter, String d, boolean visible) {
+                        if (d.startsWith(SUGAR) && parameter < first[0]) {
+                            first[0] = parameter;
+                        }
+                        return null;
+                    }
+                };
+            }
+        }, ClassReader.SKIP_CODE);
+        return first[0];
+    }
+
     void retargetOther(JarPort.Mod mod, String key, List<String> targets, GameDiff.RawMeth handler, Injector inj) {
-        List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(targets, "method", s)).toList();
+        List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(targets, "method", s, handler.desc)).toList();
         List<MixinMembers.Found> points = inj.ats().stream().map(at -> at[1] == null ? null : port.mixinMembers.find(targets, "target", at[1])).toList();
         into = Objects.requireNonNullElse(port.mixinMovedCode.deeper(targets, inj, into, points, cancels(mod, key, handler, inj)), into);
         if (into.stream().noneMatch(f -> f.kind() == 's')) {
@@ -343,6 +380,8 @@ final class MixinRetargets {
             { JarPort.why(key, "O1"); return; }
         }
         Type[] hp = Type.getArgumentTypes(port.desc(handler.desc));
+        int firstSugar = firstSugarParam(mod, key, handler);
+        Type[] nonSugar = Arrays.copyOf(hp, firstSugar);
         for (int i = 0; i < into.size(); i++) {
             MixinMembers.Found f = into.get(i);
             if (f.kind() != 's') {
@@ -356,6 +395,9 @@ final class MixinRetargets {
             if (before == null || after == null || f.changed() == null || !result
                 || ((before.flags ^ after.flags) & Opcodes.ACC_STATIC) != 0 && !staticizes(mod, key, handler, before, after)) {
                 { JarPort.why(key, before == null ? "O2-old" : after == null ? "O2-new" : f.changed() == null ? "O2-changed" : ((before.flags ^ after.flags) & Opcodes.ACC_STATIC) != 0 ? "O2-static" : "O2-result"); return; }
+            }
+            if (firstSugar < hp.length && (into.size() != 1 || !sugarFollows(mod, key, handler, firstSugar - 1, f, inj, points))) {
+                { JarPort.why(key, "O4 sugar parameter does not follow target's new signature"); return; }
             }
             Type[] bp = Type.getArgumentTypes(port.desc(before.desc)), ap = Type.getArgumentTypes(after.desc);
             // A @ModifyVariable without an index finds its variable by type and ordinal, which other parameters' sizes do
@@ -375,12 +417,24 @@ final class MixinRetargets {
             if (inj.kind().endsWith("/ModifyVariable;") && !byType && !byLocal && slotsMoved) {
                 { JarPort.why(key, "O3 a local named by its slot would be another one"); return; } // a local named by its slot would be another one
             }
-            for (int n = Math.min(hp.length, bp.length); n >= 1; n--) {
-                if (Arrays.equals(Arrays.copyOfRange(hp, hp.length - n, hp.length), Arrays.copyOf(bp, n))) {
-                    if (ap.length < n || !Arrays.equals(Arrays.copyOf(ap, n), Arrays.copyOf(bp, n))) {
-                        { JarPort.why(key, "O4 it captures an argument that changed"); return; } // it captures an argument that changed
+            // When a non-@Inject handler captures the enclosing target's parameters, Mixin requires ALL of the target's
+            // parameters (not a prefix), so adding trailing parameters (e.g. computeFogColor gaining a boolean) breaks it.
+            if (SINGLE_OWN_INJECTORS.contains(inj.kind()) && nonSugar.length > 1) {
+                Type[] captured = Arrays.copyOfRange(nonSugar, 1, nonSugar.length);
+                if (!Arrays.equals(captured, ap)) {
+                    { JarPort.why(key, "O4 it captures enclosing target arguments that changed"); return; }
+                }
+            } else if (bp.length > 0 && nonSugar.length > bp.length && Arrays.equals(Arrays.copyOfRange(nonSugar, nonSugar.length - bp.length, nonSugar.length), bp)
+                && !Arrays.equals(ap, bp)) {
+                { JarPort.why(key, "O4 it captures all enclosing target arguments and the target signature changed"); return; }
+            } else {
+                for (int n = Math.min(nonSugar.length, bp.length); n >= 1; n--) {
+                    if (Arrays.equals(Arrays.copyOfRange(nonSugar, nonSugar.length - n, nonSugar.length), Arrays.copyOf(bp, n))) {
+                        if (ap.length < n || !Arrays.equals(Arrays.copyOf(ap, n), Arrays.copyOf(bp, n))) {
+                            { JarPort.why(key, "O4 it captures an argument that changed"); return; } // it captures an argument that changed
+                        }
+                        break;
                     }
-                    break;
                 }
             }
         }
@@ -1029,7 +1083,7 @@ final class MixinRetargets {
     void retarget(JarPort.Mod mod, String key, List<String> targets, GameDiff.RawMeth handler, Injector written) {
         // The selectors as read (constructorsNamed); a selector moved is recorded under its text as written.
         Injector inj = constructorsNamed(targets, handler, written);
-        List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(targets, "method", s)).toList();
+        List<MixinMembers.Found> into = inj.methods().stream().map(s -> port.mixinMembers.find(targets, "method", s, handler.desc)).toList();
         // An @Inject takes only a place, not a call's arguments: an @At at a call the game replaced finds its place at the
         // replacement (font.draw(pose, ...) is graphics.drawString(font, ...) in the new method).
         List<MixinMembers.Found> ats = inj.ats().stream().map(at -> at[1] == null ? null : replacedAt(at, port.mixinMembers.find(targets, "target", at[1]))).toList();

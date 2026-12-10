@@ -76,7 +76,7 @@ final class NewerCode {
      */
     JarEntries.Unpacked portForward(JarEntries.Unpacked jar, String name, List<Map<String, Object>> results, Set<String> grants) throws IOException {
         // What a port of a nested jar leaves for its tree's outermost jar to carry, as it was before each try.
-        boolean typesBefore = port.standIn.typesUsed;
+        Set<String> typesBefore = new TreeSet<>(port.standIn.usedComponents);
         Map<String, byte[]> carriedBefore = new TreeMap<>(port.olderJava.treeStandins);
         List<Map<String, Object>> first = new ArrayList<>();
         JarEntries.Unpacked once = port.portOnce(jar, name, first, grants, null);
@@ -99,9 +99,10 @@ final class NewerCode {
             results.addAll(first);
             return once;
         }
-        boolean typesOnce = port.standIn.typesUsed;
+        Set<String> typesOnce = new TreeSet<>(port.standIn.usedComponents);
         Map<String, byte[]> carriedOnce = new TreeMap<>(port.olderJava.treeStandins);
-        port.standIn.typesUsed = typesBefore;
+        port.standIn.usedComponents.clear();
+        port.standIn.usedComponents.addAll(typesBefore);
         port.olderJava.treeStandins.clear();
         port.olderJava.treeStandins.putAll(carriedBefore);
         List<Map<String, Object>> second = new ArrayList<>();
@@ -115,7 +116,8 @@ final class NewerCode {
             results.addAll(second);
             return twice;
         }
-        port.standIn.typesUsed = typesOnce;
+        port.standIn.usedComponents.clear();
+        port.standIn.usedComponents.addAll(typesOnce);
         port.olderJava.treeStandins.clear();
         port.olderJava.treeStandins.putAll(carriedOnce);
         results.addAll(first);
