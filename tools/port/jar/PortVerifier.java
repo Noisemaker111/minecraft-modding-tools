@@ -182,8 +182,9 @@ final class PortVerifier {
     void verify(JarPort.Mod mod, Map<String, byte[]> ported, Map<String, byte[]> read, Set<String> onlyKeys) {
         // A failure in a jar that already has a reference that does not link is mostly that reference, left as written.
         boolean report = mod.unlinked.isEmpty();
-        Map<String, GameDiff.Cls> now = headers(mod, ported, true);
+        Map<String, GameDiff.Cls> now = headers(mod, ported, read, true);
         Set<String> baseChanged = port.hierarchyChanged();
+        JarEntries.ByteNameSet baseChangedBytes = port.hierarchyChangedBytes();
         // Track mod classes whose header (isInterface/sup) changed, were newly added, or whose superclass is in hierarchyChanged (downward-closed).
         // Method-body edits do not alter a class's verifier hierarchy info; modified classes themselves are still verified directly below (bytes != before).
         Set<String> jarChanged = new HashSet<>();
@@ -214,8 +215,9 @@ final class PortVerifier {
                 }
             }
         }
+        JarEntries.ByteNameSet jarChangedBytes = jarChanged.isEmpty() ? JarEntries.ByteNameSet.EMPTY : new JarEntries.ByteNameSet(jarChanged);
         // Only verify classes that either changed bytes or reference a type whose hierarchy changed between a and b.
-        List<Map.Entry<String, byte[]>> toVerify = new ArrayList<>();
+        List<Map.Entry<String, byte[]>> candidates = new ArrayList<>(ported.size());
         for (var e : ported.entrySet()) {
             if (onlyKeys != null && !onlyKeys.contains(e.getKey())) {
                 continue;
@@ -225,17 +227,33 @@ final class PortVerifier {
             if (bytes.length < 8 || ((bytes[6] & 0xFF) << 8 | (bytes[7] & 0xFF)) < 50) {
                 continue;
             }
-            byte[] before = read.get(e.getKey());
-            if (before != null && (bytes == before || mod.semanticallyUnchanged.contains(e.getKey()))
-                && !JarEntries.referencesAny(before, n -> baseChanged.contains(n) || jarChanged.contains(n))) {
-                continue;
+            candidates.add(e);
+        }
+        List<Map.Entry<String, byte[]>> toVerify = new ArrayList<>();
+        if (port.pool != null && candidates.size() >= 256) {
+            int n = candidates.size();
+            boolean[] keep = new boolean[n];
+            port.runChunks(n, 64, (lo, hi) -> {
+                for (int i = lo; i < hi; i++) {
+                    keep[i] = needsVerify(mod, read, candidates.get(i), baseChangedBytes, jarChangedBytes);
+                }
+            });
+            for (int i = 0; i < n; i++) {
+                if (keep[i]) {
+                    toVerify.add(candidates.get(i));
+                }
             }
-            toVerify.add(e);
+        } else {
+            for (var e : candidates) {
+                if (needsVerify(mod, read, e, baseChangedBytes, jarChangedBytes)) {
+                    toVerify.add(e);
+                }
+            }
         }
         if (toVerify.isEmpty()) {
             return;
         }
-        var nowCf = Exposure.verifier(n -> known(now, port.b, n));
+        var nowCf = Exposure.verifier(now, port.releaseVerifierResolverB());
         @SuppressWarnings("unchecked") List<String>[] results = new List[toVerify.size()];
         if (toVerify.size() >= 128) {
             if (port.pool != null) {
@@ -263,9 +281,8 @@ final class PortVerifier {
                 continue;
             }
             if (was == null) {
-                was = headers(mod, read, false);
-                Map<String, GameDiff.Cls> wasFinal = was;
-                wasCf = Exposure.verifier(n -> known(wasFinal, port.a, n));
+                was = headers(mod, read, read, false);
+                wasCf = Exposure.verifier(was, port.releaseVerifierResolverA());
                 routedTo = new HashMap<>(); // a class of the new release -> removed classes routed to it
                 for (var re : port.classMap.entrySet()) {
                     if (port.a.classes.containsKey(re.getKey()) && !port.b.classes.containsKey(re.getKey()) && !re.getValue().startsWith(StandinClasses.STANDIN)) {
@@ -293,6 +310,14 @@ final class PortVerifier {
                 }
             }
         }
+    }
+
+    private static boolean needsVerify(JarPort.Mod mod, Map<String, byte[]> read, Map.Entry<String, byte[]> e,
+                                       JarEntries.ByteNameSet baseChangedBytes, JarEntries.ByteNameSet jarChangedBytes) {
+        byte[] bytes = e.getValue();
+        byte[] before = read.get(e.getKey());
+        return before == null || (bytes != before && !mod.semanticallyUnchanged.contains(e.getKey()))
+            || JarEntries.referencesAny(before, baseChangedBytes, jarChangedBytes);
     }
 
     static final Pattern NOT_ASSIGNABLE = Pattern.compile("\\(([\\w/$]+) is not assignable from ([\\w/$]+)\\)");
@@ -332,19 +357,40 @@ final class PortVerifier {
      * it will once merged.
      */
     Map<String, GameDiff.Cls> headers(JarPort.Mod mod, Map<String, byte[]> classes, boolean ported) {
-        Map<String, GameDiff.Cls> out = new HashMap<>();
+        return headers(mod, classes, null, ported);
+    }
+
+    Map<String, GameDiff.Cls> headers(JarPort.Mod mod, Map<String, byte[]> classes, Map<String, byte[]> read, boolean ported) {
+        Map<String, GameDiff.Cls> out = new HashMap<>(classes.size() * 2);
         for (var e : classes.entrySet()) {
-            if (!e.getKey().endsWith(".class")) {
+            String key = e.getKey();
+            if (!key.endsWith(".class")) {
                 continue;
             }
+            byte[] bytes = e.getValue();
+            // Reuse already-parsed RawCls headers for untouched classes (avoids ClassReader allocation on ~80% of jar classes).
+            if (read != null && (bytes == read.get(key) || mod.semanticallyUnchanged.contains(key))) {
+                String expectedName = key.substring(0, key.length() - 6);
+                GameDiff.RawCls rc = mod.classes.get(expectedName);
+                if (rc != null && mod.bytes.get(expectedName) == read.get(key)) {
+                    String sup = rc.sup;
+                    List<String> targets = mod.mixinTargets.getOrDefault(rc.name, List.of());
+                    if (!targets.isEmpty() && (rc.flags & Opcodes.ACC_INTERFACE) == 0) {
+                        sup = targets.size() > 1 ? null : ported ? port.cls(targets.get(0)) : targets.get(0);
+                    }
+                    out.put(rc.name, new GameDiff.Cls(rc.name, rc.flags, sup, rc.ifaces, false));
+                    continue;
+                }
+            }
             try {
-                ClassReader r = new ClassReader(e.getValue());
+                ClassReader r = new ClassReader(bytes);
+                String name = r.getClassName();
                 String sup = r.getSuperName();
-                List<String> targets = mod.mixinTargets.getOrDefault(r.getClassName(), List.of());
+                List<String> targets = mod.mixinTargets.getOrDefault(name, List.of());
                 if (!targets.isEmpty() && (r.getAccess() & Opcodes.ACC_INTERFACE) == 0) {
                     sup = targets.size() > 1 ? null : ported ? port.cls(targets.get(0)) : targets.get(0);
                 }
-                out.put(r.getClassName(), new GameDiff.Cls(r.getClassName(), r.getAccess(), sup, List.of(r.getInterfaces()), false));
+                out.put(name, new GameDiff.Cls(name, r.getAccess(), sup, List.of(r.getInterfaces()), false));
             } catch (RuntimeException unreadable) {
                 // Not a class file the verifier could read either; it reports it.
             }

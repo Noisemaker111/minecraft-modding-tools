@@ -14,14 +14,20 @@ final class GameCode {
     final Map<String, String> toJar = new HashMap<>();
     final Map<String, Optional<GameDiff.RawCls>> parsed = new java.util.concurrent.ConcurrentHashMap<>();
     final Map<String, byte[]> all; // every class by its jar name, when the whole jar was read
+    final Path indexFile; // optional content-addressed binary snapshot for whole() + unwraps()
 
     GameCode(java.util.function.Function<String, byte[]> bytes, VersionMap.Proguard pg) {
-        this(bytes, pg, null);
+        this(bytes, pg, null, null);
     }
 
     GameCode(java.util.function.Function<String, byte[]> bytes, VersionMap.Proguard pg, Map<String, byte[]> all) {
+        this(bytes, pg, all, null);
+    }
+
+    GameCode(java.util.function.Function<String, byte[]> bytes, VersionMap.Proguard pg, Map<String, byte[]> all, Path indexFile) {
         this.bytes = bytes;
         this.all = all;
+        this.indexFile = indexFile;
         names = new GameDiff.Names(pg);
         if (pg != null) {
             pg.classes.forEach((jar, named) -> toJar.put(named, jar));
@@ -47,7 +53,7 @@ final class GameCode {
             }
         }
         @SuppressWarnings("unchecked") Map<String, byte[]> all = (Map<String, byte[]>) read[0];
-        GameCode made = new GameCode(all::get, (VersionMap.Proguard) read[1], all);
+        GameCode made = new GameCode(all::get, (VersionMap.Proguard) read[1], all, (Path) read[2]);
         GameCode prev = SHARED.putIfAbsent(version, made);
         return prev != null ? prev : made;
     }
@@ -61,12 +67,40 @@ final class GameCode {
     static final Map<String, Object[]> READ = new java.util.concurrent.ConcurrentHashMap<>();
 
     static Object[] read(String version) throws Exception {
-        GameDiff.Client client = GameDiff.client(version);
-        Map<String, byte[]> all = new HashMap<>();
-        for (byte[] c : client.classes()) {
-            all.put(new ClassReader(c).getClassName(), c);
+        String vj = GameDiff.versionJson(version);
+        String[] clientDl = GameDiff.download(vj, "client");
+        String[] mapDl = GameDiff.download(vj, "client_mappings");
+        Path clientJar = GameDiff.verified(clientDl, "client-" + version + ".jar");
+        Path mapFile = mapDl == null ? null : GameDiff.verified(mapDl, "client-" + version + ".txt");
+        // Read client JAR entries by entry name (zero ClassReader) in parallel with ProGuard mappings parsing.
+        var pgFut = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return mapFile == null ? null : VersionMap.Proguard.read(mapFile);
+            } catch (Exception e) {
+                throw new java.util.concurrent.CompletionException(e);
+            }
+        });
+        Map<String, byte[]> all = new HashMap<>(16384);
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(clientJar.toFile())) {
+            for (var en = z.entries(); en.hasMoreElements(); ) {
+                var ze = en.nextElement();
+                String n = ze.getName();
+                if (!GameDiff.classFile(n, null)) {
+                    continue;
+                }
+                all.put(n.substring(0, n.length() - 6), JarEntries.readSizedEntry(z, ze));
+            }
         }
-        return new Object[] { all, client.names() };
+        VersionMap.Proguard pg;
+        try {
+            pg = pgFut.join();
+        } catch (java.util.concurrent.CompletionException e) {
+            throw e.getCause() instanceof Exception ex ? ex : e;
+        }
+        String cSha = clientDl != null && clientDl[1] != null ? clientDl[1].substring(0, Math.min(12, clientDl[1].length())) : "nojar";
+        String mSha = mapDl != null && mapDl[1] != null ? mapDl[1].substring(0, Math.min(12, mapDl[1].length())) : "nomap";
+        Path idx = Exposure.HOME.resolve("snaps").resolve("code-" + version + "-" + cSha + "-" + mSha + ".bin");
+        return new Object[] { all, pg, idx };
     }
 
     /** A box's primitive and the call that unboxes it. */
@@ -92,22 +126,32 @@ final class GameCode {
             if (unwraps != null) {
                 return unwraps;
             }
-            Collection<byte[]> classBytes = all == null ? List.of() : all.values();
-            Map<String, Map<String, Map<String, Integer>>> built = classBytes.size() >= 256
-                ? classBytes.parallelStream().collect(
-                    HashMap::new,
-                    (acc, bytes) -> scanUnwraps(bytes, acc),
-                    (a, b) -> b.forEach((type, owners) -> {
-                        var dstOwners = a.computeIfAbsent(type, k -> new HashMap<>());
-                        owners.forEach((owner, counts) -> {
-                            var dstCounts = dstOwners.computeIfAbsent(owner, k -> new HashMap<>());
-                            counts.forEach((step, n) -> dstCounts.merge(step, n, Integer::sum));
-                        });
-                    }))
-                : scanUnwrapsSerial(classBytes);
+            if (tryLoadIndex()) {
+                return unwraps;
+            }
+            Map<String, Map<String, Map<String, Integer>>> built = buildUnwraps();
             unwraps = built;
+            if (indexFile != null && callers != null && made != null) {
+                saveIndex();
+            }
             return built;
         }
+    }
+
+    private Map<String, Map<String, Map<String, Integer>>> buildUnwraps() {
+        Collection<byte[]> classBytes = all == null ? List.of() : all.values();
+        return classBytes.size() >= 256
+            ? classBytes.parallelStream().collect(
+                HashMap::new,
+                (acc, bytes) -> scanUnwraps(bytes, acc),
+                (a, b) -> b.forEach((type, owners) -> {
+                    var dstOwners = a.computeIfAbsent(type, k -> new HashMap<>());
+                    owners.forEach((owner, counts) -> {
+                        var dstCounts = dstOwners.computeIfAbsent(owner, k -> new HashMap<>());
+                        counts.forEach((step, n) -> dstCounts.merge(step, n, Integer::sum));
+                    });
+                }))
+            : scanUnwrapsSerial(classBytes);
     }
 
     private Map<String, Map<String, Map<String, Integer>>> scanUnwrapsSerial(Collection<byte[]> classBytes) {
@@ -791,6 +835,9 @@ final class GameCode {
             if (callers != null && made != null) {
                 return;
             }
+            if (tryLoadIndex()) {
+                return;
+            }
             Map<String, String> called = new java.util.concurrent.ConcurrentHashMap<>();
             List<Map.Entry<String, byte[]>> entries = new ArrayList<>(all.entrySet());
             Map<String, Set<String>> calling;
@@ -828,6 +875,152 @@ final class GameCode {
             }
             callers = calling;
             made = making;
+            if (indexFile != null) {
+                if (unwraps == null) {
+                    unwraps = buildUnwraps();
+                }
+                saveIndex();
+            }
+        }
+    }
+
+    private static final int CODE_INDEX_MAGIC = 0x4D434F44;
+    private static final int CODE_INDEX_SCHEMA = 1;
+
+    private boolean tryLoadIndex() {
+        if (indexFile == null || !Files.isRegularFile(indexFile)) {
+            return false;
+        }
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(indexFile), 65536))) {
+            if (in.readInt() != CODE_INDEX_MAGIC || in.readInt() != CODE_INDEX_SCHEMA) {
+                return false;
+            }
+            String[] pool = VersionMap.SnapIO.readPool(in);
+            int callSize = in.readInt();
+            Map<String, Set<String>> calling = new HashMap<>(callSize * 2);
+            for (int i = 0; i < callSize; i++) {
+                String k = pool[in.readInt()];
+                int vc = in.readInt();
+                Set<String> vs = new HashSet<>(vc * 2);
+                for (int j = 0; j < vc; j++) {
+                    vs.add(pool[in.readInt()]);
+                }
+                calling.put(k, vs);
+            }
+            int madeSize = in.readInt();
+            Map<String, List<Made>> making = new HashMap<>(madeSize * 2);
+            for (int i = 0; i < madeSize; i++) {
+                String k = pool[in.readInt()];
+                int vc = in.readInt();
+                List<Made> vl = new ArrayList<>(vc);
+                for (int j = 0; j < vc; j++) {
+                    vl.add(new Made(pool[in.readInt()], pool[in.readInt()], pool[in.readInt()], in.readInt(), in.readInt(), pool[in.readInt()]));
+                }
+                making.put(k, vl);
+            }
+            int uSize = in.readInt();
+            Map<String, Map<String, Map<String, Integer>>> un = new HashMap<>(uSize * 2);
+            for (int i = 0; i < uSize; i++) {
+                String type = pool[in.readInt()];
+                int oc = in.readInt();
+                Map<String, Map<String, Integer>> owners = new HashMap<>(oc * 2);
+                for (int j = 0; j < oc; j++) {
+                    String owner = pool[in.readInt()];
+                    int sc = in.readInt();
+                    Map<String, Integer> steps = new HashMap<>(sc * 2);
+                    for (int s = 0; s < sc; s++) {
+                        steps.put(pool[in.readInt()], in.readInt());
+                    }
+                    owners.put(owner, steps);
+                }
+                un.put(type, owners);
+            }
+            synchronized (CALLERS) {
+                CALLERS.put(all, calling);
+            }
+            synchronized (MADE) {
+                MADE.put(all, making);
+            }
+            callers = calling;
+            made = making;
+            unwraps = un;
+            return true;
+        } catch (Exception unreadable) {
+            return false;
+        }
+    }
+
+    private void saveIndex() {
+        if (indexFile == null || callers == null || made == null || unwraps == null) {
+            return;
+        }
+        try {
+            VersionMap.SnapIO.Pool pool = new VersionMap.SnapIO.Pool(callers.size() * 2 + 1024);
+            for (var e : callers.entrySet()) {
+                pool.id(e.getKey());
+                for (String v : e.getValue()) {
+                    pool.id(v);
+                }
+            }
+            for (var e : made.entrySet()) {
+                pool.id(e.getKey());
+                for (Made m : e.getValue()) {
+                    pool.id(m.owner());
+                    pool.id(m.name());
+                    pool.id(m.desc());
+                    pool.id(m.in());
+                }
+            }
+            for (var e : unwraps.entrySet()) {
+                pool.id(e.getKey());
+                for (var oe : e.getValue().entrySet()) {
+                    pool.id(oe.getKey());
+                    for (String st : oe.getValue().keySet()) {
+                        pool.id(st);
+                    }
+                }
+            }
+            VersionMap.SnapIO.writeAtomic(indexFile, out -> {
+                out.writeInt(CODE_INDEX_MAGIC);
+                out.writeInt(CODE_INDEX_SCHEMA);
+                pool.write(out);
+                out.writeInt(callers.size());
+                for (var e : callers.entrySet()) {
+                    out.writeInt(pool.id(e.getKey()));
+                    out.writeInt(e.getValue().size());
+                    for (String v : e.getValue()) {
+                        out.writeInt(pool.id(v));
+                    }
+                }
+                out.writeInt(made.size());
+                for (var e : made.entrySet()) {
+                    out.writeInt(pool.id(e.getKey()));
+                    out.writeInt(e.getValue().size());
+                    for (Made m : e.getValue()) {
+                        out.writeInt(pool.id(m.owner()));
+                        out.writeInt(pool.id(m.name()));
+                        out.writeInt(pool.id(m.desc()));
+                        out.writeInt(m.tag());
+                        out.writeInt(m.captures());
+                        out.writeInt(pool.id(m.in()));
+                    }
+                }
+                out.writeInt(unwraps.size());
+                for (var e : unwraps.entrySet()) {
+                    out.writeInt(pool.id(e.getKey()));
+                    out.writeInt(e.getValue().size());
+                    for (var oe : e.getValue().entrySet()) {
+                        out.writeInt(pool.id(oe.getKey()));
+                        out.writeInt(oe.getValue().size());
+                        for (var se : oe.getValue().entrySet()) {
+                            out.writeInt(pool.id(se.getKey()));
+                            out.writeInt(se.getValue());
+                        }
+                    }
+                }
+            });
+        } catch (Exception ignored) {
+            // Non-fatal: next run will recompute in memory.
         }
     }
 

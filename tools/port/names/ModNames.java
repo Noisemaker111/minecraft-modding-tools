@@ -782,6 +782,7 @@ public final class ModNames {
                     @SuppressWarnings("unchecked") List<String[]>[] fieldHits = new List[chunks];
                     @SuppressWarnings("unchecked") List<String[]>[] methodHits = new List[chunks];
                     @SuppressWarnings("unchecked") List<String[]>[] restoredHits = new List[chunks];
+                    @SuppressWarnings("unchecked") List<String[]>[] needOriginals = new List[chunks];
                     JarEntries.runChunks(pool, chunks, 1, (lo, hi) -> {
                         for (int c = lo; c < hi; c++) {
                             int start = c * chunkSize;
@@ -789,12 +790,37 @@ public final class ModNames {
                             List<String[]> fh = new ArrayList<>();
                             List<String[]> mh = new ArrayList<>();
                             List<String[]> rh = new ArrayList<>();
-                            resolveOwnRange(entries, start, end, reachesGame, mojangMap, fh, mh, rh);
+                            List<String[]> no = new ArrayList<>();
+                            resolveOwnRange(entries, start, end, reachesGame, mojangMap, fh, mh, rh, no);
                             fieldHits[c] = fh;
                             methodHits[c] = mh;
                             restoredHits[c] = rh;
+                            needOriginals[c] = no;
                         }
                     });
+                    boolean anyOrig = false;
+                    for (int c = 0; c < chunks; c++) {
+                        if (!needOriginals[c].isEmpty()) {
+                            anyOrig = true;
+                            break;
+                        }
+                    }
+                    if (anyOrig) {
+                        Map<String, Set<String>> orig = originals();
+                        if (!orig.isEmpty()) {
+                            for (int c = 0; c < chunks; c++) {
+                                for (String[] cand : needOriginals[c]) {
+                                    String hit = originalLookupFrom(cand[0], cand[2], mojangMap, orig);
+                                    if (hit != null) {
+                                        for (String uc : unreadable(cand[0])) {
+                                            restoredHits[c].add(new String[] { uc + "." + cand[2], hit });
+                                        }
+                                        methodHits[c].add(new String[] { cand[0], cand[1], cand[3].isEmpty() ? hit : "shadow$" + hit });
+                                    }
+                                }
+                            }
+                        }
+                    }
                     for (int c = 0; c < chunks; c++) {
                         applyOwnHits(fieldHits[c], methodHits[c], restoredHits[c]);
                     }
@@ -802,14 +828,14 @@ public final class ModNames {
                     List<String[]> fh = new ArrayList<>();
                     List<String[]> mh = new ArrayList<>();
                     List<String[]> rh = new ArrayList<>();
-                    resolveOwnRange(entries, 0, m, reachesGame, mojangMap, fh, mh, rh);
+                    resolveOwnRange(entries, 0, m, reachesGame, mojangMap, fh, mh, rh, null);
                     applyOwnHits(fh, mh, rh);
                 }
             }
 
             private void resolveOwnRange(List<Map.Entry<String, Own>> entries, int start, int end,
                                          Set<String> reachesGame, Map<String, Set<String>> mojangMap,
-                                         List<String[]> fh, List<String[]> mh, List<String[]> rh) {
+                                         List<String[]> fh, List<String[]> mh, List<String[]> rh, List<String[]> deferOriginals) {
                 for (int i = start; i < end; i++) {
                     var e = entries.get(i);
                     String cls = e.getKey();
@@ -852,6 +878,12 @@ public final class ModNames {
                         }
                         if (hit == null) {
                             String bareDesc = shadow ? bare + desc : meth;
+                            if (deferOriginals != null) {
+                                if (mojangMap.containsKey(bareDesc)) {
+                                    deferOriginals.add(new String[] { cls, meth, bareDesc, shadow ? "1" : "" });
+                                }
+                                continue;
+                            }
                             hit = originalLookup(cls, bareDesc, mojangMap);
                             if (hit != null) {
                                 for (String uc : unreadable(cls)) {
@@ -947,7 +979,15 @@ public final class ModNames {
                 if (ids == null) {
                     return null;
                 }
-                Set<String> had = originals().get(cls);
+                return originalLookupFrom(cls, nameDesc, mojangMap, originals());
+            }
+
+            private static String originalLookupFrom(String cls, String nameDesc, Map<String, Set<String>> mojangMap, Map<String, Set<String>> orig) {
+                Set<String> ids = mojangMap.get(nameDesc);
+                if (ids == null) {
+                    return null;
+                }
+                Set<String> had = orig.get(cls);
                 if (had == null) {
                     return null;
                 }
@@ -1158,13 +1198,9 @@ public final class ModNames {
                     }
                     String n = e.getName();
                     if (n.endsWith(".class") && !n.startsWith("META-INF/versions/")) {
-                        try (InputStream in = zf.getInputStream(e)) {
-                            classes.add(in.readAllBytes());
-                        }
+                        classes.add(JarEntries.readSizedEntry(zf, e));
                     } else if (n.endsWith(".jar") || n.equals("fabric.mod.json") || n.equals("META-INF/jarjar/metadata.json")) {
-                        try (InputStream in = zf.getInputStream(e)) {
-                            jars.put(n, in.readAllBytes());
-                        }
+                        jars.put(n, JarEntries.readSizedEntry(zf, e));
                     }
                 }
             }

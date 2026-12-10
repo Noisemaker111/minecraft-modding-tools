@@ -191,10 +191,15 @@ final class JarEntries {
         return s;
     }
 
-    private static boolean utfDescriptorsMatch(byte[] b, int[] utfOff, int[] utfLen, int cpCount, boolean skipJava, java.util.function.Predicate<String> match) {
+    @FunctionalInterface
+    private interface SliceMatcher {
+        boolean test(byte[] b, int off, int len);
+    }
+
+    private static boolean utfDescriptorsMatch(byte[] b, int[] utfOff, int[] utfLen, int cpCount, boolean skipJava, int minLen, int maxLen, SliceMatcher match) {
         for (int i = 1; i < cpCount; i++) {
             int len = utfLen[i];
-            if (len < 4) {
+            if (len < Math.max(4, minLen + 2)) {
                 continue;
             }
             int off = utfOff[i];
@@ -219,11 +224,8 @@ final class JarEntries {
                     }
                     if (q < lim && (b[q] == ';' || b[q] == '<') && q > start && (hasSlash || p == off || b[p - 1] == '(' || b[p - 1] == ')' || b[p - 1] == ';' || b[p - 1] == '[')) {
                         int clen = q - start;
-                        if (!isSkippableStdPrefix(b, start, clen, skipJava)) {
-                            String candidate = new String(b, start, clen, StandardCharsets.ISO_8859_1);
-                            if (match.test(candidate)) {
-                                return true;
-                            }
+                        if (clen >= minLen && clen <= maxLen && !isSkippableStdPrefix(b, start, clen, skipJava) && match.test(b, start, clen)) {
+                            return true;
                         }
                         p = q;
                     }
@@ -272,7 +274,182 @@ final class JarEntries {
                 return true;
             }
         }
-        return utfDescriptorsMatch(b, utfOff, utfLen, cpCount, skipJava, match);
+        return utfDescriptorsMatch(b, utfOff, utfLen, cpCount, skipJava, 1, Integer.MAX_VALUE,
+            (arr, off, len) -> match.test(new String(arr, off, len, StandardCharsets.ISO_8859_1)));
+    }
+
+    /**
+     * Zero-allocation open-addressed hash set of UTF-8 byte slices for fast constant-pool and raw-JSON lookups
+     * without allocating temporary Strings on non-matching descriptors or ids.
+     */
+    static final class ByteNameSet {
+        static final ByteNameSet EMPTY = new ByteNameSet(List.of());
+
+        final byte[][] table;
+        final int mask;
+        final int minLen;
+        final int maxLen;
+        final boolean hasJava;
+        final boolean empty;
+
+        ByteNameSet(Collection<String> names) {
+            if (names == null || names.isEmpty()) {
+                this.table = null;
+                this.mask = 0;
+                this.minLen = Integer.MAX_VALUE;
+                this.maxLen = 0;
+                this.hasJava = false;
+                this.empty = true;
+                return;
+            }
+            int cap = 16;
+            int need = names.size() * 2 + 1;
+            while (cap < need) {
+                cap <<= 1;
+            }
+            byte[][] tbl = new byte[cap][];
+            int m = cap - 1;
+            int lo = Integer.MAX_VALUE;
+            int hi = 0;
+            boolean java = false;
+            for (String s : names) {
+                if (s == null || s.isEmpty()) {
+                    continue;
+                }
+                if (!java && (s.startsWith("java/") || s.startsWith("javax/"))) {
+                    java = true;
+                }
+                byte[] k = s.getBytes(StandardCharsets.UTF_8);
+                int len = k.length;
+                if (len < lo) {
+                    lo = len;
+                }
+                if (len > hi) {
+                    hi = len;
+                }
+                int slot = hashBytes(k, 0, len) & m;
+                while (tbl[slot] != null) {
+                    if (tbl[slot].length == len && Arrays.equals(tbl[slot], k)) {
+                        break;
+                    }
+                    slot = (slot + 1) & m;
+                }
+                tbl[slot] = k;
+            }
+            this.table = tbl;
+            this.mask = m;
+            this.minLen = lo;
+            this.maxLen = hi;
+            this.hasJava = java;
+            this.empty = hi == 0;
+        }
+
+        private static int hashBytes(byte[] b, int off, int len) {
+            int h = 0x811c9dc5;
+            int lim = off + len;
+            for (int i = off; i < lim; i++) {
+                h ^= (b[i] & 0xFF);
+                h *= 0x01000193;
+            }
+            h ^= (h >>> 16);
+            return h;
+        }
+
+        boolean contains(byte[] b, int off, int len) {
+            if (empty || len < minLen || len > maxLen) {
+                return false;
+            }
+            int slot = hashBytes(b, off, len) & mask;
+            for (;;) {
+                byte[] k = table[slot];
+                if (k == null) {
+                    return false;
+                }
+                if (k.length == len && Arrays.equals(b, off, off + len, k, 0, len)) {
+                    return true;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        /** True if any CONSTANT_Utf8 entry in class file b equals a key in this set (single CP scan, zero String alloc). */
+        boolean containsAnyUtf8(byte[] b) {
+            if (empty) {
+                return false;
+            }
+            ConstantPool cp = parseConstantPool(b, false);
+            if (cp == null) {
+                return true;
+            }
+            int[] utfOff = cp.utfOff;
+            int[] utfLen = cp.utfLen;
+            int n = cp.cpCount;
+            for (int i = 1; i < n; i++) {
+                int len = utfLen[i];
+                if (len >= minLen && len <= maxLen && contains(b, utfOff[i], len)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /** Zero-allocation constant-pool type scan against one or two ByteNameSets. */
+    static boolean referencesAny(byte[] b, ByteNameSet first, ByteNameSet second) {
+        if ((first == null || first.empty) && (second == null || second.empty)) {
+            return false;
+        }
+        ConstantPool cp = parseConstantPool(b, true);
+        if (cp == null) {
+            return true;
+        }
+        boolean skipJava = (first == null || !first.hasJava) && (second == null || !second.hasJava);
+        int[] utfOff = cp.utfOff, utfLen = cp.utfLen, clsRef = cp.clsRef;
+        int cpCount = cp.cpCount, clsCount = cp.clsCount;
+        for (int k = 0; k < clsCount; k++) {
+            int idx = clsRef[k];
+            if (idx <= 0 || idx >= cpCount || utfOff[idx] == 0) {
+                continue;
+            }
+            int off = utfOff[idx];
+            int len = utfLen[idx];
+            if (len > 0 && b[off] == '[') {
+                int p = off + 1;
+                int lim = off + len;
+                while (p < lim && b[p] == '[') {
+                    p++;
+                }
+                if (p + 2 < lim && b[p] == 'L' && b[lim - 1] == ';') {
+                    off = p + 1;
+                    len = lim - 1 - off;
+                } else {
+                    continue;
+                }
+            }
+            if (isSkippableStdPrefix(b, off, len, skipJava)) {
+                continue;
+            }
+            if ((first != null && first.contains(b, off, len)) || (second != null && second.contains(b, off, len))) {
+                return true;
+            }
+        }
+        int minLen = Math.min(first == null ? Integer.MAX_VALUE : first.minLen, second == null ? Integer.MAX_VALUE : second.minLen);
+        int maxLen = Math.max(first == null ? 0 : first.maxLen, second == null ? 0 : second.maxLen);
+        return utfDescriptorsMatch(b, utfOff, utfLen, cpCount, skipJava, minLen, maxLen,
+            (arr, off, len) -> (first != null && first.contains(arr, off, len)) || (second != null && second.contains(arr, off, len)));
+    }
+
+    /** Reads a ZipFile entry into an exact-sized byte[] when its uncompressed size is known, avoiding readAllBytes() buffer copies. */
+    static byte[] readSizedEntry(ZipFile zf, ZipEntry e) throws IOException {
+        long sz = e.getSize();
+        try (InputStream in = zf.getInputStream(e)) {
+            if (sz >= 0 && sz <= Integer.MAX_VALUE) {
+                byte[] buf = new byte[(int) sz];
+                int got = in.readNBytes(buf, 0, (int) sz);
+                return got == buf.length ? buf : Arrays.copyOf(buf, got);
+            }
+            return in.readAllBytes();
+        }
     }
 
     /** Methods (class.name+desc) a class declares twice, which the JVM refuses to load it for (ClassFormatError). */
@@ -539,7 +716,12 @@ final class JarEntries {
     }
 
     static void redigest(Map<String, byte[]> files, Map<String, byte[]> was, Map<String, byte[]> after) {
+        redigest(files, was, after, null);
+    }
+
+    static void redigest(Map<String, byte[]> files, Map<String, byte[]> was, Map<String, byte[]> after, java.util.concurrent.ForkJoinPool pool) {
         Map<String, String> moved = new HashMap<>();
+        boolean[] firstHex = new boolean[256];
         for (var e : after.entrySet()) {
             byte[] before = was.get(e.getKey());
             if (before == null || Arrays.equals(before, e.getValue())) {
@@ -548,7 +730,12 @@ final class JarEntries {
             for (String algorithm : List.of("MD5", "SHA-1", "SHA-256")) {
                 try {
                     var digest = java.security.MessageDigest.getInstance(algorithm);
-                    moved.put(HexFormat.of().formatHex(digest.digest(before)), HexFormat.of().formatHex(digest.digest(e.getValue())));
+                    String fromHex = HexFormat.of().formatHex(digest.digest(before));
+                    String toHex = HexFormat.of().formatHex(digest.digest(e.getValue()));
+                    moved.put(fromHex, toHex);
+                    char c0 = fromHex.charAt(0);
+                    firstHex[c0] = true;
+                    firstHex[Character.toUpperCase(c0)] = true;
                 } catch (java.security.NoSuchAlgorithmException missing) {
                     throw new IllegalStateException(missing);
                 }
@@ -557,53 +744,77 @@ final class JarEntries {
         if (moved.isEmpty()) {
             return;
         }
+        List<Map.Entry<String, byte[]>> targets = new ArrayList<>();
         for (var e : files.entrySet()) {
             String n = e.getKey();
             byte[] raw = e.getValue();
-            if (n.endsWith(".class") || n.endsWith(".jar") || raw.length < 32 || raw.length > 1 << 20) {
-                continue;
-            }
-            // Step-by-32 hex scan: every run of >=32 hex chars covers minStart+31, skipping non-hex regions 32 bytes at a time.
-            StringBuilder out = null;
-            String text = null;
-            int from = 0;
-            int minStart = 0;
-            int end = raw.length;
-            while (minStart + 31 < end) {
-                int probe = minStart + 31;
-                if (!HEX_BYTE[raw[probe] & 0xFF]) {
-                    minStart = probe + 1;
-                    continue;
-                }
-                int start = probe;
-                while (start > minStart && HEX_BYTE[raw[start - 1] & 0xFF]) {
-                    start--;
-                }
-                int i = probe + 1;
-                while (i < end && HEX_BYTE[raw[i] & 0xFF]) {
-                    i++;
-                }
-                int length = i - start;
-                if ((length == 32 || length == 40 || length == 56 || length == 64)
-                    && (start == 0 || !word((char) (raw[start - 1] & 0xFF)))
-                    && (i == end || !word((char) (raw[i] & 0xFF)))) {
-                    String found = new String(raw, start, length, StandardCharsets.ISO_8859_1);
-                    String now = moved.get(found.toLowerCase(Locale.ROOT));
-                    if (now != null) {
-                        if (text == null) {
-                            text = new String(raw, StandardCharsets.ISO_8859_1);
-                            out = new StringBuilder(raw.length);
-                        }
-                        out.append(text, from, start).append(found.equals(found.toUpperCase(Locale.ROOT)) ? now.toUpperCase(Locale.ROOT) : now);
-                        from = i;
-                    }
-                }
-                minStart = i + 1;
-            }
-            if (out != null) {
-                e.setValue(out.append(text, from, text.length()).toString().getBytes(StandardCharsets.ISO_8859_1));
+            if (!n.endsWith(".class") && !n.endsWith(".jar") && raw.length >= 32 && raw.length <= 1 << 20) {
+                targets.add(e);
             }
         }
+        int n = targets.size();
+        if (pool != null && n >= 128) {
+            byte[][] updated = new byte[n][];
+            runChunks(pool, n, 64, (lo, hi) -> {
+                for (int idx = lo; idx < hi; idx++) {
+                    updated[idx] = redigestOne(targets.get(idx).getValue(), moved, firstHex);
+                }
+            });
+            for (int idx = 0; idx < n; idx++) {
+                if (updated[idx] != null) {
+                    targets.get(idx).setValue(updated[idx]);
+                }
+            }
+        } else {
+            for (int idx = 0; idx < n; idx++) {
+                byte[] rep = redigestOne(targets.get(idx).getValue(), moved, firstHex);
+                if (rep != null) {
+                    targets.get(idx).setValue(rep);
+                }
+            }
+        }
+    }
+
+    private static byte[] redigestOne(byte[] raw, Map<String, String> moved, boolean[] firstHex) {
+        // Step-by-32 hex scan: every run of >=32 hex chars covers minStart+31, skipping non-hex regions 32 bytes at a time.
+        StringBuilder out = null;
+        String text = null;
+        int from = 0;
+        int minStart = 0;
+        int end = raw.length;
+        while (minStart + 31 < end) {
+            int probe = minStart + 31;
+            if (!HEX_BYTE[raw[probe] & 0xFF]) {
+                minStart = probe + 1;
+                continue;
+            }
+            int start = probe;
+            while (start > minStart && HEX_BYTE[raw[start - 1] & 0xFF]) {
+                start--;
+            }
+            int i = probe + 1;
+            while (i < end && HEX_BYTE[raw[i] & 0xFF]) {
+                i++;
+            }
+            int length = i - start;
+            if ((length == 32 || length == 40 || length == 64)
+                && firstHex[raw[start] & 0xFF]
+                && (start == 0 || !word((char) (raw[start - 1] & 0xFF)))
+                && (i == end || !word((char) (raw[i] & 0xFF)))) {
+                String found = new String(raw, start, length, StandardCharsets.ISO_8859_1);
+                String now = moved.get(found.toLowerCase(Locale.ROOT));
+                if (now != null) {
+                    if (text == null) {
+                        text = new String(raw, StandardCharsets.ISO_8859_1);
+                        out = new StringBuilder(raw.length);
+                    }
+                    out.append(text, from, start).append(found.equals(found.toUpperCase(Locale.ROOT)) ? now.toUpperCase(Locale.ROOT) : now);
+                    from = i;
+                }
+            }
+            minStart = i + 1;
+        }
+        return out == null ? null : out.append(text, from, text.length()).toString().getBytes(StandardCharsets.ISO_8859_1);
     }
 
     /** The nested jars a loader reads from its metadata, and META-INF/jarjar/, where NeoForge's loader looks. */
@@ -757,11 +968,15 @@ final class JarEntries {
 
         /** Streams the exact ported jar bytes directly into SHA-256 (zero heap buffer allocation for --report-only). */
         String sha256Hex(int level, long[] byteCount) throws IOException {
+            return sha256Hex(level, byteCount, null);
+        }
+
+        String sha256Hex(int level, long[] byteCount, java.util.concurrent.ForkJoinPool pool) throws IOException {
             try {
                 MessageDigest md = MessageDigest.getInstance("SHA-256");
                 CountingOutputStream counter = new CountingOutputStream(OutputStream.nullOutputStream());
                 try (DigestOutputStream digest = new DigestOutputStream(counter, md)) {
-                    zipTo(digest, level);
+                    zipTo(digest, level, pool);
                 }
                 if (byteCount != null && byteCount.length > 0) {
                     byteCount[0] = counter.count;
@@ -774,6 +989,10 @@ final class JarEntries {
 
         /** Writes the ported jar to dest while computing its exact SHA-256 in a single streaming pass. */
         String writeAndSha256Hex(Path dest, int level, long[] byteCount) throws IOException {
+            return writeAndSha256Hex(dest, level, byteCount, null);
+        }
+
+        String writeAndSha256Hex(Path dest, int level, long[] byteCount, java.util.concurrent.ForkJoinPool pool) throws IOException {
             try {
                 MessageDigest md = MessageDigest.getInstance("SHA-256");
                 try (
@@ -781,7 +1000,7 @@ final class JarEntries {
                     CountingOutputStream counter = new CountingOutputStream(fileOut);
                     DigestOutputStream digest = new DigestOutputStream(counter, md)
                 ) {
-                    zipTo(digest, level);
+                    zipTo(digest, level, pool);
                     digest.flush();
                     if (byteCount != null && byteCount.length > 0) {
                         byteCount[0] = counter.count;
@@ -799,6 +1018,10 @@ final class JarEntries {
          * compressed bytes straight from passive.sourceFile without inflating or deflating.
          */
         void zipTo(OutputStream out, int level) throws IOException {
+            zipTo(out, level, null);
+        }
+
+        void zipTo(OutputStream out, int level, java.util.concurrent.ForkJoinPool pool) throws IOException {
             List<String> emitOrder = orderedEntries();
             // Estimate worst-case entry count (files + folders); fall back to ZipOutputStream if near ZIP32 65535 limit.
             if (emitOrder.size() >= 60000) {
@@ -806,6 +1029,52 @@ final class JarEntries {
                 return;
             }
             int deflateLevel = level == Deflater.DEFAULT_COMPRESSION ? Deflater.BEST_SPEED : level;
+            // Pre-deflate active compressible entries in parallel when pool is active to remove serial ZIP write tail on mega-jars.
+            Map<String, PreDeflated> pre = null;
+            if (pool != null && level != Deflater.NO_COMPRESSION && files.size() >= 128) {
+                List<String> toDeflate = new ArrayList<>();
+                for (String key : emitOrder) {
+                    byte[] active = files.get(key);
+                    if (active != null && active.length > 0 && !isAlreadyCompressed(key)) {
+                        toDeflate.add(key);
+                    }
+                }
+                if (toDeflate.size() >= 128) {
+                    int m = toDeflate.size();
+                    PreDeflated[] done = new PreDeflated[m];
+                    runChunks(pool, m, 64, (lo, hi) -> {
+                        Deflater def = new Deflater(deflateLevel, true);
+                        CRC32 crc = new CRC32();
+                        byte[] scratch = new byte[16384];
+                        ExposeBaos baos = new ExposeBaos(16384);
+                        try {
+                            for (int i = lo; i < hi; i++) {
+                                byte[] data = files.get(toDeflate.get(i));
+                                crc.reset();
+                                crc.update(data);
+                                long crcVal = crc.getValue();
+                                def.reset();
+                                def.setInput(data);
+                                def.finish();
+                                baos.reset();
+                                while (!def.finished()) {
+                                    int n = def.deflate(scratch);
+                                    if (n > 0) {
+                                        baos.write(scratch, 0, n);
+                                    }
+                                }
+                                done[i] = new PreDeflated(crcVal, baos.toByteArray());
+                            }
+                        } finally {
+                            def.end();
+                        }
+                    });
+                    pre = new HashMap<>(m * 2);
+                    for (int i = 0; i < m; i++) {
+                        pre.put(toDeflate.get(i), done[i]);
+                    }
+                }
+            }
             FastZipWriter writer = new FastZipWriter(out, deflateLevel);
             FileChannel rawChannel = passive != null && !passive.entries().isEmpty()
                 ? FileChannel.open(passive.sourceFile(), StandardOpenOption.READ)
@@ -819,8 +1088,13 @@ final class JarEntries {
                     byte[] active = files.get(key);
                     if (active != null) {
                         long t = times.getOrDefault(key, 0L);
-                        boolean store = level == Deflater.NO_COMPRESSION || isAlreadyCompressed(key);
-                        writer.writeEntry(key, active, t, store);
+                        PreDeflated pd = pre == null ? null : pre.get(key);
+                        if (pd != null) {
+                            writer.writePreDeflated(key, active.length, pd.crc(), pd.comp(), t);
+                        } else {
+                            boolean store = level == Deflater.NO_COMPRESSION || isAlreadyCompressed(key);
+                            writer.writeEntry(key, active, t, store);
+                        }
                     } else if (passive != null) {
                         RawEntry raw = passive.entries().get(key);
                         if (raw != null) {
@@ -1105,6 +1379,18 @@ final class JarEntries {
         }
     }
 
+    private record PreDeflated(long crc, byte[] comp) {}
+
+    private static final class ExposeBaos extends ByteArrayOutputStream {
+        ExposeBaos(int size) {
+            super(size);
+        }
+
+        byte[] rawBuf() {
+            return buf;
+        }
+    }
+
     /**
      * Minimal, deterministic ZIP32 writer supporting raw compressed pass-through for passive entries and reusable
      * Deflater + CRC32 for active entries. Every entry clears bit-3 data descriptor so local headers carry exact sizes.
@@ -1113,10 +1399,10 @@ final class JarEntries {
         private final OutputStream out;
         private final Deflater deflater;
         private final CRC32 crc = new CRC32();
-        private final ByteArrayOutputStream cd = new ByteArrayOutputStream(8192);
+        private final ExposeBaos cd = new ExposeBaos(8192);
         private final byte[] hdr = new byte[46];
         private final byte[] defOut = new byte[16384];
-        private final ByteArrayOutputStream defBuf = new ByteArrayOutputStream(16384);
+        private final ExposeBaos defBuf = new ExposeBaos(16384);
         private long offset;
         private int count;
 
@@ -1128,6 +1414,11 @@ final class JarEntries {
         void writeDir(String name, long time) throws IOException {
             int dos = javaToDosTimeDate(time);
             writeRawBytes(name.getBytes(StandardCharsets.UTF_8), 0, dos & 0xFFFF, (dos >>> 16) & 0xFFFF, 0L, 0, 0, null, 0, 0);
+        }
+
+        void writePreDeflated(String name, int uncompLen, long crcVal, byte[] comp, long time) throws IOException {
+            int dos = javaToDosTimeDate(time);
+            writeRawBytes(name.getBytes(StandardCharsets.UTF_8), 8, dos & 0xFFFF, (dos >>> 16) & 0xFFFF, crcVal, comp.length, uncompLen, comp, 0, comp.length);
         }
 
         void writeEntry(String name, byte[] data, long time, boolean store) throws IOException {
@@ -1152,8 +1443,7 @@ final class JarEntries {
                     defBuf.write(defOut, 0, n);
                 }
             }
-            byte[] comp = defBuf.toByteArray();
-            writeRawBytes(nameBytes, 8, dosTime, dosDate, crcVal, comp.length, data.length, comp, 0, comp.length);
+            writeRawBytes(nameBytes, 8, dosTime, dosDate, crcVal, defBuf.size(), data.length, defBuf.rawBuf(), 0, defBuf.size());
         }
 
         void writeRaw(RawEntry raw, FileChannel ch, ByteBuffer lfh, byte[] copyBuf) throws IOException {

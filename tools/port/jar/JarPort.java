@@ -175,7 +175,7 @@ public final class JarPort {
         final Set<String> modAnnotated; // classes annotated @Mod (recorded during read() to avoid EveryStart rescan)
         final Set<String> semanticallyUnchanged = new HashSet<>(); // entry keys where rewrite() made zero semantic edits
         boolean modAnnotatedReady;
-        boolean touchJava; // true if rewriteRelevant() or mod.touchable contains any java/ or javax/ class
+        JarEntries.ByteNameSet touchableBytes = JarEntries.ByteNameSet.EMPTY;
         List<String> droppedBridges; // class names whose via-bridges failed in rewriteOrReport on a parallel view
         int lowered; // the Java this jar's classes were lowered to (lowerJava), 0 when the new release's Java runs them as they came
 
@@ -218,6 +218,7 @@ public final class JarPort {
             this.maxLocals = base.maxLocals;
             this.maxLocalsLoaded = base.maxLocalsLoaded;
             this.touchable = base.touchable;
+            this.touchableBytes = base.touchableBytes;
             this.mixinTargets = base.mixinTargets;
             this.accessors = base.accessors;
             this.shadowFields = base.shadowFields;
@@ -451,15 +452,20 @@ public final class JarPort {
         this.loaderNames.out = template.loaderNames.out;
         this.loaderNames.handBackMissing = template.loaderNames.handBackMissing;
         this.cachedHierarchyChanged = template.cachedHierarchyChanged;
+        this.cachedHierarchyChangedBytes = template.cachedHierarchyChangedBytes;
         this.cachedRuleOwners = template.cachedRuleOwners;
         this.cachedRewriteRelevant = template.cachedRewriteRelevant;
-        this.cachedBeforeMarks = template.cachedBeforeMarks;
+        this.cachedRewriteRelevantBytes = template.cachedRewriteRelevantBytes;
+        this.cachedBeforeNameSet = template.cachedBeforeNameSet;
         this.cachedGoneInA = template.cachedGoneInA;
         this.cachedUnmakeableInA = template.cachedUnmakeableInA;
         this.cachedChangedInterfaces = template.cachedChangedInterfaces;
+        this.cachedChangedInterfacesBytes = template.cachedChangedInterfacesBytes;
         this.cachedOwnSubclassesA = template.cachedOwnSubclassesA;
         this.cachedUniqueSuppliersB = template.cachedUniqueSuppliersB;
         this.cachedChainIndex = template.cachedChainIndex;
+        this.cachedVerifierResolverA = template.cachedVerifierResolverA;
+        this.cachedVerifierResolverB = template.cachedVerifierResolverB;
         this.descCache = template.descCache;
         this.oldDescCache = template.oldDescCache;
         this.overrides.suppliers = template.overrides.suppliers;
@@ -474,15 +480,38 @@ public final class JarPort {
     java.util.concurrent.ForkJoinPool pool; // shared step work-stealing pool for mega-jar intra-jar parallelism
 
     private volatile Set<String> cachedHierarchyChanged;
+    private volatile JarEntries.ByteNameSet cachedHierarchyChangedBytes;
     private volatile Set<String> cachedRuleOwners;
     private volatile Set<String> cachedRewriteRelevant;
-    private volatile List<JarEntries.Needle> cachedBeforeMarks;
+    private volatile JarEntries.ByteNameSet cachedRewriteRelevantBytes;
+    private volatile JarEntries.ByteNameSet cachedBeforeNameSet;
     private volatile Set<String> cachedGoneInA;
     private volatile Set<String> cachedUnmakeableInA;
     private volatile Set<String> cachedChangedInterfaces;
+    private volatile JarEntries.ByteNameSet cachedChangedInterfacesBytes;
     private volatile Map<String, List<String>> cachedOwnSubclassesA;
     private volatile Map<String, String[]> cachedUniqueSuppliersB;
     private volatile PortChains.Index cachedChainIndex;
+    private volatile java.lang.classfile.ClassHierarchyResolver cachedVerifierResolverA;
+    private volatile java.lang.classfile.ClassHierarchyResolver cachedVerifierResolverB;
+
+    java.lang.classfile.ClassHierarchyResolver releaseVerifierResolverA() {
+        java.lang.classfile.ClassHierarchyResolver r = cachedVerifierResolverA;
+        if (r == null) {
+            r = Exposure.releaseResolver(a);
+            cachedVerifierResolverA = r;
+        }
+        return r;
+    }
+
+    java.lang.classfile.ClassHierarchyResolver releaseVerifierResolverB() {
+        java.lang.classfile.ClassHierarchyResolver r = cachedVerifierResolverB;
+        if (r == null) {
+            r = Exposure.releaseResolver(b);
+            cachedVerifierResolverB = r;
+        }
+        return r;
+    }
     private static final String[] AMBIGUOUS_SUPPLIER = new String[0];
     Map<String, String> descCache = new java.util.concurrent.ConcurrentHashMap<>();
     Map<String, String> oldDescCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -613,13 +642,14 @@ public final class JarPort {
         return built;
     }
 
-    List<JarEntries.Needle> beforeMarks() {
-        if (cachedBeforeMarks != null) {
-            return cachedBeforeMarks;
+    JarEntries.ByteNameSet beforeNameSet() {
+        JarEntries.ByteNameSet bs = cachedBeforeNameSet;
+        if (bs != null) {
+            return bs;
         }
         if (standIn.befores.isEmpty()) {
-            cachedBeforeMarks = List.of();
-            return cachedBeforeMarks;
+            cachedBeforeNameSet = JarEntries.ByteNameSet.EMPTY;
+            return JarEntries.ByteNameSet.EMPTY;
         }
         Set<String> names = new HashSet<>();
         for (List<StandinClasses.Before> list : standIn.befores.values()) {
@@ -627,21 +657,36 @@ public final class JarPort {
                 names.add(b.name());
             }
         }
-        List<JarEntries.Needle> marks = new ArrayList<>(names.size());
-        for (String n : names) {
-            marks.add(new JarEntries.Needle(n));
-        }
-        cachedBeforeMarks = marks;
-        return marks;
+        bs = new JarEntries.ByteNameSet(names);
+        cachedBeforeNameSet = bs;
+        return bs;
     }
 
-    private static boolean containsAnyBytes(byte[] bytes, List<JarEntries.Needle> marks) {
-        for (JarEntries.Needle m : marks) {
-            if (m.indexIn(bytes) >= 0) {
-                return true;
-            }
+    JarEntries.ByteNameSet rewriteRelevantBytes() {
+        JarEntries.ByteNameSet bs = cachedRewriteRelevantBytes;
+        if (bs == null) {
+            bs = new JarEntries.ByteNameSet(rewriteRelevant());
+            cachedRewriteRelevantBytes = bs;
         }
-        return false;
+        return bs;
+    }
+
+    JarEntries.ByteNameSet hierarchyChangedBytes() {
+        JarEntries.ByteNameSet bs = cachedHierarchyChangedBytes;
+        if (bs == null) {
+            bs = new JarEntries.ByteNameSet(hierarchyChanged());
+            cachedHierarchyChangedBytes = bs;
+        }
+        return bs;
+    }
+
+    JarEntries.ByteNameSet changedInterfacesBytes() {
+        JarEntries.ByteNameSet bs = cachedChangedInterfacesBytes;
+        if (bs == null) {
+            bs = new JarEntries.ByteNameSet(changedInterfaces());
+            cachedChangedInterfacesBytes = bs;
+        }
+        return bs;
     }
 
     private static boolean isExtensibleThirdPartyLib(GameDiff.Cls c) {
@@ -1210,7 +1255,21 @@ public final class JarPort {
      * caller adds the mods whose last port carried it. Returns {closure, typesChanged, affected: jar file names}.
      */
     static Map<String, Object> affected(String from, String to, String map, String loader, String book, List<String> changed, List<Path> jars) throws Exception {
-        return affected(Exposure.snap(from, loader, false), Exposure.snap(to, loader, false), map, loader, book, changed, jars);
+        var nowFut = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return Exposure.snap(to, loader, false);
+            } catch (Exception e) {
+                throw new java.util.concurrent.CompletionException(e);
+            }
+        });
+        GameDiff.Snap was = Exposure.snap(from, loader, false);
+        GameDiff.Snap now;
+        try {
+            now = nowFut.join();
+        } catch (java.util.concurrent.CompletionException e) {
+            throw e.getCause() instanceof Exception ex ? ex : e;
+        }
+        return affected(was, now, map, loader, book, changed, jars);
     }
 
     /** affected, on the releases was (from) and now (to) as read. */
@@ -1220,9 +1279,6 @@ public final class JarPort {
         JarPort port = new JarPort(was, now, Path.of(map));
         if (loader != null) {
             port.loader = loader;
-        }
-        if ("fabric".equals(loader)) {
-            port.modMetadata.platform(Exposure.FabricApi.of(from), Exposure.FabricApi.of(to));
         }
         port.fixes(Path.of(book));
         Stages.say("--affected: releases read, stand-ins compiled");
@@ -1254,11 +1310,27 @@ public final class JarPort {
             typesChanged |= !port.standIn.standins.containsKey(StandinClasses.STANDIN + c) || !now.classes.containsKey(outer);
         }
         // Every old class that is or extends one of them (superclasses and interfaces, in the old release).
+        // When every class in closure is one of was's own (game/loader), no library class can extend them, so skip reading 27k library classes.
         Set<String> named = new HashSet<>(closure);
         Map<String, Boolean> reaches = new HashMap<>();
-        for (String c : was.classes.keySet()) {
-            if (reaches(was, c, closure, reaches, new HashSet<>())) {
-                named.add(c);
+        boolean allOwn = !closure.isEmpty();
+        for (String c : closure) {
+            if (!was.classes.own(c)) {
+                allOwn = false;
+                break;
+            }
+        }
+        if (allOwn) {
+            for (GameDiff.Cls cls : was.classes.own()) {
+                if (reaches(was, cls.name, closure, reaches, new HashSet<>())) {
+                    named.add(cls.name);
+                }
+            }
+        } else {
+            for (String c : was.classes.keySet()) {
+                if (reaches(was, c, closure, reaches, new HashSet<>())) {
+                    named.add(c);
+                }
             }
         }
         Stages.say("--affected: " + closure.size() + " stand-ins reached, " + named.size() + " old classes named; reading the jars ...");
@@ -1273,7 +1345,7 @@ public final class JarPort {
             roots.add(root);
             roots.add(root.replace('/', '.'));
         }
-        List<byte[]> marks = roots.stream().map(r -> r.getBytes(StandardCharsets.ISO_8859_1)).toList();
+        List<JarEntries.Needle> marks = roots.stream().map(JarEntries.Needle::new).toList();
         List<String> hit = java.util.Collections.synchronizedList(new ArrayList<>());
         jars.parallelStream().forEach(jar -> {
             try {
@@ -1319,18 +1391,12 @@ public final class JarPort {
         return r;
     }
 
-    static final byte[] STANDIN_MARK = StandinClasses.STANDIN.getBytes(StandardCharsets.ISO_8859_1);
+    static final JarEntries.Needle STANDIN_NEEDLE = new JarEntries.Needle(StandinClasses.STANDIN);
 
-    /**
-     * Whether a jar, its nested jars included, names any class of named in any file (class constants, descriptors, mixin
-     * configs and targets, access transformers, service lists ...), internal (a/b/C) or dotted (a.b.C, a.b.C.member), a
-     * class's outer class standing for it; or carries an earlier port's stand-ins; or (obfuscated: a Fabric release before
-     * 26.1) nests a jar still in intermediary names, which no name of named matches. marks: the package roots of named, in
-     * both spellings; a name is read only where one of them starts.
-     */
-    /** Path-based variant of names() using ZipFile central directory to skip passive binary/asset entries. */
-    static boolean names(Path jar, String name, Set<String> named, List<byte[]> marks, boolean obfuscated) throws IOException {
-        Map<String, byte[]> entries = new LinkedHashMap<>();
+    /** Streaming Path-based variant of names() using ZipFile central directory to skip passive assets and short-circuit on first hit. */
+    static boolean names(Path jar, String name, Set<String> named, List<JarEntries.Needle> marks, boolean obfuscated) throws IOException {
+        List<String> nestedNames = null;
+        List<byte[]> nestedJars = null;
         try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(jar.toFile())) {
             java.util.Enumeration<? extends java.util.zip.ZipEntry> en = zf.entries();
             while (en.hasMoreElements()) {
@@ -1342,19 +1408,57 @@ public final class JarPort {
                 if (JarEntries.isPassive(n)) {
                     continue;
                 }
-                try (InputStream in = zf.getInputStream(e)) {
-                    entries.put(n, in.readAllBytes());
+                byte[] data = JarEntries.readSizedEntry(zf, e);
+                if (n.endsWith(".jar")) {
+                    if (nestedJars == null) {
+                        nestedNames = new ArrayList<>();
+                        nestedJars = new ArrayList<>();
+                    }
+                    nestedNames.add(n);
+                    nestedJars.add(data);
+                    continue;
+                }
+                if (obfuscated && n.endsWith(".class") && LoaderNames.INTERMEDIARY_NEEDLE.indexIn(data) >= 0) {
+                    return true;
+                }
+                if (dataMatchesAffected(data, named, marks)) {
+                    return true;
                 }
             }
         }
-        return namesIn(entries, name, named, marks, obfuscated);
+        if (nestedJars != null) {
+            for (int i = 0; i < nestedJars.size(); i++) {
+                if (names(nestedJars.get(i), name + "!" + nestedNames.get(i), named, marks, obfuscated)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
-    static boolean names(byte[] jar, String name, Set<String> named, List<byte[]> marks, boolean obfuscated) throws IOException {
+    static boolean names(byte[] jar, String name, Set<String> named, List<JarEntries.Needle> marks, boolean obfuscated) throws IOException {
         return namesIn(JarEntries.entries(jar, name, new HashMap<>()), name, named, marks, obfuscated);
     }
 
-    private static boolean namesIn(Map<String, byte[]> entries, String name, Set<String> named, List<byte[]> marks, boolean obfuscated) throws IOException {
+    private static boolean dataMatchesAffected(byte[] data, Set<String> named, List<JarEntries.Needle> marks) {
+        if (STANDIN_NEEDLE.indexIn(data) >= 0) {
+            return true;
+        }
+        for (JarEntries.Needle mark : marks) {
+            for (int at = mark.indexIn(data, 0); at >= 0; at = mark.indexIn(data, at + 1)) {
+                int end = at;
+                while (end < data.length && nameByte(data[end])) {
+                    end++;
+                }
+                if (named(new String(data, at, end - at, StandardCharsets.ISO_8859_1).replace('.', '/'), named)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean namesIn(Map<String, byte[]> entries, String name, Set<String> named, List<JarEntries.Needle> marks, boolean obfuscated) throws IOException {
         if (obfuscated && LoaderNames.intermediary(entries)) {
             return true;
         }
@@ -1366,19 +1470,8 @@ public final class JarPort {
                 }
                 continue;
             }
-            if (JarEntries.indexOf(data, STANDIN_MARK) >= 0) {
+            if (dataMatchesAffected(data, named, marks)) {
                 return true;
-            }
-            for (byte[] mark : marks) {
-                for (int at = JarEntries.indexOf(data, mark, 0); at >= 0; at = JarEntries.indexOf(data, mark, at + 1)) {
-                    int end = at;
-                    while (end < data.length && nameByte(data[end])) {
-                        end++;
-                    }
-                    if (named(new String(data, at, end - at, StandardCharsets.ISO_8859_1).replace('.', '/'), named)) {
-                        return true;
-                    }
-                }
             }
         }
         return false;
@@ -1708,38 +1801,78 @@ public final class JarPort {
         template.dataOrigin = dataOrigin;
         template.portTo = portTo;
         template.decided = state.decided;
-        if ("fabric".equals(loader)) {
-            template.modMetadata.platform(Exposure.FabricApi.of(from), Exposure.FabricApi.of(to));
-        }
+        java.util.concurrent.ForkJoinPool pool = intraWorkers > 1 ? new java.util.concurrent.ForkJoinPool(intraWorkers) : null;
+        template.pool = pool;
+        // Run independent startup I/O (Fabric API metadata, DataIds registry reports, stand-in compilation) in parallel.
+        java.util.concurrent.CompletableFuture<Void> platformFut = "fabric".equals(loader)
+            ? java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    template.modMetadata.platform(Exposure.FabricApi.of(from), Exposure.FabricApi.of(to));
+                } catch (Exception e) {
+                    throw new java.util.concurrent.CompletionException(e);
+                }
+            })
+            : java.util.concurrent.CompletableFuture.completedFuture(null);
+        java.util.concurrent.CompletableFuture<DataIds.Step> dataFut = template.origin != null
+            ? java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                String written = template.dataOrigin != null ? template.dataOrigin : template.origin;
+                return DataIds.Step.of(written, template.a.version, template.b.version, !template.between);
+            })
+            : java.util.concurrent.CompletableFuture.completedFuture(null);
         if (book != null) {
             template.fixes(Path.of(book));
         }
-        if (template.origin != null) {
-            String written = template.dataOrigin != null ? template.dataOrigin : template.origin;
-            template.dataStep = DataIds.Step.of(written, template.a.version, template.b.version, !template.between);
+        try {
+            platformFut.join();
+            template.dataStep = dataFut.join();
+        } catch (java.util.concurrent.CompletionException e) {
+            throw e.getCause() instanceof Exception ex ? ex : e;
         }
-        template.modMetadata.packFormats();
-        template.modMetadata.languageRange();
-        template.hierarchyChanged();
-        template.ruleOwners();
-        template.rewriteRelevant();
-        template.beforeMarks();
-        template.goneInA();
-        template.unmakeableInA();
-        template.changedInterfaces();
-        template.ownSubclassesA();
-        template.uniqueSupplierB("()Ljava/lang/Object;");
-        template.chainIndex();
+        template.releaseVerifierResolverA();
+        template.releaseVerifierResolverB();
         template.retype.shared = template.retype;
-        if ("fabric".equals(loader) && compareVersions(template.b.version, UNOBFUSCATED) < 0) {
-            ModNames.Back back = template.loaderNames.handBack();
-            if (back != null) {
-                back.byMojang();
-                back.gameNames();
+        if (order.size() > 1) {
+            // Pre-warm shared step indices in parallel across workers for multi-jar runs; single-mod runs compute lazily on demand.
+            List<Runnable> warms = new ArrayList<>();
+            warms.add(() -> {
+                template.modMetadata.packFormats();
+                template.modMetadata.languageRange();
+            });
+            warms.add(() -> {
+                template.hierarchyChangedBytes();
+                template.changedInterfacesBytes();
+            });
+            warms.add(() -> {
+                template.ruleOwners();
+                template.rewriteRelevantBytes();
+                template.beforeNameSet();
+            });
+            warms.add(() -> {
+                template.goneInA();
+                template.unmakeableInA();
+                template.ownSubclassesA();
+                template.uniqueSupplierB("()Ljava/lang/Object;");
+                template.chainIndex();
+            });
+            if ("fabric".equals(loader) && compareVersions(template.b.version, UNOBFUSCATED) < 0) {
+                warms.add(() -> {
+                    ModNames.Back back = template.loaderNames.handBack();
+                    if (back != null) {
+                        back.byMojang();
+                        back.gameNames();
+                    }
+                });
+            }
+            if (pool != null) {
+                JarEntries.runChunks(pool, warms.size(), 1, (lo, hi) -> {
+                    for (int i = lo; i < hi; i++) {
+                        warms.get(i).run();
+                    }
+                });
+            } else {
+                warms.forEach(Runnable::run);
             }
         }
-        java.util.concurrent.ForkJoinPool pool = intraWorkers > 1 ? new java.util.concurrent.ForkJoinPool(intraWorkers) : null;
-        template.pool = pool;
         // Keep template immutable (workers share template.retype, which reads template.classMap/route); every worker gets its own clone.
         for (int w = 0; w < workers; w++) {
             porters.add(new JarPort(template));
@@ -1803,8 +1936,8 @@ public final class JarPort {
                         int level = port.between ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION;
                         // What the port wrote, as a hash: a mod whose ported jar is the same as before needs no new proof in game.
                         String hash = REPORT_ONLY
-                            ? ready.sha256Hex(level, outBytes)
-                            : ready.writeAndSha256Hex(dest.apply(jar), level, outBytes);
+                            ? ready.sha256Hex(level, outBytes, port.pool)
+                            : ready.writeAndSha256Hex(dest.apply(jar), level, outBytes, port.pool);
                         Stages.bytes("jar zip and hand-back", 0, outBytes[0], 1);
                         if (!REPORT_ONLY) {
                             Stages.bytes("jar write and hash", 0, outBytes[0], 1);
@@ -2236,6 +2369,7 @@ public final class JarPort {
         Set<String> prevUnmoved = useParallelRewrite ? new HashSet<>(mod.unmoved) : null;
         Set<String> prevSupers = useParallelRewrite ? new HashSet<>(mod.supers.keySet()) : null;
         Set<String> dirtyOwners = null;
+        JarEntries.ByteNameSet dirtyBytes = null;
         for (int pass = 0; pass < 8; pass++) {
             lastPass = pass;
             int kept = mod.kept.size(), unmoved = mod.unmoved.size();
@@ -2251,6 +2385,7 @@ public final class JarPort {
             if (useParallelRewrite) {
                 int n = rewriteTargets.size();
                 Set<String> dirty = dirtyOwners;
+                JarEntries.ByteNameSet dirtySet = dirtyBytes;
                 runChunks(n, 32, (lo, hi) -> {
                     for (int i = lo; i < hi; i++) {
                         if (dirty != null && outArr[i] != null) {
@@ -2261,7 +2396,7 @@ public final class JarPort {
                                 String entryKey = rewriteTargets.get(i).getKey();
                                 String clsName = entryKey.substring(0, entryKey.length() - 6);
                                 byte[] rawBytes = rewriteTargets.get(i).getValue();
-                                if (!dirty.contains(clsName) && (canSkipRewrite(mod, rawBytes) || !JarEntries.referencesAny(rawBytes, !mod.touchJava, dirty::contains))) {
+                                if (!dirty.contains(clsName) && (canSkipRewrite(mod, rawBytes) || !JarEntries.referencesAny(rawBytes, dirtySet, null))) {
                                     continue;
                                 }
                             }
@@ -2366,12 +2501,14 @@ public final class JarPort {
                         mod.touchable.add(k.substring(0, dot));
                     }
                 }
+                mod.touchableBytes = new JarEntries.ByteNameSet(mod.touchable);
             }
             if (mod.kept.size() == kept && mod.unmoved.size() == unmoved && added == 0) {
                 break;
             }
             if (useParallelRewrite) {
                 dirtyOwners = computePassDirtyOwners(mod, prevKept, prevUnmoved, prevSupers, newTwinOwners, droppedInPass);
+                dirtyBytes = dirtyOwners.isEmpty() ? JarEntries.ByteNameSet.EMPTY : new JarEntries.ByteNameSet(dirtyOwners);
                 prevKept.addAll(mod.kept);
                 prevUnmoved.addAll(mod.unmoved);
                 prevSupers.addAll(mod.supers.keySet());
@@ -2393,7 +2530,7 @@ public final class JarPort {
             mod.changed.putAll(wasChanged);
         }
         Stages.add("  rewrite classes", rewriting);
-        if (!between) {
+        if (!between && needsLowerJava(mod, rewritten, entries)) {
             long lowering = System.nanoTime();
             olderJava.lowerJava(mod, rewritten, entries, name);
             Stages.add("  lower to older Java", lowering);
@@ -2401,11 +2538,12 @@ public final class JarPort {
         if (carryOut != null) {
             carryOut.firstMod = mod;
         }
-        if (carryOut != null && lastPass == 0 && mod.lowered == 0 && mod.split.isEmpty() && mod.foreign.isEmpty()) {
+        if (carryOut != null && lastPass == 0 && mod.lowered == 0 && mod.split.isEmpty()) {
             carryOut.canIncremental = true;
             carryOut.judged = judged;
             carryOut.entriesAfterData = new LinkedHashMap<>(entries);
             carryOut.rewrittenBeforeBundle = new HashMap<>(rewritten);
+            carryOut.carriedAll = outermost && tree != null ? tree.copies : null;
             carryOut.planUnlinked = wasUnlinked;
             carryOut.planSilent = wasSilent;
             carryOut.planGrants = wasGranted;
@@ -2533,7 +2671,7 @@ public final class JarPort {
                 carryOut.nestedLibsUsed = deltaLibs;
             }
         }
-        JarEntries.redigest(entries, entries, portedNested);
+        JarEntries.redigest(entries, entries, portedNested, pool);
         if (outermost) {
             olderJava.carryStandins(mod, entries);
         }
@@ -2657,9 +2795,38 @@ public final class JarPort {
                 entries.put(dk, b);
             }
         }
-        boolean outermost = initOutermost(grants == null, entries, name);
+        boolean outermost = grants == null;
+        if (outermost) {
+            standIn.usedComponents.clear();
+            libraries.used.clear();
+            olderJava.treeStandins.clear();
+            if (carryIn.carriedAll != null) {
+                Map<String, List<byte[]>> all = new HashMap<>(carryIn.carriedAll.size() * 2);
+                carryIn.carriedAll.forEach((k, v) -> all.put(k, new ArrayList<>(v)));
+                for (String dk : dirtyKeys) {
+                    byte[] b = entries.get(dk);
+                    if (b != null && dk.endsWith(".class") && !dk.startsWith("META-INF/versions/")) {
+                        try {
+                            String cn = JarEntries.readClassName(b);
+                            List<byte[]> list = all.computeIfAbsent(cn, x -> new ArrayList<>());
+                            if (list.isEmpty()) {
+                                list.add(b);
+                            } else {
+                                list.set(0, b);
+                            }
+                        } catch (RuntimeException unreadable) {
+                            // read() skips such a class too
+                        }
+                    }
+                }
+                tree = new Carried(all);
+            } else {
+                initOutermost(true, entries, name);
+            }
+        }
         Mod firstMod = carryIn.firstMod;
         Mod mod = new Mod();
+        mod.foreign.addAll(firstMod.foreign);
         mod.classes.putAll(firstMod.classes);
         mod.bytes.putAll(firstMod.bytes);
         mod.renamedDecl.putAll(firstMod.renamedDecl);
@@ -2730,7 +2897,7 @@ public final class JarPort {
         List<String> dirtyToRewrite = new ArrayList<>();
         for (String dk : dirtyKeys) {
             byte[] raw = entries.get(dk);
-            if (raw == null || !dk.endsWith(".class") || dk.startsWith("META-INF/versions/")) {
+            if (raw == null || !dk.endsWith(".class") || dk.startsWith("META-INF/versions/") || mod.foreign.contains(dk)) {
                 continue;
             }
             byte[] chained = PortChains.apply(raw, pairs, (o, k, n, d) -> {
@@ -3091,22 +3258,24 @@ public final class JarPort {
                 }
             }
         }
-        boolean javaHit = false;
-        for (String s : rel) {
-            if (s.startsWith("java/") || s.startsWith("javax/")) {
-                javaHit = true;
-                break;
+        mod.touchableBytes = t.isEmpty() ? JarEntries.ByteNameSet.EMPTY : new JarEntries.ByteNameSet(t);
+    }
+
+    /** Fast 2-byte class-version check: skips Downgrade entirely when every class already runs on target release's Java. */
+    private boolean needsLowerJava(Mod mod, Map<String, byte[]> rewritten, Map<String, byte[]> entries) {
+        int maxMajor = (b.java > 0 ? b.java : StandinClasses.standinJava(b.version)) + 44;
+        for (byte[] raw : rewritten.values()) {
+            if (raw != null && raw.length >= 8 && (((raw[6] & 0xFF) << 8) | (raw[7] & 0xFF)) > maxMajor) {
+                return true;
             }
         }
-        if (!javaHit) {
-            for (String s : t) {
-                if (s.startsWith("java/") || s.startsWith("javax/")) {
-                    javaHit = true;
-                    break;
-                }
+        for (String n : mod.foreign) {
+            byte[] raw = entries.get(n);
+            if (raw != null && raw.length >= 8 && (((raw[6] & 0xFF) << 8) | (raw[7] & 0xFF)) > maxMajor) {
+                return true;
             }
         }
-        mod.touchJava = javaHit;
+        return false;
     }
 
     private static Set<String> computePassDirtyOwners(Mod mod, Set<String> prevKept, Set<String> prevUnmoved,
@@ -3172,8 +3341,7 @@ public final class JarPort {
 
     /** Fast constant-pool prefilter: if a class references zero changed/ruled/mapped/touchable types, rewrite() is an identity no-op. */
     boolean canSkipRewrite(Mod mod, byte[] bytes) {
-        Set<String> rel = rewriteRelevant();
-        return !JarEntries.referencesAny(bytes, !mod.touchJava, name -> rel.contains(name) || mod.touchable.contains(name));
+        return !JarEntries.referencesAny(bytes, rewriteRelevantBytes(), mod.touchableBytes);
     }
 
     // ---- Linking: where the old release declares a member, and whether the new one has it as the JVM sees it.
@@ -3297,7 +3465,7 @@ public final class JarPort {
         List<GameDiff.RawCls> allClasses = new ArrayList<>(mod.classes.values());
         if (pool != null && allClasses.size() >= 256) {
             int n = allClasses.size();
-            Set<String> changedIfaces = routesDropped == 0 ? changedInterfaces() : null;
+            JarEntries.ByteNameSet changedIfaces = routesDropped == 0 ? changedInterfacesBytes() : null;
             @SuppressWarnings("unchecked") List<Object[]>[] scanned = new List[n];
             runChunks(n, 32, (lo, hi) -> {
                 for (int i = lo; i < hi; i++) {
@@ -3773,8 +3941,8 @@ public final class JarPort {
         };
         ClassVisitor remap = new ClassRemapper(nests, classOnlyRemapper);
         String[] self = new String[1];
-        List<JarEntries.Needle> bMarks = beforeMarks();
-        Map<String, List<KeyFirst.Point>> keyFirst = bMarks.isEmpty() || !containsAnyBytes(bytes, bMarks) ? Map.of() : KeyFirst.points(this, bytes);
+        JarEntries.ByteNameSet bNames = beforeNameSet();
+        Map<String, List<KeyFirst.Point>> keyFirst = bNames.empty || !bNames.containsAnyUtf8(bytes) ? Map.of() : KeyFirst.points(this, bytes);
         if (!keyFirst.isEmpty() && touched != null) {
             touched[0] = true;
         }

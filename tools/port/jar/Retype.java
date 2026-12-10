@@ -87,9 +87,15 @@ final class Retype {
             if (cached != null) {
                 return cached == NONE ? null : cloneConversions(cached);
             }
-            // Warm GameCode outside per-key lock so concurrent threads do not stall while client jars/mappings load.
-            shared.port.code(shared.port.a);
-            shared.port.code(shared.port.b);
+            // Warm both GameCodes in parallel outside per-key lock so concurrent threads do not stall serially.
+            if (!shared.port.oldCodeTried && !shared.port.newCodeTried) {
+                var f = java.util.concurrent.CompletableFuture.runAsync(() -> shared.port.code(shared.port.b));
+                shared.port.code(shared.port.a);
+                f.join();
+            } else {
+                shared.port.code(shared.port.a);
+                shared.port.code(shared.port.b);
+            }
             Object lock = shared.keyLocks.computeIfAbsent("c:" + key, k -> new Object());
             String[][] computed;
             synchronized (lock) {
