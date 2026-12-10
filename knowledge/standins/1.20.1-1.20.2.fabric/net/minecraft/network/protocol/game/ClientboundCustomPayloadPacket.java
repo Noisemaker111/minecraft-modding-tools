@@ -1,6 +1,8 @@
 package mmt.standin.net.minecraft.network.protocol.game;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.impl.networking.payload.UntypedPayload;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 
@@ -13,6 +15,8 @@ import net.minecraft.resources.ResourceLocation;
  * Fabric API for 1.20.2 (fabric-networking-api-v1 0.91.6) makes that packet from a channel id and bytes:
  * ServerPlayNetworking.createS2CPacket(id, buf) is new ClientboundCustomPayloadPacket(new UntypedPayload(id, buf)), the
  * payload its own receivers read, also where a single-player connection hands the packet over without writing it.
+ * The old identifier getter read the channel and the data getter copied the payload bytes. In 1.20.2, the channel
+ * is payload.id(), Fabric's UntypedPayload.buffer() returns its own copy, and typed payloads write their wire bytes.
  *
  * Agrees with Fabric's 1.20.2 post (https://fabricmc.net/2023/09/12/1202.html): "There is one breaking change to
  * Networking API: ClientPlayNetworking#createC2SPacket now returns Packet<ServerCommonPacketListener> instead of
@@ -24,5 +28,23 @@ public final class ClientboundCustomPayloadPacket {
 
     public static net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket init(ResourceLocation identifier, FriendlyByteBuf data) {
         return (net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket) ServerPlayNetworking.createS2CPacket(identifier, data);
+    }
+
+    public static ResourceLocation getIdentifier(net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket self) {
+        return self.payload().id();
+    }
+
+    public static FriendlyByteBuf getData(net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket self) {
+        if (self.payload() instanceof UntypedPayload untyped) {
+            return untyped.buffer();
+        }
+        FriendlyByteBuf copy = PacketByteBufs.create();
+        try {
+            self.payload().write(copy);
+            return copy;
+        } catch (RuntimeException | Error failed) {
+            copy.release();
+            throw failed;
+        }
     }
 }
