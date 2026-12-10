@@ -6,7 +6,11 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.zip.*;
 
-/** Run after package: PackageAcceptanceTest ZIP ZIP.sha256 scratch-directory. */
+/**
+ * Run after package: PackageAcceptanceTest ZIP ZIP.sha256 scratch-directory. Each run works in a folder of its own under
+ * the scratch directory and deletes it after: a fixed folder there (the system temp folder) was another run's, and on a
+ * shared VPS another user's, so unzipping into it failed with Permission denied.
+ */
 public final class PackageAcceptanceTest {
 
     static void check(boolean okay, String message) {
@@ -15,9 +19,33 @@ public final class PackageAcceptanceTest {
     }
 
     public static void main(String[] args) throws Exception {
-        Path zip = Path.of(args[0]), sha = Path.of(args[1]), extracted = Path.of(args[2])
-            .toAbsolutePath()
-            .resolve("portable package with spaces");
+        Path root = Path.of(args[2]).toAbsolutePath();
+        Files.createDirectories(root);
+        Path outside = Files.createTempDirectory(root, "mmt-package-");
+        try {
+            accept(Path.of(args[0]), Path.of(args[1]), outside);
+        } finally {
+            delete(outside);
+        }
+    }
+
+    /** Best effort: a file Windows still holds open stays behind, and the run's own result stands. */
+    static void delete(Path folder) {
+        try (var paths = Files.walk(folder)) {
+            for (Path p : paths.sorted(Comparator.reverseOrder()).toList()) {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException held) {
+                    System.err.println("could not delete " + p + ": " + held);
+                }
+            }
+        } catch (IOException | UncheckedIOException gone) {
+            System.err.println("could not delete " + folder + ": " + gone);
+        }
+    }
+
+    static void accept(Path zip, Path sha, Path outside) throws Exception {
+        Path extracted = outside.resolve("portable package with spaces");
         String digest = sha256(zip);
         check(
             Files.readString(sha).equals(digest + "  mmt-portable.zip\n"),
@@ -79,7 +107,6 @@ public final class PackageAcceptanceTest {
             pos = next;
         }
         check(shellExecutable, "POSIX launcher is marked executable in ZIP");
-        Path outside = Path.of(args[2]).toAbsolutePath();
         firstLaunchesTogether(extracted, outside);
         if (System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win")) {
             Path launcher = extracted.resolve("mmt.cmd");
