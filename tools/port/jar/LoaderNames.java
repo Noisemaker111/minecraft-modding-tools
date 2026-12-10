@@ -80,7 +80,7 @@ final class LoaderNames {
 
     static boolean intermediary(Map<String, byte[]> entries) throws IOException {
         for (var e : entries.entrySet()) {
-            if (e.getKey().endsWith(".class") && JarEntries.indexOf(e.getValue(), INTERMEDIARY_CLASS) >= 0) {
+            if (e.getKey().endsWith(".class") && INTERMEDIARY_NEEDLE.indexIn(e.getValue()) >= 0) {
                 return true;
             }
         }
@@ -112,10 +112,11 @@ final class LoaderNames {
     }
 
     static final byte[] INTERMEDIARY_CLASS = "net/minecraft/class_".getBytes(StandardCharsets.ISO_8859_1);
+    static final JarEntries.Needle INTERMEDIARY_NEEDLE = new JarEntries.Needle(INTERMEDIARY_CLASS);
 
     /** Whether the bytes hold net/minecraft/class_N anywhere. */
     static boolean intermediaryAnywhere(byte[] b) {
-        for (int i = JarEntries.indexOf(b, INTERMEDIARY_CLASS, 0); i >= 0; i = JarEntries.indexOf(b, INTERMEDIARY_CLASS, i + 1)) {
+        for (int i = INTERMEDIARY_NEEDLE.indexIn(b, 0); i >= 0; i = INTERMEDIARY_NEEDLE.indexIn(b, i + 1)) {
             int next = i + INTERMEDIARY_CLASS.length;
             if (next < b.length && b[next] >= '0' && b[next] <= '9') {
                 return true;

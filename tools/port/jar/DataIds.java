@@ -53,6 +53,8 @@ final class DataIds {
     static final Pattern GAME_ID = Pattern.compile("minecraft:[a-z0-9_./-]+");
     static final Pattern ID_TEXT = Pattern.compile("(minecraft:)?[a-z0-9_./-]+");
     static final Pattern PREFIX = Pattern.compile("[a-z_]+\\.");
+    static final JarEntries.Needle MINECRAFT_NS = new JarEntries.Needle("minecraft:");
+    static final JarEntries.Needle ESCAPE_NEEDLE = new JarEntries.Needle("\\u");
     static final Set<String> DECODED_BY = Set.of("type", "function", "condition");
     /** The folders of data files a reload listener skips when it cannot parse one (singular from 1.21, plural before). */
     static final Set<String> SKIPPED = Set.of("recipe", "recipes", "advancement", "advancements", "loot_table", "loot_tables", "predicate", "predicates",
@@ -72,7 +74,46 @@ final class DataIds {
      * to (target); null on other steps, or when a report cannot be made.
      */
     record Step(Map<String, String> folders, Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target,
-                boolean optionalTags) {
+                boolean optionalTags, Map<String, String> goneRegistryOf, boolean allMinecraft) {
+
+        Step(Map<String, String> folders, Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target, boolean optionalTags) {
+            this(folders, renames, origin, target, optionalTags, buildGone(origin, target), allMinecraftIds(renames, origin, target));
+        }
+
+        private static Map<String, String> buildGone(Map<String, Set<String>> origin, Map<String, Set<String>> target) {
+            if (target == null || origin == null) {
+                return Map.of();
+            }
+            Set<String> present = new HashSet<>();
+            target.values().forEach(present::addAll);
+            Map<String, String> gone = new HashMap<>();
+            origin.forEach((registry, ids) -> {
+                for (String id : ids) {
+                    if (!present.contains(id)) {
+                        gone.putIfAbsent(id, registry);
+                    }
+                }
+            });
+            return gone;
+        }
+
+        private static boolean allMinecraftIds(Map<String, String> renames, Map<String, Set<String>> origin, Map<String, Set<String>> target) {
+            for (String k : renames.keySet()) {
+                if (!k.startsWith("minecraft:")) {
+                    return false;
+                }
+            }
+            if (target != null && origin != null) {
+                for (Set<String> ids : origin.values()) {
+                    for (String id : ids) {
+                        if (!id.startsWith("minecraft:")) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
 
         static Step of(String origin, String a, String b, boolean last) {
             boolean forward = JarPort.compareVersions(a, b) < 0;
@@ -92,9 +133,9 @@ final class DataIds {
         }
     }
 
-    final Map<String, String> folders, renames;
+    final Map<String, String> folders, renames, goneRegistryOf;
     final Map<String, Set<String>> origin, target;
-    final boolean optionalTags;
+    final boolean optionalTags, allMinecraft;
 
     DataIds(Step step) {
         folders = step.folders();
@@ -102,6 +143,8 @@ final class DataIds {
         origin = step.origin();
         target = step.target();
         optionalTags = step.optionalTags();
+        goneRegistryOf = step.goneRegistryOf();
+        allMinecraft = step.allMinecraft();
     }
 
     // ------------------------------------------------------------------ registry reports
@@ -401,62 +444,112 @@ final class DataIds {
 
     // ------------------------------------------------------------------ a jar's data
 
+    private record FileResult(boolean remove, byte[] updated, boolean renamed, boolean optional, String silentMsg, List<String> leftMsgs) {}
+
     /** Carries the data files among a jar's entries (changed in place) and notes what it did and what is left. */
     void apply(Map<String, byte[]> entries) {
+        apply(entries, null);
+    }
+
+    void apply(Map<String, byte[]> entries, java.util.concurrent.ForkJoinPool pool) {
         move(entries);
-        Map<String, String> registryOf = new HashMap<>();
-        Set<String> present = new HashSet<>();
-        if (target != null) {
-            origin.forEach((registry, ids) -> ids.forEach(id -> registryOf.putIfAbsent(id, registry)));
-            target.values().forEach(present::addAll);
-        }
-        for (String file : new ArrayList<>(entries.keySet())) {
+        List<String> files = new ArrayList<>();
+        for (var e : entries.entrySet()) {
+            String file = e.getKey();
             if (!file.startsWith("data/") || !file.endsWith(".json")) {
                 continue;
             }
-            Object json;
-            try {
-                String text = new String(entries.get(file), StandardCharsets.UTF_8);
-                json = Json.parse(text.startsWith("\uFEFF") ? text.substring(1) : text);
-            } catch (RuntimeException unreadable) {
+            byte[] raw = e.getValue();
+            if (allMinecraft && MINECRAFT_NS.indexIn(raw) < 0 && ESCAPE_NEEDLE.indexIn(raw) < 0) {
                 continue;
             }
-            int[] renamed = { 0 };
-            json = rename(json, renamed);
-            String[] parts = file.split("/");
-            boolean tag = parts.length > 3 && parts[2].equals("tags");
-            int optional = tag && optionalTags ? optional(json, parts) : 0;
-            List<String> missing = new ArrayList<>();
-            boolean judged = true;
-            if (target != null && !tag) {
-                walk(null, json, registryOf, present, missing);
-            }
-            if (!missing.isEmpty() && parts.length > 3 && SKIPPED.contains(parts[2])) {
-                List<String> gone = missing.stream().filter(m -> target.containsKey(m.substring(0, m.indexOf(' ')))).toList();
-                if (!gone.isEmpty()) {
-                    entries.remove(file);
-                    change("data files left out that the release would skip (an id it lacks)");
-                    silent.add("data file the release would skip, left out: " + gone.get(0) + " (in " + file + ")");
-                    continue;
+            files.add(file);
+        }
+        if (files.isEmpty()) {
+            return;
+        }
+        int n = files.size();
+        FileResult[] results = new FileResult[n];
+        if (pool != null && n >= 64) {
+            JarEntries.runChunks(pool, n, 32, (lo, hi) -> {
+                for (int i = lo; i < hi; i++) {
+                    String file = files.get(i);
+                    results[i] = processDataFile(file, entries.get(file));
                 }
-                judged = false; // a registry the release does not report: the reload listener skips the file at worst
+            });
+        } else {
+            for (int i = 0; i < n; i++) {
+                String file = files.get(i);
+                results[i] = processDataFile(file, entries.get(file));
             }
-            if (judged) {
-                for (String m : missing) {
-                    String registry = m.substring(0, m.indexOf(' '));
-                    left.add((target.containsKey(registry) ? "data id gone: " : "data registry gone: ") + m + " (in " + file + ")");
-                }
+        }
+        for (int i = 0; i < n; i++) {
+            FileResult r = results[i];
+            if (r == null) {
+                continue;
             }
-            if (renamed[0] + optional > 0) {
-                entries.put(file, Json.write(json).getBytes(StandardCharsets.UTF_8));
-                if (renamed[0] > 0) {
+            String file = files.get(i);
+            if (r.remove()) {
+                entries.remove(file);
+                change("data files left out that the release would skip (an id it lacks)");
+                silent.add(r.silentMsg());
+                continue;
+            }
+            if (r.leftMsgs() != null) {
+                left.addAll(r.leftMsgs());
+            }
+            if (r.updated() != null) {
+                entries.put(file, r.updated());
+                if (r.renamed()) {
                     change("data ids renamed as the game's data fixers rename them");
                 }
-                if (optional > 0) {
+                if (r.optional()) {
                     change("tag entries the release lacks made optional");
                 }
             }
         }
+    }
+
+    private FileResult processDataFile(String file, byte[] raw) {
+        Object json;
+        try {
+            String text = new String(raw, StandardCharsets.UTF_8);
+            json = Json.parse(text.startsWith("\uFEFF") ? text.substring(1) : text);
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+        int[] renamed = { 0 };
+        if (!renames.isEmpty()) {
+            json = rename(json, renamed);
+        }
+        String[] parts = file.split("/");
+        boolean tag = parts.length > 3 && parts[2].equals("tags");
+        int optional = tag && optionalTags ? optional(json, parts) : 0;
+        List<String> missing = new ArrayList<>();
+        boolean judged = true;
+        if (target != null && !tag && !goneRegistryOf.isEmpty()) {
+            walk(null, json, goneRegistryOf, missing);
+        }
+        if (!missing.isEmpty() && parts.length > 3 && SKIPPED.contains(parts[2])) {
+            List<String> gone = missing.stream().filter(m -> target.containsKey(m.substring(0, m.indexOf(' ')))).toList();
+            if (!gone.isEmpty()) {
+                return new FileResult(true, null, false, false, "data file the release would skip, left out: " + gone.get(0) + " (in " + file + ")", null);
+            }
+            judged = false; // a registry the release does not report: the reload listener skips the file at worst
+        }
+        List<String> leftMsgs = null;
+        if (judged && !missing.isEmpty()) {
+            leftMsgs = new ArrayList<>(missing.size());
+            for (String m : missing) {
+                String registry = m.substring(0, m.indexOf(' '));
+                leftMsgs.add((target.containsKey(registry) ? "data id gone: " : "data registry gone: ") + m + " (in " + file + ")");
+            }
+        }
+        byte[] updated = renamed[0] + optional > 0 ? Json.write(json).getBytes(StandardCharsets.UTF_8) : null;
+        if (updated == null && leftMsgs == null) {
+            return null;
+        }
+        return new FileResult(false, updated, renamed[0] > 0, optional > 0, null, leftMsgs);
     }
 
     /** Each data file in a folder the release reads under another name, moved there (unless the jar has that file already). */
@@ -503,25 +596,51 @@ final class DataIds {
             return s;
         }
         if (value instanceof List<?> l) {
-            List<Object> out = new ArrayList<>(l.size());
-            for (Object item : l) {
-                out.add(rename(item, count));
+            int before = count[0];
+            List<Object> out = null;
+            for (int i = 0; i < l.size(); i++) {
+                Object item = l.get(i);
+                Object mapped = rename(item, count);
+                if (out != null) {
+                    out.add(mapped);
+                } else if (mapped != item || count[0] != before) {
+                    out = new ArrayList<>(l.size());
+                    for (int j = 0; j < i; j++) {
+                        out.add(l.get(j));
+                    }
+                    out.add(mapped);
+                }
             }
-            return out;
+            return out != null ? out : l;
         }
         if (value instanceof Map<?, ?> m) {
-            Map<String, Object> out = new LinkedHashMap<>();
-            for (var e : ((Map<String, Object>) m).entrySet()) {
-                String key = e.getKey();
+            Map<String, Object> src = (Map<String, Object>) m;
+            Map<String, Object> out = null;
+            for (var e : src.entrySet()) {
+                String origKey = e.getKey();
+                String key = origKey;
                 boolean removed = key.startsWith("!");
                 String to = renames.get(removed ? key.substring(1) : key);
                 if (to != null) {
                     count[0]++;
                     key = (removed ? "!" : "") + to;
                 }
-                out.put(key, rename(e.getValue(), count));
+                Object origVal = e.getValue();
+                Object mappedVal = rename(origVal, count);
+                if (out != null) {
+                    out.put(key, mappedVal);
+                } else if (key != origKey || mappedVal != origVal) {
+                    out = new LinkedHashMap<>(src.size() * 2);
+                    for (var prev : src.entrySet()) {
+                        if (prev.getKey().equals(origKey)) {
+                            break;
+                        }
+                        out.put(prev.getKey(), prev.getValue());
+                    }
+                    out.put(key, mappedVal);
+                }
             }
-            return out;
+            return out != null ? out : src;
         }
         return value;
     }
@@ -558,22 +677,29 @@ final class DataIds {
     }
 
     /** "REGISTRY ID" for each id the release ported from registered and the one ported to does not, where the game decodes one. */
-    static void walk(String key, Object value, Map<String, String> registryOf, Set<String> present, List<String> missing) {
+    static void walk(String key, Object value, Map<String, String> goneRegistryOf, List<String> missing) {
         if (value instanceof Map<?, ?> m) {
+            boolean inComponents = "components".equals(key);
             for (var e : m.entrySet()) {
                 String k = String.valueOf(e.getKey());
-                String id = k.startsWith("!") ? k.substring(1) : k;
-                if ("components".equals(key) && registryOf.containsKey(id) && !present.contains(id)) {
-                    add(missing, registryOf.get(id) + " " + id);
+                if (inComponents) {
+                    String id = k.startsWith("!") ? k.substring(1) : k;
+                    String reg = goneRegistryOf.get(id);
+                    if (reg != null) {
+                        add(missing, reg + " " + id);
+                    }
                 }
-                walk(k, e.getValue(), registryOf, present, missing);
+                walk(k, e.getValue(), goneRegistryOf, missing);
             }
         } else if (value instanceof List<?> l) {
             for (Object item : l) {
-                walk(key, item, registryOf, present, missing);
+                walk(key, item, goneRegistryOf, missing);
             }
-        } else if (value instanceof String s && DECODED_BY.contains(key) && GAME_ID.matcher(s).matches() && registryOf.containsKey(s) && !present.contains(s)) {
-            add(missing, registryOf.get(s) + " " + s);
+        } else if (value instanceof String s && DECODED_BY.contains(key)) {
+            String reg = goneRegistryOf.get(s);
+            if (reg != null && GAME_ID.matcher(s).matches()) {
+                add(missing, reg + " " + s);
+            }
         }
     }
 

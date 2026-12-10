@@ -124,8 +124,9 @@ final class PortChains {
                 return true;
             }
             int[] utfOff = cp.utfOff(), utfLen = cp.utfLen();
+            int cpCount = cp.cpCount();
             Set<String> found = null;
-            for (int i = 1; i < utfOff.length; i++) {
+            for (int i = 1; i < cpCount; i++) {
                 int len = utfLen[i];
                 if (len <= 0) {
                     continue;

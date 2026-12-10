@@ -302,16 +302,36 @@ public final class ModNames {
         }
 
         @Override
+        public String mapType(String internalName) {
+            if (internalName == null) {
+                return null;
+            }
+            if (!internalName.isEmpty() && internalName.charAt(0) == '[') {
+                return super.mapType(internalName);
+            }
+            return map(internalName);
+        }
+
+        @Override
         public String mapMethodName(String owner, String name, String descriptor) {
-            return names.shared.getOrDefault(name + descriptor, members.getOrDefault(name, name));
+            if (!name.startsWith("method_") && !name.startsWith("comp_") && !name.startsWith("m_")) {
+                return members.getOrDefault(name, name);
+            }
+            String hit = names.shared.isEmpty() ? null : names.shared.get(name + descriptor);
+            return hit != null ? hit : members.getOrDefault(name, name);
         }
 
         @Override
         public String mapInvokeDynamicMethodName(String name, String descriptor, Handle bootstrap, Object... arguments) {
             // A lambda implementing a game interface names its method_N; the descriptor here is the factory's, so the
             // interface method's own (the first bootstrap argument) tells a shared id apart.
-            String own = arguments.length > 0 && arguments[0] instanceof Type t ? name + t.getDescriptor() : null;
-            return own != null && names.shared.containsKey(own) ? names.shared.get(own) : members.getOrDefault(name, name);
+            if (!names.shared.isEmpty() && (name.startsWith("method_") || name.startsWith("comp_")) && arguments.length > 0 && arguments[0] instanceof Type t) {
+                String hit = names.shared.get(name + t.getDescriptor());
+                if (hit != null) {
+                    return hit;
+                }
+            }
+            return members.getOrDefault(name, name);
         }
 
         @Override
@@ -325,10 +345,13 @@ public final class ModNames {
         }
     };
 
+    private static final JarEntries.Needle METHOD_PREFIX = new JarEntries.Needle("method_");
+    private static final JarEntries.Needle M_PREFIX = new JarEntries.Needle("m_");
+
     /** One class in Mojang names; its new internal name goes in renamed[0]. */
     byte[] cls(byte[] bytes, Map<String, Map<String, String>> refmap, Counts n, String[] renamed) {
         ClassReader reader = new ClassReader(bytes);
-        Set<String> delegates = delegates(reader);
+        Set<String> delegates = METHOD_PREFIX.indexIn(bytes) >= 0 || M_PREFIX.indexIn(bytes) >= 0 ? delegates(reader) : Set.of();
         ClassWriter writer = new ClassWriter(0);
         ClassVisitor remap = new ClassRemapper(writer, remapper) {
             @Override
@@ -549,18 +572,25 @@ public final class ModNames {
             }
         }
 
-        Map<String, List<String>> byName; // Mojang owner.name -> descriptors the release's names give it
+        volatile Map<String, List<String>> byName; // Mojang owner.name -> descriptors the release's names give it
 
         /** The descriptors the release's own names give a method of owner by that name (Mojang names). */
         List<String> declared(String owner, String name) {
-            if (byName == null) {
-                byName = new HashMap<>();
-                for (String key : methods.keySet()) {
-                    int paren = key.indexOf('(');
-                    byName.computeIfAbsent(key.substring(0, paren), x -> new ArrayList<>()).add(key.substring(paren));
+            Map<String, List<String>> ready = byName;
+            if (ready == null) {
+                synchronized (this) {
+                    ready = byName;
+                    if (ready == null) {
+                        Map<String, List<String>> built = new HashMap<>();
+                        for (String key : methods.keySet()) {
+                            int paren = key.indexOf('(');
+                            built.computeIfAbsent(key.substring(0, paren), x -> new ArrayList<>()).add(key.substring(paren));
+                        }
+                        byName = ready = built;
+                    }
                 }
             }
-            return byName.getOrDefault(owner + "." + name, List.of());
+            return ready.getOrDefault(owner + "." + name, List.of());
         }
 
         Back(Map<String, String> classes, Map<String, String> methods, Map<String, String> fields, GameDiff.Snap game) {
@@ -632,78 +662,231 @@ public final class ModNames {
             String sup;
             List<String> ifaces = List.of();
             final Set<String> methods = new HashSet<>(); // name + desc
+            final List<String> declaredMethods = new ArrayList<>(); // name + desc in visit order (preserves duplicates)
+            boolean hasRawDuplicate;
             final Set<String> fields = new HashSet<>();
             final Set<String> accessors = new HashSet<>(); // @Accessor/@Invoker methods: their own names stay
             final Set<String> closed = new HashSet<>(); // private or static methods, which override nothing
             final List<String> targets = new ArrayList<>(); // a mixin's target classes
         }
 
+        record ParsedOwn(String name, Own own) {}
+
         /** A jar's classes and what each mod method or field is renamed to. */
         final class Jar {
             final Map<String, Own> own = new HashMap<>();
             final Map<String, String> renamed = new HashMap<>(); // class.name+desc or class.name -> intermediary
+            final Set<String> renamedOwners = new HashSet<>(); // classes with at least one entry in renamed
 
             final java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier;
-            Map<String, Set<String>> originals; // class -> its method names in the jar as it came, in intermediary
+            volatile Map<String, Set<String>> originals; // class -> its method names in the jar as it came, in intermediary
             final Map<String, String> restored = new HashMap<>(); // unreadable class.name+desc -> the intermediary name an override of it took
 
             Map<String, Set<String>> originals() {
-                if (originals == null) {
-                    originals = originalsSupplier.get();
+                Map<String, Set<String>> o = originals;
+                if (o == null) {
+                    synchronized (this) {
+                        o = originals;
+                        if (o == null) {
+                            o = originalsSupplier.get();
+                            originals = o;
+                        }
+                    }
                 }
-                return originals;
+                return o;
             }
 
             Jar(Collection<byte[]> classFiles) {
-                this(classFiles, () -> Map.of());
+                this(classFiles, () -> Map.of(), null, null);
             }
 
             Jar(Collection<byte[]> classFiles, Map<String, Set<String>> originals) {
-                this(classFiles, () -> originals);
+                this(classFiles, () -> originals, null, null);
             }
 
             Jar(Collection<byte[]> classFiles, java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier) {
+                this(classFiles, originalsSupplier, null, null);
+            }
+
+            Jar(Collection<byte[]> classFiles, java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier,
+                java.util.concurrent.ForkJoinPool pool, ParsedOwn[] parsedOut) {
                 this.originalsSupplier = originalsSupplier;
-                for (byte[] bytes : classFiles) {
-                    read(bytes);
+                List<byte[]> list = classFiles instanceof List<byte[]> l ? l : new ArrayList<>(classFiles);
+                int n = list.size();
+                ParsedOwn[] parsed = parsedOut != null && parsedOut.length == n ? parsedOut : new ParsedOwn[n];
+                if (pool != null && n >= 256) {
+                    JarEntries.runChunks(pool, n, 64, (lo, hi) -> {
+                        for (int i = lo; i < hi; i++) {
+                            parsed[i] = parseOwn(list.get(i));
+                        }
+                    });
+                } else {
+                    for (int i = 0; i < n; i++) {
+                        parsed[i] = parseOwn(list.get(i));
+                    }
                 }
-                // A mixin's members named as its targets' are theirs; a mod method overriding a game method takes its name.
+                for (int i = 0; i < n; i++) {
+                    ParsedOwn p = parsed[i];
+                    if (p != null) {
+                        own.putIfAbsent(p.name(), p.own());
+                    }
+                }
+                // Precompute which mod classes transitively reach any game class (or anonymous game class) so non-game classes skip inherited().
+                Set<String> reachesGame = new HashSet<>();
+                Map<String, List<String>> modSub = new HashMap<>();
+                Deque<String> rq = new ArrayDeque<>();
                 for (var e : own.entrySet()) {
+                    String cname = e.getKey();
                     Own o = e.getValue();
-                    for (String f : o.fields) {
-                        String hit = o.targets.stream().map(t -> game('f', t, f, null)).filter(Objects::nonNull).findFirst().orElse(null);
-                        if (hit != null) {
-                            renamed.put(e.getKey() + "." + f, hit);
+                    boolean direct = false;
+                    if (o.sup != null) {
+                        if (own.containsKey(o.sup)) {
+                            modSub.computeIfAbsent(o.sup, k -> new ArrayList<>()).add(cname);
+                        } else if (isGameCandidate(o.sup)) {
+                            direct = true;
                         }
                     }
-                    for (String m : o.methods) {
-                        if (o.accessors.contains(m) || m.startsWith("<")) {
+                    for (String iface : o.ifaces) {
+                        if (own.containsKey(iface)) {
+                            modSub.computeIfAbsent(iface, k -> new ArrayList<>()).add(cname);
+                        } else if (isGameCandidate(iface)) {
+                            direct = true;
+                        }
+                    }
+                    for (String t : o.targets) {
+                        if (own.containsKey(t)) {
+                            modSub.computeIfAbsent(t, k -> new ArrayList<>()).add(cname);
+                        } else if (isGameCandidate(t)) {
+                            direct = true;
+                        }
+                    }
+                    if (direct && reachesGame.add(cname)) {
+                        rq.add(cname);
+                    }
+                }
+                while (!rq.isEmpty()) {
+                    String cur = rq.poll();
+                    for (String ch : modSub.getOrDefault(cur, List.of())) {
+                        if (reachesGame.add(ch)) {
+                            rq.add(ch);
+                        }
+                    }
+                }
+                Map<String, Set<String>> mojangMap = byMojang();
+                // A mixin's members named as its targets' are theirs; a mod method overriding a game method takes its name.
+                List<Map.Entry<String, Own>> entries = new ArrayList<>(own.entrySet());
+                int m = entries.size();
+                if (pool != null && m >= 256) {
+                    int chunkSize = 64;
+                    int chunks = (m + chunkSize - 1) / chunkSize;
+                    @SuppressWarnings("unchecked") List<String[]>[] fieldHits = new List[chunks];
+                    @SuppressWarnings("unchecked") List<String[]>[] methodHits = new List[chunks];
+                    @SuppressWarnings("unchecked") List<String[]>[] restoredHits = new List[chunks];
+                    JarEntries.runChunks(pool, chunks, 1, (lo, hi) -> {
+                        for (int c = lo; c < hi; c++) {
+                            int start = c * chunkSize;
+                            int end = Math.min(m, start + chunkSize);
+                            List<String[]> fh = new ArrayList<>();
+                            List<String[]> mh = new ArrayList<>();
+                            List<String[]> rh = new ArrayList<>();
+                            resolveOwnRange(entries, start, end, reachesGame, mojangMap, fh, mh, rh);
+                            fieldHits[c] = fh;
+                            methodHits[c] = mh;
+                            restoredHits[c] = rh;
+                        }
+                    });
+                    for (int c = 0; c < chunks; c++) {
+                        applyOwnHits(fieldHits[c], methodHits[c], restoredHits[c]);
+                    }
+                } else {
+                    List<String[]> fh = new ArrayList<>();
+                    List<String[]> mh = new ArrayList<>();
+                    List<String[]> rh = new ArrayList<>();
+                    resolveOwnRange(entries, 0, m, reachesGame, mojangMap, fh, mh, rh);
+                    applyOwnHits(fh, mh, rh);
+                }
+            }
+
+            private void resolveOwnRange(List<Map.Entry<String, Own>> entries, int start, int end,
+                                         Set<String> reachesGame, Map<String, Set<String>> mojangMap,
+                                         List<String[]> fh, List<String[]> mh, List<String[]> rh) {
+                for (int i = start; i < end; i++) {
+                    var e = entries.get(i);
+                    String cls = e.getKey();
+                    Own o = e.getValue();
+                    if (!o.targets.isEmpty()) {
+                        for (String f : o.fields) {
+                            String hit = null;
+                            for (String t : o.targets) {
+                                hit = game('f', t, f, null);
+                                if (hit != null) {
+                                    break;
+                                }
+                            }
+                            if (hit != null) {
+                                fh.add(new String[] { cls, f, hit });
+                            }
+                        }
+                    }
+                    boolean rg = reachesGame.contains(cls);
+                    for (String meth : o.methods) {
+                        if (o.accessors.contains(meth) || meth.startsWith("<")) {
                             continue;
                         }
-                        int paren = m.indexOf('(');
-                        String name = m.substring(0, paren), desc = m.substring(paren);
-                        String bare = name.startsWith("shadow$") ? name.substring(7) : name;
-                        String hit = o.targets.stream().map(t -> game('m', t, bare, desc)).filter(Objects::nonNull).findFirst().orElse(null);
-                        if (hit == null) {
-                            hit = inherited(e.getKey(), bare, desc);
+                        int paren = meth.indexOf('(');
+                        String name = meth.substring(0, paren);
+                        String desc = meth.substring(paren);
+                        boolean shadow = name.startsWith("shadow$");
+                        String bare = shadow ? name.substring(7) : name;
+                        String hit = null;
+                        if (!o.targets.isEmpty()) {
+                            for (String t : o.targets) {
+                                hit = game('m', t, bare, desc);
+                                if (hit != null) {
+                                    break;
+                                }
+                            }
+                        }
+                        if (hit == null && rg) {
+                            hit = inherited(cls, bare, desc);
                         }
                         if (hit == null) {
-                            hit = original(e.getKey(), bare, desc);
+                            String bareDesc = shadow ? bare + desc : meth;
+                            hit = originalLookup(cls, bareDesc, mojangMap);
+                            if (hit != null) {
+                                for (String uc : unreadable(cls)) {
+                                    rh.add(new String[] { uc + "." + bareDesc, hit });
+                                }
+                            }
                         }
                         if (hit != null) {
-                            above(e.getKey(), m, name.substring(0, name.length() - bare.length()) + hit, new HashSet<>());
+                            mh.add(new String[] { cls, meth, shadow ? "shadow$" + hit : hit });
                         }
                     }
                 }
             }
 
-            void read(byte[] bytes) {
-                ClassReader r = new ClassReader(bytes);
-                if (own.containsKey(r.getClassName())) {
-                    return; // a copy of a class read already (the outer jar's comes first)
+            private void applyOwnHits(List<String[]> fh, List<String[]> mh, List<String[]> rh) {
+                for (String[] h : fh) {
+                    renamed.put(h[0] + "." + h[1], h[2]);
+                    renamedOwners.add(h[0]);
                 }
+                for (String[] h : rh) {
+                    restored.putIfAbsent(h[0], h[1]);
+                }
+                for (String[] h : mh) {
+                    above(h[0], h[1], h[2], new HashSet<>());
+                }
+            }
+
+            private boolean isGameCandidate(String s) {
+                return game.classes.containsKey(s) || classes.containsKey(s) || GameDiff.anonymous(s);
+            }
+
+            private static ParsedOwn parseOwn(byte[] bytes) {
+                ClassReader r = new ClassReader(bytes);
+                String name = r.getClassName();
                 Own o = new Own();
-                own.put(r.getClassName(), o);
                 o.sup = r.getSuperName();
                 o.ifaces = List.of(r.getInterfaces());
                 r.accept(new ClassVisitor(Opcodes.ASM9) {
@@ -730,28 +913,54 @@ public final class ModNames {
                     }
 
                     @Override
-                    public FieldVisitor visitField(int access, String name, String desc, String signature, Object value) {
-                        o.fields.add(name);
+                    public FieldVisitor visitField(int access, String fname, String desc, String signature, Object value) {
+                        o.fields.add(fname);
                         return null;
                     }
 
                     @Override
-                    public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                        o.methods.add(name + desc);
+                    public MethodVisitor visitMethod(int access, String mname, String desc, String signature, String[] exceptions) {
+                        String key = mname + desc;
+                        o.declaredMethods.add(key);
+                        if (!o.methods.add(key)) {
+                            o.hasRawDuplicate = true;
+                        }
                         if ((access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)) != 0) {
-                            o.closed.add(name + desc);
+                            o.closed.add(key);
                         }
                         return new MethodVisitor(Opcodes.ASM9) {
                             @Override
                             public AnnotationVisitor visitAnnotation(String d, boolean visible) {
                                 if (d.equals(ACCESSOR) || d.equals(INVOKER)) {
-                                    o.accessors.add(name + desc);
+                                    o.accessors.add(key);
                                 }
                                 return null;
                             }
                         };
                     }
                 }, ClassReader.SKIP_CODE);
+                return new ParsedOwn(name, o);
+            }
+
+            private String originalLookup(String cls, String nameDesc, Map<String, Set<String>> mojangMap) {
+                Set<String> ids = mojangMap.get(nameDesc);
+                if (ids == null) {
+                    return null;
+                }
+                Set<String> had = originals().get(cls);
+                if (had == null) {
+                    return null;
+                }
+                String match = null;
+                for (String id : ids) {
+                    if (had.contains(id)) {
+                        if (match != null) {
+                            return null;
+                        }
+                        match = id;
+                    }
+                }
+                return match;
             }
 
             /**
@@ -843,6 +1052,7 @@ public final class ModNames {
                 }
                 if (o.methods.contains(method)) {
                     renamed.putIfAbsent(cls + "." + method, to);
+                    renamedOwners.add(cls);
                 }
                 if (o.sup != null) {
                     above(o.sup, method, to, seen);
@@ -1067,7 +1277,7 @@ public final class ModNames {
                 return false;
             }
             String[] utfCache = new String[cpCount];
-            String selfName = utfAt(b, utfOff, utfLen, utfCache, thisUtf);
+            String selfName = JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, thisUtf);
             Set<String> selfNames = out.computeIfAbsent(selfName, k -> makeSet.get());
             // Skip fields table.
             int fieldsCount = ((b[pos] & 0xFF) << 8) | (b[pos + 1] & 0xFF);
@@ -1094,7 +1304,7 @@ public final class ModNames {
                 }
                 int nameIdx = ((b[pos + 2] & 0xFF) << 8) | (b[pos + 3] & 0xFF);
                 if (nameIdx > 0 && nameIdx < cpCount && utfOff[nameIdx] != 0) {
-                    selfNames.add(utfAt(b, utfOff, utfLen, utfCache, nameIdx));
+                    selfNames.add(JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, nameIdx));
                 }
                 int attrs = ((b[pos + 6] & 0xFF) << 8) | (b[pos + 7] & 0xFF);
                 pos = skipAttributes(b, pos + 8, end, attrs);
@@ -1111,8 +1321,8 @@ public final class ModNames {
                 int oUtf = clsUtf[cIdx];
                 int mUtf = natUtf[nIdx];
                 if (oUtf > 0 && oUtf < cpCount && utfOff[oUtf] != 0 && mUtf > 0 && mUtf < cpCount && utfOff[mUtf] != 0) {
-                    String owner = utfAt(b, utfOff, utfLen, utfCache, oUtf);
-                    String called = utfAt(b, utfOff, utfLen, utfCache, mUtf);
+                    String owner = JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, oUtf);
+                    String called = JarEntries.cachedUtf(b, utfOff, utfLen, utfCache, mUtf);
                     out.computeIfAbsent(owner, x -> makeSet.get()).add(called);
                 }
             }
@@ -1131,15 +1341,6 @@ public final class ModNames {
                 }
             }
             return pos;
-        }
-
-        private static String utfAt(byte[] b, int[] off, int[] len, String[] cache, int idx) {
-            String s = cache[idx];
-            if (s == null) {
-                s = new String(b, off[idx], len[idx], StandardCharsets.UTF_8);
-                cache[idx] = s;
-            }
-            return s;
         }
 
         private static void scanMethodNamesAsm(byte[] bytes, Map<String, Set<String>> out, java.util.function.Supplier<Set<String>> makeSet) {
@@ -1231,51 +1432,62 @@ public final class ModNames {
         }
 
         Jar checkUnpacked(Map<String, byte[]> entries, java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier, List<Object> unlinked) throws IOException {
+            return checkUnpacked(entries, originalsSupplier, unlinked, null);
+        }
+
+        Jar checkUnpacked(Map<String, byte[]> entries, java.util.function.Supplier<Map<String, Set<String>>> originalsSupplier, List<Object> unlinked,
+                          java.util.concurrent.ForkJoinPool pool) throws IOException {
             List<byte[]> allClasses = new ArrayList<>();
-            List<byte[]> remappedClasses = new ArrayList<>();
-            List<byte[]> skippedClasses = new ArrayList<>();
-            collectForCheck(entries, game.version, false, allClasses, remappedClasses, skippedClasses);
-            Jar jar = new Jar(allClasses, originalsSupplier);
+            List<Boolean> skippedFlags = new ArrayList<>();
+            collectForCheck(entries, game.version, false, allClasses, skippedFlags);
+            ParsedOwn[] parsed = new ParsedOwn[allClasses.size()];
+            Jar jar = new Jar(allClasses, originalsSupplier, pool, parsed);
             for (String gap : gaps(jar, jar::originals)) {
                 unlinked.add("method name lost in the Fabric hand-back: " + gap);
             }
-            if (remappedClasses.size() >= 256) {
-                List<String> parallelDupes = remappedClasses.parallelStream().flatMap(c -> {
-                    List<String> local = new ArrayList<>();
-                    checkDeclaredTwice(jar, c, local);
-                    return local.stream();
-                }).toList();
-                unlinked.addAll(parallelDupes);
-            } else {
-                for (byte[] c : remappedClasses) {
-                    checkDeclaredTwice(jar, c, unlinked);
+            for (int i = 0; i < parsed.length; i++) {
+                ParsedOwn p = parsed[i];
+                if (p == null) {
+                    continue;
                 }
-            }
-            for (byte[] c : skippedClasses) {
-                for (String twice : JarEntries.declaredTwice(c)) {
-                    unlinked.add("does not verify in Fabric's names: method declared twice: " + twice);
+                if (skippedFlags.get(i)) {
+                    if (p.own().hasRawDuplicate) {
+                        Set<String> seen = new HashSet<>();
+                        String dotted = Exposure.dotted(p.name());
+                        for (String md : p.own().declaredMethods) {
+                            if (!seen.add(md)) {
+                                unlinked.add("does not verify in Fabric's names: method declared twice: " + dotted + "." + md);
+                            }
+                        }
+                    }
+                    continue;
                 }
+                Own o = p.own();
+                if (o.declaredMethods.size() <= 1) {
+                    continue;
+                }
+                boolean primary = jar.own.get(p.name()) == o;
+                if (primary && !o.hasRawDuplicate && !jar.renamedOwners.contains(p.name())) {
+                    continue;
+                }
+                checkDeclaredTwiceParsed(jar, p.name(), o, primary, unlinked);
             }
             return jar;
         }
 
         private void collectForCheck(Map<String, byte[]> entries, String release, boolean skipRemap,
-                List<byte[]> allClasses, List<byte[]> remappedClasses, List<byte[]> skippedClasses) throws IOException {
+                List<byte[]> allClasses, List<Boolean> skippedFlags) throws IOException {
             for (var e : entries.entrySet()) {
                 if (e.getKey().endsWith(".class") && !e.getKey().startsWith("META-INF/versions/")) {
                     allClasses.add(e.getValue());
-                    if (skipRemap) {
-                        skippedClasses.add(e.getValue());
-                    } else {
-                        remappedClasses.add(e.getValue());
-                    }
+                    skippedFlags.add(skipRemap);
                 }
             }
-            collectListedNested(entries, release, skipRemap, allClasses, remappedClasses, skippedClasses);
+            collectListedNested(entries, release, skipRemap, allClasses, skippedFlags);
         }
 
         private void collectListedNested(Map<String, byte[]> entries, String release, boolean skipRemap,
-                List<byte[]> allClasses, List<byte[]> remappedClasses, List<byte[]> skippedClasses) throws IOException {
+                List<byte[]> allClasses, List<Boolean> skippedFlags) throws IOException {
             Set<String> listed = JarEntries.listed(entries);
             Set<String> loadedByItself = JarEntries.selfLoaded(entries, listed);
             Set<String> nested = new TreeSet<>(listed);
@@ -1284,13 +1496,13 @@ public final class ModNames {
                 byte[] inner = entries.get(n);
                 if (inner != null && (release == null || BundledMods.fabricLoads(inner, release))) {
                     boolean innerSkip = skipRemap || (loadedByItself.contains(n) && JarEntries.notIn(inner, game.classes::containsKey) != null);
-                    collectNestedForCheck(inner, release, innerSkip, allClasses, remappedClasses, skippedClasses);
+                    collectNestedForCheck(inner, release, innerSkip, allClasses, skippedFlags);
                 }
             }
         }
 
         private void collectNestedForCheck(byte[] jarBytes, String release, boolean skipRemap,
-                List<byte[]> allClasses, List<byte[]> remappedClasses, List<byte[]> skippedClasses) throws IOException {
+                List<byte[]> allClasses, List<Boolean> skippedFlags) throws IOException {
             Map<String, byte[]> jars = new LinkedHashMap<>();
             ByteArrayOutputStream baos = new ByteArrayOutputStream(8192);
             byte[] buf = new byte[16384];
@@ -1298,42 +1510,36 @@ public final class ModNames {
                 for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                     String n = e.getName();
                     if (n.endsWith(".class") && !n.startsWith("META-INF/versions/")) {
-                        byte[] bytes = JarEntries.readZipEntry(zip, baos, buf);
-                        allClasses.add(bytes);
-                        if (skipRemap) {
-                            skippedClasses.add(bytes);
-                        } else {
-                            remappedClasses.add(bytes);
-                        }
+                        allClasses.add(JarEntries.readZipEntry(zip, baos, buf));
+                        skippedFlags.add(skipRemap);
                     } else if (n.endsWith(".jar") || n.equals("fabric.mod.json") || n.equals("META-INF/jarjar/metadata.json")) {
                         jars.put(n, JarEntries.readZipEntry(zip, baos, buf));
                     }
                 }
             }
-            collectListedNested(jars, release, skipRemap, allClasses, remappedClasses, skippedClasses);
+            collectListedNested(jars, release, skipRemap, allClasses, skippedFlags);
         }
 
-        private void checkDeclaredTwice(Jar jar, byte[] bytes, List<? super String> unlinked) {
-            ClassReader r;
-            try {
-                r = new ClassReader(bytes);
-            } catch (RuntimeException unreadable) {
-                return;
-            }
-            String owner = r.getClassName();
+        private void checkDeclaredTwiceParsed(Jar jar, String owner, Own o, boolean primary, List<? super String> unlinked) {
             String dotted = Exposure.dotted(cls(owner));
             Set<String> seen = new HashSet<>();
-            r.accept(new ClassVisitor(Opcodes.ASM9) {
-                @Override
-                public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                    String mappedName = owner.startsWith("[") || name.startsWith("<") ? name : jar.member('m', owner, name, desc);
-                    String mappedDesc = Back.this.desc(desc);
-                    if (!seen.add(mappedName + mappedDesc)) {
-                        unlinked.add("does not verify in Fabric's names: method declared twice: " + dotted + "." + mappedName + mappedDesc);
-                    }
-                    return null;
+            for (String md : o.declaredMethods) {
+                int paren = md.indexOf('(');
+                String name = md.substring(0, paren);
+                String desc = md.substring(paren);
+                String mappedName;
+                if (owner.startsWith("[") || name.startsWith("<")) {
+                    mappedName = name;
+                } else if (primary) {
+                    mappedName = jar.renamed.getOrDefault(owner + "." + md, name);
+                } else {
+                    mappedName = jar.member('m', owner, name, desc);
                 }
-            }, ClassReader.SKIP_CODE);
+                String mappedDesc = Back.this.desc(desc);
+                if (!seen.add(mappedName + mappedDesc)) {
+                    unlinked.add("does not verify in Fabric's names: method declared twice: " + dotted + "." + mappedName + mappedDesc);
+                }
+            }
         }
 
         static final java.util.regex.Pattern GAME_TYPE = java.util.regex.Pattern.compile("L(net/minecraft/|com/mojang/blaze3d/)");

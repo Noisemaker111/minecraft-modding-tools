@@ -774,73 +774,108 @@ final class GameCode {
      * Reads the whole release's code once for both of what is asked of all of it, the callers of each method and what
      * makes each lambda: a port that follows a value through the game asks both, and each read every class for itself.
      */
-    synchronized void whole() {
+    void whole() {
         if (callers != null && made != null) {
             return;
         }
-        synchronized (CALLERS) {
-            callers = CALLERS.get(all);
-        }
-        synchronized (MADE) {
-            made = MADE.get(all);
-        }
-        if (callers != null && made != null) {
-            return;
-        }
-        Map<String, Set<String>> calling = new HashMap<>();
-        Map<String, List<Made>> making = new HashMap<>();
-        Map<String, String> called = new HashMap<>(); // a call as written -> the method it calls: the game writes each many times
-        for (var e : all.entrySet()) {
-            String jarOwner = e.getKey();
-            String self = names.cls(jarOwner);
-            new ClassReader(e.getValue()).accept(new ClassVisitor(Opcodes.ASM9) {
-                @Override
-                public MethodVisitor visitMethod(int access, String n, String d, String signature, String[] exceptions) {
-                    String me = self + "." + names.method(jarOwner, n, d) + names.desc(d);
-                    return new MethodVisitor(Opcodes.ASM9) {
-                        void add(String o, String mn, String md) {
-                            String callee = called.computeIfAbsent(o + "." + mn + md, k -> {
-                                String declares = declarer(o, mn, md, false);
-                                return names.cls(declares) + "." + names.method(declares, mn, md) + names.desc(md);
-                            });
-                            calling.computeIfAbsent(callee, k -> new HashSet<>()).add(me);
-                        }
-
-                        @Override
-                        public void visitMethodInsn(int op, String o, String mn, String md, boolean itf) {
-                            add(o, mn, md);
-                        }
-
-                        @Override
-                        public void visitInvokeDynamicInsn(String sam, String d2, Handle bsm, Object... args) {
-                            for (Object arg : args) {
-                                if (arg instanceof Handle h) {
-                                    add(h.getOwner(), h.getName(), h.getDesc());
-                                }
-                            }
-                            if (!bsm.getOwner().equals("java/lang/invoke/LambdaMetafactory") || args.length < 2
-                                || !(args[0] instanceof Type erased) || !(args[1] instanceof Handle h)) {
-                                return;
-                            }
-                            String iface = Type.getReturnType(d2).getInternalName();
-                            String key = names.cls(iface) + "." + names.method(declarer(iface, sam, erased.getDescriptor(), false), sam, erased.getDescriptor())
-                                + names.desc(erased.getDescriptor());
-                            String o = declarer(h.getOwner(), h.getName(), h.getDesc(), false);
-                            making.computeIfAbsent(key, k -> new ArrayList<>()).add(new Made(names.cls(o), names.method(o, h.getName(), h.getDesc()),
-                                names.desc(h.getDesc()), h.getTag(), Type.getArgumentTypes(d2).length, me));
-                        }
-                    };
+        synchronized (this) {
+            if (callers != null && made != null) {
+                return;
+            }
+            synchronized (CALLERS) {
+                callers = CALLERS.get(all);
+            }
+            synchronized (MADE) {
+                made = MADE.get(all);
+            }
+            if (callers != null && made != null) {
+                return;
+            }
+            Map<String, String> called = new java.util.concurrent.ConcurrentHashMap<>();
+            List<Map.Entry<String, byte[]>> entries = new ArrayList<>(all.entrySet());
+            Map<String, Set<String>> calling;
+            Map<String, List<Made>> making;
+            if (entries.size() >= 256) {
+                int n = entries.size();
+                @SuppressWarnings("unchecked") Map<String, Set<String>>[] partCall = new Map[n];
+                @SuppressWarnings("unchecked") Map<String, List<Made>>[] partMade = new Map[n];
+                java.util.stream.IntStream.range(0, n).parallel().forEach(i -> {
+                    var e = entries.get(i);
+                    Map<String, Set<String>> lc = new HashMap<>();
+                    Map<String, List<Made>> lm = new HashMap<>();
+                    scanWholeClass(e.getKey(), e.getValue(), called, lc, lm);
+                    partCall[i] = lc;
+                    partMade[i] = lm;
+                });
+                calling = new HashMap<>();
+                making = new HashMap<>();
+                for (int i = 0; i < n; i++) {
+                    partCall[i].forEach((k, v) -> calling.computeIfAbsent(k, x -> new HashSet<>()).addAll(v));
+                    partMade[i].forEach((k, v) -> making.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
                 }
-            }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            } else {
+                calling = new HashMap<>();
+                making = new HashMap<>();
+                for (var e : entries) {
+                    scanWholeClass(e.getKey(), e.getValue(), called, calling, making);
+                }
+            }
+            synchronized (CALLERS) {
+                CALLERS.put(all, calling);
+            }
+            synchronized (MADE) {
+                MADE.put(all, making);
+            }
+            callers = calling;
+            made = making;
         }
-        callers = calling;
-        made = making;
-        synchronized (CALLERS) {
-            CALLERS.put(all, calling);
-        }
-        synchronized (MADE) {
-            MADE.put(all, making);
-        }
+    }
+
+    private void scanWholeClass(String jarOwner, byte[] classBytes, Map<String, String> called,
+                                Map<String, Set<String>> calling, Map<String, List<Made>> making) {
+        String self = names.cls(jarOwner);
+        new ClassReader(classBytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String n, String d, String signature, String[] exceptions) {
+                String me = self + "." + names.method(jarOwner, n, d) + names.desc(d);
+                return new MethodVisitor(Opcodes.ASM9) {
+                    void add(String o, String mn, String md) {
+                        String key = o + "." + mn + md;
+                        String callee = called.get(key);
+                        if (callee == null) {
+                            String declares = declarer(o, mn, md, false);
+                            callee = names.cls(declares) + "." + names.method(declares, mn, md) + names.desc(md);
+                            called.putIfAbsent(key, callee);
+                        }
+                        calling.computeIfAbsent(callee, k -> new HashSet<>()).add(me);
+                    }
+
+                    @Override
+                    public void visitMethodInsn(int op, String o, String mn, String md, boolean itf) {
+                        add(o, mn, md);
+                    }
+
+                    @Override
+                    public void visitInvokeDynamicInsn(String sam, String d2, Handle bsm, Object... args) {
+                        for (Object arg : args) {
+                            if (arg instanceof Handle h) {
+                                add(h.getOwner(), h.getName(), h.getDesc());
+                            }
+                        }
+                        if (!bsm.getOwner().equals("java/lang/invoke/LambdaMetafactory") || args.length < 2
+                            || !(args[0] instanceof Type erased) || !(args[1] instanceof Handle h)) {
+                            return;
+                        }
+                        String iface = Type.getReturnType(d2).getInternalName();
+                        String key = names.cls(iface) + "." + names.method(declarer(iface, sam, erased.getDescriptor(), false), sam, erased.getDescriptor())
+                            + names.desc(erased.getDescriptor());
+                        String o = declarer(h.getOwner(), h.getName(), h.getDesc(), false);
+                        making.computeIfAbsent(key, k -> new ArrayList<>()).add(new Made(names.cls(o), names.method(o, h.getName(), h.getDesc()),
+                            names.desc(h.getDesc()), h.getTag(), Type.getArgumentTypes(d2).length, me));
+                    }
+                };
+            }
+        }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
     }
 
     /**

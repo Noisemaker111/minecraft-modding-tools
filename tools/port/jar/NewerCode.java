@@ -75,7 +75,7 @@ final class NewerCode {
             return List.of();
         }
         // Fast byte prefilter for forward copies: a class whose constant pool lacks every unlinked method name cannot call any of them.
-        List<byte[]> needles = null;
+        List<JarEntries.Needle> needles = null;
         if (only != null) {
             Set<String> methodNames = new HashSet<>();
             for (String member : only) {
@@ -87,7 +87,7 @@ final class NewerCode {
             }
             needles = new ArrayList<>(methodNames.size());
             for (String n : methodNames) {
-                needles.add(n.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+                needles.add(new JarEntries.Needle(n));
             }
         }
         List<Map.Entry<String, byte[]>> candidates = new ArrayList<>();
@@ -144,9 +144,9 @@ final class NewerCode {
         return copier.called.stream().sorted().map(Exposure::dotted).toList();
     }
 
-    private static boolean containsAny(byte[] bytes, List<byte[]> needles) {
-        for (byte[] n : needles) {
-            if (JarEntries.indexOf(bytes, n) >= 0) {
+    private static boolean containsAny(byte[] bytes, List<JarEntries.Needle> needles) {
+        for (JarEntries.Needle n : needles) {
+            if (n.indexIn(bytes) >= 0) {
                 return true;
             }
         }
