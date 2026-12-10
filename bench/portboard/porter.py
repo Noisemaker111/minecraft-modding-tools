@@ -150,9 +150,10 @@ def routes(loader, frm, to):
     return route_maps(list(zip(steps, steps[1:])), loader, compile_tools())
 
 
-def port_key(loader, frm, to, runtime=False, data_from=None):
+def port_key(loader, frm, to, runtime=False, data_from=None, but_first_standins=False):
     """Everything one port reads beside the mod's own jar: the porter's classes, each step's route map and stand-ins, the
-    port rules, the loaders' release lists, the JVM and the update. A mod's port with an equal key and an equal jar is the same port."""
+    port rules, the loaders' release lists, the JVM and the update. A mod's port with an equal key and an equal jar is the same port.
+    but_first_standins: all of it but the first step's stand-ins, which jars --affected follows file by file (standin_files)."""
     # The hand-back of an obfuscated release reads the jars as they came too: the release's pinned files.
     pinned = (settings.PINS / f"{loader}-{frm}.json").read_bytes() if shipped_obfuscated(loader, frm) and (settings.PINS / f"{loader}-{frm}.json").is_file() else b""
     steps = stops(loader, frm, to)
@@ -161,7 +162,8 @@ def port_key(loader, frm, to, runtime=False, data_from=None):
     reports = [(settings.HOME / "registries" / f"{v}.json").read_bytes() if (settings.HOME / "registries" / f"{v}.json").is_file() else b"none"
                for v in steps + ([data_from] if data_from else [])]
     return cachekeys.content_key(tools_classes_key(), *(r.read_bytes() for r in maps), (settings.ROOT / "knowledge" / "fixes.json").read_bytes(),
-                       *(standins_key(loader, a, b) for a, b in zip(steps, steps[1:])), standins_key(loader, "jdk", None), *(cachekeys.platform_key(loader, r) for r in maps),
+                       *("-" if but_first_standins and i == 0 else standins_key(loader, a, b) for i, (a, b) in enumerate(zip(steps, steps[1:]))),
+                       standins_key(loader, "jdk", None), *(cachekeys.platform_key(loader, r) for r in maps),
                        *reports, javalevels.java_check_key(), java_version(), loader, frm, to, runtime, pinned, *([data_from] if data_from else []))
 
 
@@ -173,12 +175,40 @@ def registry_reports(versions):
     subprocess.run([java(), "-cp", jar_tools(), "DataIds", *versions], check=True)
 
 
+def standin_folders(loader, frm, to):
+    """The stand-in folders one update reads: FROM-TO/ for every loader and FROM-TO.LOADER/ for this one."""
+    return [settings.ROOT / "knowledge" / "standins" / f"{frm}-{to}", settings.ROOT / "knowledge" / "standins" / f"{frm}-{to}.{loader}"]
+
+
+def standin_files(loader, frm, to):
+    """Each stand-in file of one update, by its path under knowledge/standins/, with its content's hash."""
+    return {f.relative_to(folder.parent).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
+            for folder in standin_folders(loader, frm, to) if folder.is_dir() for f in sorted(folder.rglob("*.java"))}
+
+
+def standin_class(path):
+    """The old game class a stand-in file (FROM-TO[.LOADER]/a/b/C.java) stands in for, internal: a/b/C."""
+    return path.split("/", 1)[1].removesuffix(".java")
+
+
+def affected(loader, frm, to, jars, changed):
+    """JarPort --affected: of jars, the ones whose port of the step frm..to an edit of the stand-ins of the old classes
+    changed can change; with the stand-ins that edit reaches (closure) and whether it changes the update's stand-in types."""
+    done = subprocess.run([java(), f"-Xmx{settings.HEAP}g", "-cp", jar_tools(), "JarPort", "--affected", ",".join(sorted(changed)), "--from", frm, "--to", to,
+                           "--map", str(route_map(frm, to, loader, compile_tools())), "--fixes", str(settings.ROOT / "knowledge" / "fixes.json"),
+                           "--loader", loader] + [str(j) for j in jars], capture_output=True, text=True)
+    if done.returncode or not done.stdout.strip():
+        said = "\n".join((done.stderr or done.stdout).strip().splitlines()[-20:]) or "it printed nothing"
+        raise SystemExit(f"JarPort --affected failed for {loader} {frm} -> {to} (exit {done.returncode}):\n{said}")
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
 def standins_key(loader, frm, to):
     """The stand-ins JarPort reads for one update and loader (knowledge/standins/FROM-TO/ and FROM-TO.LOADER/), each file's
     path and content."""
     parts = []
     # to None: the JDK stand-ins (knowledge/standins/jdk/), which a port to a release on an older Java reads.
-    folders = [settings.ROOT / "knowledge" / "standins" / frm] if to is None else [settings.ROOT / "knowledge" / "standins" / f"{frm}-{to}", settings.ROOT / "knowledge" / "standins" / f"{frm}-{to}.{loader}"]
+    folders = [settings.ROOT / "knowledge" / "standins" / frm] if to is None else standin_folders(loader, frm, to)
     for folder in folders:
         if folder.is_dir():
             for f in sorted(folder.rglob("*.java")):
@@ -191,14 +221,15 @@ def jar_port(loader, frm, to, jars, out_dir, report, runtime=False, cache=False,
     return jar_ports(loader, frm, [(to, out_dir, report)], jars, runtime, cache, data_from)[to]
 
 
-def jar_ports(loader, frm, targets, jars, runtime=False, cache=False, data_from=None):
+def jar_ports(loader, frm, targets, jars, runtime=False, cache=False, data_from=None, write=True):
     """Ports jars from frm to each (to, out_dir, report) of targets with tools/port/jar/JarPort.java, in one process that ports the
     steps the targets share once (JarPort.portAll), and returns each target's report. runtime: in the names the loader
     runs (a Fabric jar handed back in the target release's intermediary), for a game to start them. cache: only the
     reports are wanted, so a mod whose port to a target (port_key and its jar's content) was made before, by any run on
     this machine, is read from ~/.mmt/exposure/ports/; a mod with no kept port to some target is ported to all of them,
     and where a kept port is there too the two must be the same, as --verify checks for every mod. data_from: the release
-    the jars' data was written for, when not frm (a jar built from source for to, checked from to to itself)."""
+    the jars' data was written for, when not frm (a jar built from source for to, checked from to to itself). write: False
+    when only the reports are read, so JarPort writes no jar (--report-only); every row is the same."""
     plan, keys, rows, todo, checked = [], {}, {}, set(), 0
     for to, out_dir, report in targets:
         steps = stops(loader, frm, to)
@@ -220,7 +251,7 @@ def jar_ports(loader, frm, targets, jars, runtime=False, cache=False, data_from=
         written = Path(targets[0][2]).with_name(f"plan-{os.getpid()}-{uuid.uuid4().hex[:12]}.json")
         written.write_text(json.dumps({"ports": plan}), encoding="utf-8")
         args = [java(), f"-Xmx{settings.HEAP}g", "-cp", jar_tools(), "JarPort", "--from", frm, "--plan", str(written), "--fixes", str(settings.ROOT / "knowledge" / "fixes.json"),
-                "--loader", loader] + (["--runtime-names"] if runtime else []) + (["--data-from", data_from] if data_from else [])
+                "--loader", loader] + (["--runtime-names"] if runtime else []) + (["--data-from", data_from] if data_from else []) + ([] if write else ["--report-only"])
         if shipped_obfuscated(loader, frm):
             # The jars as they came, before mojang_names: the hand-back gives a class's own intermediary names back from them.
             args += ["--originals", str(settings.HOME / "jars" / f"{loader}-{frm}")]
@@ -251,16 +282,20 @@ def jar_ports(loader, frm, targets, jars, runtime=False, cache=False, data_from=
                 cachekeys.publish(part, keys[to, m["mod"]])
     merged = {}
     for to, _, report in targets:
-        found = [rows[to][j.name] for j in jars if j.name in rows[to]]
-        counts = {}
-        for m in found:
-            for member in left(m):
-                counts[member] = counts.get(member, 0) + 1
-        merged[to] = {"from": frm, "to": to, "loader": loader, "linked": sum(1 for m in found if "error" not in m and not m["unlinked"]), "mods": found,
-                      "unlinkedByMods": [{"member": k, "mods": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))],
-                      "ported": len(todo), "verified": checked, "stages": stages}
+        merged[to] = report_of(loader, frm, to, [rows[to][j.name] for j in jars if j.name in rows[to]], len(todo), checked, stages)
         Path(report).write_text(json.dumps(merged[to], indent=1), encoding="utf-8")
     return merged
+
+
+def report_of(loader, frm, to, found, ported=0, verified=0, stages=None):
+    """A port's report from its mods' rows: how many link, and each reference by the mods it holds back."""
+    counts = {}
+    for m in found:
+        for member in left(m):
+            counts[member] = counts.get(member, 0) + 1
+    return {"from": frm, "to": to, "loader": loader, "linked": sum(1 for m in found if "error" not in m and not m["unlinked"]), "mods": found,
+            "unlinkedByMods": [{"member": k, "mods": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))],
+            "ported": ported, "verified": verified, "stages": stages or {}}
 
 
 def jarport(command):

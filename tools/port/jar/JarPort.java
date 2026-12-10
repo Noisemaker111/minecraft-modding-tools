@@ -364,6 +364,12 @@ public final class JarPort {
     static final long PORT_WORKER = 400L << 20;
 
     /**
+     * --report-only: only the report is read (bench/exposure.py jars of every mod, which deleted the 150 jars it had
+     * written): each jar is ported, zipped and hashed as ever, so its row is the same, and never written to disk.
+     */
+    static boolean REPORT_ONLY;
+
+    /**
      * Where a port's time goes, by stage, summed over the threads that ran it (a step's workers run side by side, so a
      * stage's seconds can be more than the wall time): read into the report's "stages" and printed on stderr as each step
      * ends, so a slow port says which part is slow while it runs instead of one number for the whole process.
@@ -406,7 +412,7 @@ public final class JarPort {
     }
 
     public static void main(String[] args) throws Exception {
-        String from = null, to = null, out = null, loader = null, report = null, book = null, chain = null, plan = null, dataFrom = null;
+        String from = null, to = null, out = null, loader = null, report = null, book = null, chain = null, plan = null, dataFrom = null, changedStandins = null;
         boolean runtime = false, hopsOnly = false;
         Path originalsDir = null;
         List<String> via = new ArrayList<>(), maps = new ArrayList<>();
@@ -414,6 +420,7 @@ public final class JarPort {
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--runtime-names" -> runtime = true;
+                case "--report-only" -> REPORT_ONLY = true;
                 case "--from" -> from = args[++i];
                 case "--to" -> to = args[++i];
                 case "--via" -> via.addAll(Arrays.stream(args[++i].split(",")).filter(v -> !v.isBlank()).toList());
@@ -428,8 +435,18 @@ public final class JarPort {
                 case "--originals" -> originalsDir = Path.of(args[++i]);
                 case "--plan" -> plan = args[++i];
                 case "--data-from" -> dataFrom = args[++i];
+                case "--affected" -> changedStandins = args[++i];
                 default -> jars.add(Path.of(args[i]));
             }
+        }
+        if (changedStandins != null) {
+            if (from == null || to == null || maps.size() != 1 || book == null) {
+                System.err.println("usage: JarPort --affected OLD/CLASS,... --from V --to V --map route.json --fixes knowledge/fixes.json [--loader neoforge|fabric] IN.jar ...");
+                System.exit(2);
+            }
+            List<String> changed = Arrays.stream(changedStandins.split(",")).filter(v -> !v.isBlank()).toList();
+            System.out.println(Json.write(affected(from, to, maps.get(0), loader, book, changed, jars)));
+            return;
         }
         if (hopsOnly) {
             if (chain == null || book == null) {
@@ -465,6 +482,182 @@ public final class JarPort {
             System.exit(2);
         }
         portAll(targets, jars, loader, runtime, book, originalsDir, dataFrom);
+    }
+
+    /**
+     * The jars whose port of one step from..to an edit of some of its stand-ins can change, for a run that ports only those
+     * (bench/exposure.py jars --affected) after a whole run. changed: the old classes whose stand-in files were added,
+     * edited or removed. A stand-in reaches a port only through the old class it stands in for: the class map moves that
+     * class, its methods answer that class's members (a member a mod reaches through a subclass resolves to it), a mixin
+     * names it as a target, and a port carries the stand-ins its rewritten code names (bundle), with the stand-ins those
+     * name. The release holds stand-ins as library classes, which no search over the game's own classes reads
+     * (Overrides.supplier). So a jar can change only if its classes or files name a changed class, a stand-in that uses
+     * one, or a subclass of either in the old release, or it carries stand-ins of an earlier port (Linking reads the
+     * release's packages, stand-ins' included). Where a changed stand-in is one of the update's stand-in types, every jar
+     * carrying the types jar (StandinClasses.typesJar, the same for every mod) changes too: typesChanged says so, and the
+     * caller adds the mods whose last port carried it. Returns {closure, typesChanged, affected: jar file names}.
+     */
+    static Map<String, Object> affected(String from, String to, String map, String loader, String book, List<String> changed, List<Path> jars) throws Exception {
+        GameDiff.Snap was = Exposure.snap(from, loader, false);
+        GameDiff.Snap now = Exposure.snap(to, loader, false);
+        JarPort port = new JarPort(was, now, Path.of(map));
+        if (loader != null) {
+            port.loader = loader;
+        }
+        if ("fabric".equals(loader)) {
+            port.modMetadata.platform(Exposure.FabricApi.of(from), Exposure.FabricApi.of(to));
+        }
+        port.fixes(Path.of(book));
+        Stages.say("--affected: releases read, stand-ins compiled");
+        // The changed classes, and every stand-in that names one (its code calls or is the changed one).
+        Set<String> closure = new TreeSet<>(changed);
+        for (boolean grew = true; grew; ) {
+            grew = false;
+            for (var e : port.standIn.standins.entrySet()) {
+                String old = e.getKey().substring(StandinClasses.STANDIN.length());
+                if (closure.contains(old)) {
+                    continue;
+                }
+                String text = new String(e.getValue(), StandardCharsets.ISO_8859_1);
+                if (closure.stream().anyMatch(c -> text.contains(StandinClasses.STANDIN + c))) {
+                    closure.add(old);
+                    grew = true;
+                }
+            }
+        }
+        boolean typesChanged = false;
+        for (String type : port.standIn.standinTypes()) {
+            String old = type.substring(StandinClasses.STANDIN.length());
+            typesChanged |= closure.contains(old) || closure.contains(old.contains("$") ? old.substring(0, old.indexOf('$')) : old);
+        }
+        for (String c : changed) {
+            // A removed stand-in may have been a type: the types jar every carrier holds lost it.
+            typesChanged |= !port.standIn.standins.containsKey(StandinClasses.STANDIN + c);
+        }
+        // Every old class that is or extends one of them (superclasses and interfaces, in the old release).
+        Set<String> named = new HashSet<>(closure);
+        Map<String, Boolean> reaches = new HashMap<>();
+        for (String c : was.classes.keySet()) {
+            if (reaches(was, c, closure, reaches, new HashSet<>())) {
+                named.add(c);
+            }
+        }
+        Stages.say("--affected: " + closure.size() + " stand-ins reached, " + named.size() + " old classes named; reading the jars ...");
+        boolean obfuscated = "fabric".equals(loader) && compareVersions(from, UNOBFUSCATED) < 0;
+        // Each package root the names start with (net/minecraft/, com/mojang/ ...), in both spellings: a file is searched for
+        // these first, and a name read only where one starts, so a texture or a sound costs one pass of a byte search.
+        Set<String> roots = new TreeSet<>();
+        for (String c : named) {
+            int first = c.indexOf('/');
+            int second = first < 0 ? -1 : c.indexOf('/', first + 1);
+            String root = second < 0 ? c : c.substring(0, second + 1);
+            roots.add(root);
+            roots.add(root.replace('/', '.'));
+        }
+        List<byte[]> marks = roots.stream().map(r -> r.getBytes(StandardCharsets.ISO_8859_1)).toList();
+        List<String> hit = java.util.Collections.synchronizedList(new ArrayList<>());
+        jars.parallelStream().forEach(jar -> {
+            try {
+                if (names(Files.readAllBytes(jar), jar.getFileName().toString(), named, marks, obfuscated)) {
+                    hit.add(jar.getFileName().toString());
+                }
+            } catch (IOException | RuntimeException unreadable) {
+                // A jar this cannot read is one its port may fail on as well: it is ported again.
+                hit.add(jar.getFileName().toString());
+            }
+        });
+        hit.sort(null);
+        Stages.say("--affected: " + hit.size() + " of " + jars.size() + " jars name one");
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("closure", new ArrayList<>(closure));
+        out.put("typesChanged", typesChanged);
+        out.put("named", named.size());
+        out.put("affected", hit);
+        return out;
+    }
+
+    /** Whether c is one of targets or extends or implements one, in release s. */
+    static boolean reaches(GameDiff.Snap s, String c, Set<String> targets, Map<String, Boolean> known, Set<String> walking) {
+        if (c == null) {
+            return false;
+        }
+        if (targets.contains(c)) {
+            return true;
+        }
+        Boolean k = known.get(c);
+        if (k != null) {
+            return k;
+        }
+        GameDiff.Cls cls = s.classes.get(c);
+        if (cls == null || !walking.add(c)) {
+            return false;
+        }
+        boolean r = reaches(s, cls.sup, targets, known, walking);
+        for (String i : cls.ifaces) {
+            r = r || reaches(s, i, targets, known, walking);
+        }
+        known.put(c, r);
+        return r;
+    }
+
+    static final byte[] STANDIN_MARK = StandinClasses.STANDIN.getBytes(StandardCharsets.ISO_8859_1);
+
+    /**
+     * Whether a jar, its nested jars included, names any class of named in any file (class constants, descriptors, mixin
+     * configs and targets, access transformers, service lists ...), internal (a/b/C) or dotted (a.b.C, a.b.C.member), a
+     * class's outer class standing for it; or carries an earlier port's stand-ins; or (obfuscated: a Fabric release before
+     * 26.1) nests a jar still in intermediary names, which no name of named matches. marks: the package roots of named, in
+     * both spellings; a name is read only where one of them starts.
+     */
+    static boolean names(byte[] jar, String name, Set<String> named, List<byte[]> marks, boolean obfuscated) throws IOException {
+        Map<String, byte[]> entries = JarEntries.entries(jar, name, new HashMap<>());
+        if (obfuscated && LoaderNames.intermediary(entries)) {
+            return true;
+        }
+        for (var e : entries.entrySet()) {
+            byte[] data = e.getValue();
+            if (e.getKey().endsWith(".jar")) {
+                if (names(data, name + "!" + e.getKey(), named, marks, obfuscated)) {
+                    return true;
+                }
+                continue;
+            }
+            if (JarEntries.indexOf(data, STANDIN_MARK) >= 0) {
+                return true;
+            }
+            for (byte[] mark : marks) {
+                for (int at = JarEntries.indexOf(data, mark, 0); at >= 0; at = JarEntries.indexOf(data, mark, at + 1)) {
+                    int end = at;
+                    while (end < data.length && nameByte(data[end])) {
+                        end++;
+                    }
+                    if (named(new String(data, at, end - at, StandardCharsets.ISO_8859_1).replace('.', '/'), named)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** A byte a class name, written internal or dotted, can hold. */
+    static boolean nameByte(byte b) {
+        return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '$' || b == '/' || b == '.';
+    }
+
+    /** Whether t, any part of it up to a '/' (a member after the class), or its outer class is in named. */
+    static boolean named(String t, Set<String> named) {
+        for (int i = t.indexOf('/'); i >= 0; i = t.indexOf('/', i + 1)) {
+            if (outer(t.substring(0, i), named)) {
+                return true;
+            }
+        }
+        return outer(t, named);
+    }
+
+    static boolean outer(String c, Set<String> named) {
+        int dollar = c.indexOf('$');
+        return named.contains(c) || dollar > 0 && named.contains(c.substring(0, dollar));
     }
 
     /** One port of a plan: the releases it stops at (the first the release ported from), each step's route map, and where its jars and report go. */
@@ -809,7 +1002,9 @@ public final class JarPort {
                             byte[] ported = port.port(out, results, state.originals.get(jar));
                             Stages.add("jar zip and hand-back", zipping);
                             long writing = System.nanoTime();
-                            Files.write(dest.apply(jar), ported);
+                            if (!REPORT_ONLY) {
+                                Files.write(dest.apply(jar), ported);
+                            }
                             // What the port wrote, as a hash: a mod whose ported jar is the same as before needs no new proof in game.
                             state.ported.put(jar, HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(ported), 0, 8));
                             Stages.add("jar write and hash", writing);

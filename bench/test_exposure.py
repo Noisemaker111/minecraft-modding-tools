@@ -1002,6 +1002,21 @@ with tempfile.TemporaryDirectory() as tmp:
         change()
         port()
         check(len(ported) == runs + 1 and ported[-1] == ["m0.jar", "m1.jar", "m2.jar"], f"a change to what every port reads ports every mod again: {ported[runs:]}")
+    # jars --affected follows the first step's stand-ins file by file: the key without them stays for a stand-in edit and
+    # moves for anything else a port reads.
+    key_but, key_all = (portboard.porter.port_key("neoforge", "1.0", "1.1", but_first_standins=True), portboard.porter.port_key("neoforge", "1.0", "1.1"))
+    files = portboard.porter.standin_files("neoforge", "1.0", "1.1")
+    standin.write_text("package mmt.standin.a; public final class B { int edited; }", encoding="utf-8")
+    check(portboard.porter.port_key("neoforge", "1.0", "1.1", but_first_standins=True) == key_but and portboard.porter.port_key("neoforge", "1.0", "1.1") != key_all
+          and portboard.porter.standin_files("neoforge", "1.0", "1.1") != files and list(files) == ["1.0-1.1.neoforge/a/B.java"]
+          and portboard.porter.standin_class("1.0-1.1.neoforge/a/B.java") == "a/B",
+          f"a stand-in edit keeps the key without the first step's stand-ins and moves that file's hash: {files}")
+    fixes.write_text('[{"id": "y"}]', encoding="utf-8")
+    check(portboard.porter.port_key("neoforge", "1.0", "1.1", but_first_standins=True) != key_but, "a rules edit moves the key without the first step's stand-ins")
+    fixes.write_text('[{"id": "x"}]', encoding="utf-8")  # as the loop left them, for the checks below
+    standin.write_text("package mmt.standin.a; public final class B { }", encoding="utf-8")
+    check(portboard.porter.port_key("neoforge", "1.0", "1.1") == key_all, "the key is back with the inputs")
+
     def long_port():
         return portboard.porter.jar_port("neoforge", "1.0", "1.2", jars, root / "out", root / "report.json", cache=True)
 
@@ -1681,5 +1696,85 @@ with tempfile.TemporaryDirectory() as tmp:
     check(load_ran.returncode == 0 and "no verdict moved" in load_ran.stdout, f"compare still works on load summaries: {load_ran.stdout} {load_ran.stderr}")
     bad_ran = E.subprocess.run([sys.executable, str(repo / "bench" / "exposure.py"), "compare", str(b_path), str(load_path)], capture_output=True, text=True)
     check(bad_ran.returncode != 0 and "cannot compare" in bad_ran.stderr, f"compare refuses mismatched summary kinds cleanly: rc={bad_ran.returncode} err={bad_ran.stderr}")
+
+# jars --affected after a stand-in edit ports the mods the edit can change (JarPort --affected names them; a mod whose
+# last port carried an edited stand-in, or the stand-in types while a type was edited, and a failed port, are added) and
+# takes every other mod's row from the last whole run, as written; with any other input changed it refuses.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    patched = {n: getattr(portboard.porter, n) for n in ("stops", "port_key", "affected", "jar_ports")}
+    was_root = portboard.settings.ROOT
+    try:
+        portboard.settings.ROOT = root
+        folder = root / "knowledge" / "standins" / "1.0-1.1" / "a"
+        folder.mkdir(parents=True)
+        (folder / "B.java").write_text("class B {}", encoding="utf-8")
+        (folder / "T.java").write_text("class T {}", encoding="utf-8")
+        key = {"but": "k1"}
+        portboard.porter.stops = lambda loader, frm, to: [frm, to]
+        portboard.porter.port_key = lambda loader, frm, to, runtime=False, data_from=None, but_first_standins=False: key["but"] + ("" if but_first_standins else "+standins")
+        jars = []
+        for i in range(4):
+            jars.append(root / f"m{i}.jar")
+            jars[-1].write_bytes(f"jar {i}".encode())
+        whole_rows = [{"mod": "m0.jar", "unlinked": [], "silent": [], "changed": {}, "ported": "old0"},
+                      {"mod": "m1.jar", "unlinked": ["m1.jar: call: a.B.x()V"], "silent": [], "changed": {"stand-ins carried: [a.B]": 1}, "ported": "old1"},
+                      {"mod": "m2.jar", "error": "OutOfMemoryError"},
+                      {"mod": "m3.jar", "unlinked": [], "silent": [], "changed": {"stand-in types carried in mmt/t.jar": 1}, "ported": "old3"}]
+        work = root / "work"
+        try:
+            portboard.board.affected_port("neoforge", "1.0", "1.1", jars, work, lambda stage, job, *a: job(*a))
+            refused = False
+        except SystemExit as stop:
+            refused = "needs a whole run" in str(stop)
+        check(refused, "--affected with no whole run before it says to run the whole update")
+        work.mkdir()
+        (work / "report.json").write_text(json.dumps(portboard.porter.report_of("neoforge", "1.0", "1.1", whole_rows)), encoding="utf-8")
+        (work / "standins.json").write_text(json.dumps({"key": "k1", "porter": "k1+standins " + portboard.cachekeys.content_key(*(j.read_bytes() for j in jars)),
+                                                        "step": ["1.0", "1.1"], "files": portboard.porter.standin_files("neoforge", "1.0", "1.1")}), encoding="utf-8")
+        asked, ported, types = [], [], {"changed": False}
+        portboard.porter.affected = lambda loader, frm, to, given, changed: (asked.append(sorted(changed)) or
+                                                                            {"affected": ["m0.jar"], "closure": sorted(changed), "typesChanged": types["changed"]})
+
+        def fake_ports(loader, frm, targets, given, runtime=False, cache=False, data_from=None, write=True):
+            ported.append(([j.name for j in given], write))
+            return {targets[0][0]: portboard.porter.report_of(loader, frm, targets[0][0], [{"mod": j.name, "unlinked": [], "silent": [], "changed": {}, "ported": "new"} for j in given])}
+        portboard.porter.jar_ports = fake_ports
+
+        def affected():
+            return portboard.board.affected_port("neoforge", "1.0", "1.1", jars, work, lambda stage, job, *a: job(*a))
+
+        report, info = affected()
+        check(asked == [] and ported == [(["m2.jar"], False)] and info["standins"] == [] and info["carried"] == 3,
+              f"with no stand-in edited only the failed port runs again: {asked} {ported} {info}")
+        (folder / "B.java").write_text("class B { int edited; }", encoding="utf-8")
+        report, info = affected()
+        rows = {m["mod"]: m for m in report["mods"]}
+        check(asked[-1] == ["a/B"] and ported[-1] == (["m0.jar", "m1.jar", "m2.jar"], False) and info["standins"] == ["1.0-1.1/a/B.java"]
+              and [m["mod"] for m in report["mods"]] == ["m0.jar", "m1.jar", "m2.jar", "m3.jar"] and rows["m3.jar"] == whole_rows[3]
+              and rows["m1.jar"]["ported"] == "new" and report["linked"] == 4 and info["carried"] == 1,
+              f"an edit ports the mods JarPort names, the ones that carried the stand-in and the failed one, and keeps the rest's rows: {ported[-1]} {report}")
+        types["changed"] = True
+        (folder / "T.java").write_text("class T { int edited; }", encoding="utf-8")
+        affected()
+        check(asked[-1] == ["a/B", "a/T"] and ported[-1][0] == ["m0.jar", "m1.jar", "m2.jar", "m3.jar"],
+              f"an edit of a stand-in type also ports every mod that carried the types: {ported[-1]}")
+        (folder / "T.java").unlink()
+        affected()
+        check(asked[-1] == ["a/B", "a/T"], f"a removed stand-in is an edit of its class: {asked[-1]}")
+        for change, undo, said in ((lambda: key.update(but="k2"), lambda: key.update(but="k1"), "input changed"),
+                                   (lambda: jars[0].write_bytes(b"jar 0, edited"), lambda: jars[0].write_bytes(b"jar 0"), "jars differ")):
+            change()
+            try:
+                affected()
+                refused = False
+            except SystemExit as stop:
+                refused = said in str(stop)
+            check(refused, f"--affected refuses when more than the stand-ins changed: {said}")
+            undo()
+    finally:
+        portboard.settings.ROOT = was_root
+        for name, value in patched.items():
+            setattr(portboard.porter, name, value)
 
 print(f"exposure: {checks} checks passed")

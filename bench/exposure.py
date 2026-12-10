@@ -1,6 +1,6 @@
 """What real mods reference of the game, ported as jars and linked against the next release: the porter's scoreboard and its to-do list.
 
-    python bench/exposure.py jars --loader neoforge|fabric --from 1.21.1 --to 1.21.2 [--type TYPE | --mods SLUG,...] [--save] [--out FILE]
+    python bench/exposure.py jars --loader neoforge|fabric --from 1.21.1 --to 1.21.2 [--type TYPE | --mods SLUG,... | --affected] [--save] [--out FILE]
     python bench/exposure.py all [--loader neoforge|fabric] [--only fabric:1.20.1] [--jobs 4] [--out FILE] [--verify]
     python bench/exposure.py all --at origin/main --out BASE.json    (any command, on another commit's porter)
     python bench/exposure.py join DIR [--out FILE]
@@ -42,7 +42,10 @@ Every stage is kept in ~/.mmt/exposure/ under the content of everything it reads
 the rules, the loaders' release lists, the JVM, each mod's jar), shared by every worktree and run on the machine, so a
 run computes only what an edit can change: an edit to JarPort ports every mod again (each one runs the code it touched),
 but reuses the downloads, the names, the map, the registry reports and most of Exposure's answers; an edit to anything else
-reuses the ports. jars prints which mods newly link, stop linking or changed their port against the run before and
+reuses the ports. A stand-in edit changes every mod's port key on its step; jars --affected then ports only the mods
+the edit can change (those naming an edited stand-in's class, a subclass of it, or a stand-in that uses it: JarPort
+--affected) and takes the others' rows from the last whole run, a partial summary for the edit-and-check loop that a whole
+run proves before landing. jars prints which mods newly link, stop linking or changed their port against the run before and
 against main's row, and the load --mods that proves only those in game. --verify computes everything again and fails where a kept answer differs (main's sweep).
 
 --save keeps a jars or load summary in bench/exposure/, named for the update and the commit it ran on, so two pull
@@ -168,6 +171,8 @@ def main():
             j.add_argument("--verify", action="store_true", help="port and ask everything again, and fail where a cached answer differs")
             j.add_argument("--type", dest="kind", help="port only the mods the last whole run held back with this type of break (or part of its text)")
             j.add_argument("--mods", help="port only these mods (Modrinth slugs, comma-separated)")
+            j.add_argument("--affected", action="store_true", help="after editing the first step's stand-ins only: port just the mods the edit can "
+                           "change, every other mod's row from the last whole run (a partial summary; a whole run proves it)")
         if name in ("load", "start-check"):
             j.add_argument("--mods", help="only these mods (Modrinth slugs, comma-separated), with the libraries they need")
         if name == "start-check":
@@ -213,7 +218,7 @@ def main():
         gamesteps.steps(a.frm, a.to)
     elif a.command == "jars":
         board.jars(a.loader, a.frm, [t.strip() for t in a.to.split(",") if t.strip()], a.save, a.out, kind=a.kind,
-             only=[m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None)
+             only=[m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, affected=a.affected)
     elif a.command == "check-plan":
         before = None
         if a.base:

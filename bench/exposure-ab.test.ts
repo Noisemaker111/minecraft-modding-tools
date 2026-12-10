@@ -231,6 +231,12 @@ test("parseArgs supports --only alias and parsePairs validates loaders, releases
     expect(() => parsePairs([bad])).toThrow(CliError);
   }
   expect(() => validateJarsSummary({ total: {}, updates: [] }, "all.json")).toThrow(CliError);
+  // A receipt is the base; --affected runs only against one (a base commit's porter has no --affected).
+  expect(parseArgs(["--base-receipt", "r", "--affected"]).affected).toBe(true);
+  for (const bad of [["--base-receipt", "r", "--base", "x"], ["--pairs", "fabric:1.21.1", "--affected"], ["--base-receipt", "r", "--affected", "--mods", "a"],
+    ["--before", "a", "--after", "b", "--base-receipt", "r"]]) {
+    expect(() => parseArgs(bad)).toThrow(CliError);
+  }
   expect(parseRelativeRef("HEAD~1")).toEqual({ base: "HEAD", steps: 1 });
   expect(parseRelativeRef("HEAD^^~2")).toEqual({ base: "HEAD", steps: 4 });
   expect(parseRelativeRef("origin/main")).toBeNull();
@@ -268,15 +274,18 @@ test("worktree lifecycle, missing ref error, shallow fallback, and end-to-end A/
         "j.add_argument('--out', required=True)",
         "j.add_argument('--mods')",
         "j.add_argument('--type')",
+        "j.add_argument('--affected', action='store_true')",
         "a = p.parse_args()",
         "state = (Path(__file__).resolve().parent.parent / 'state.txt').read_text().strip()",
         "sys.stderr.write(f'[  0.1 s] stub state={state}\\n')",
-        "linked = ['a--a.jar', 'b--b.jar'] if state == 'after' else []",
-        "verdicts = {'a--a.jar': {'left': [] if state == 'after' else ['call: X.a()V'], 'types': [], 'ported': state},",
-        "            'b--b.jar': {'left': [] if state == 'after' else ['call: X.b()V'], 'types': [], 'ported': state}}",
-        "summary = {'loader': a.loader, 'from': a.frm, 'to': a.to, 'modsRead': 2, 'modsThatLink': len(linked),",
-        "           'modsThatLinkAndData': len(linked), 'brokenUses': 0 if state == 'after' else 2, 'loaderUses': 0,",
-        "           'links': linked, 'unreadable': {}, 'verdicts': verdicts, 'types': [], 'top': []}",
+        "only = sorted(a.mods.split(',')) if a.mods else None",
+        "mods = [m for m in ['a', 'b'] if not only or m in only]",
+        "linked = [f'{m}--{m}.jar' for m in mods] if state == 'after' else []",
+        "verdicts = {f'{m}--{m}.jar': {'left': [] if state == 'after' else [f'call: X.{m}()V'], 'types': [], 'ported': state,",
+        "                              'codeLeft': 0 if state == 'after' else 1} for m in mods}",
+        "summary = {'loader': a.loader, 'from': a.frm, 'to': a.to, 'modsRead': len(mods), 'modsThatLink': len(linked),",
+        "           'modsThatLinkAndData': len(linked), 'brokenUses': 0 if state == 'after' else len(mods), 'loaderUses': 0,",
+        "           'links': linked, 'unreadable': {}, 'verdicts': verdicts, 'types': [], 'top': [], **({'only': only} if only else {})}",
         "Path(a.out).write_text(json.dumps(summary), encoding='utf-8')",
       ].join("\n") + "\n",
     );
@@ -303,6 +312,49 @@ test("worktree lifecycle, missing ref error, shallow fallback, and end-to-end A/
     expect(wtList.split(/\r?\n/).filter((l) => l.startsWith("worktree "))).toHaveLength(1);
     const abRuns = join(repo, ".runs", "exposure-ab");
     expect(!existsSync(abRuns) || Bun.spawnSync(["git", "worktree", "list"], { cwd: repo }).stdout.toString().includes("wt-base") === false).toBe(true);
+
+    // 1b. Git mode kept the base as a receipt; --base-receipt reads it and runs only the head: the working tree as it is,
+    // an unstaged edit included, and no base worktree.
+    const receiptDir = join(repo, ".runs", "exposure-ab", "receipts", `${shaBefore.slice(0, 12)}-all`);
+    const kept = JSON.parse(readFileSync(join(receiptDir, "receipt.json"), "utf8"));
+    expect(kept.base.sha).toBe(shaBefore);
+    expect(kept.files).toEqual({ "fabric:1.21.1:1.21.2": "fabric-1.21.1-1.21.2.json" });
+    expect(e2eRun.stderr).toContain(`--base-receipt ${receiptDir}`);
+    const fromReceipt = runCli(["--root", repo, "--base-receipt", receiptDir, "--json"]);
+    expect(fromReceipt.exitCode).toBe(0);
+    const viaReceipt = JSON.parse(fromReceipt.stdout);
+    expect(viaReceipt.mode).toBe("receipt");
+    expect(viaReceipt.base.sha).toBe(shaBefore);
+    expect(viaReceipt.totals.newlyLinked).toBe(2);
+    expect(viaReceipt.pairs[0].seconds.base).toBeUndefined();
+    expect(fromReceipt.stderr).not.toContain("creating detached worktree");
+    expect(fromReceipt.stderr).toContain("stub state=after");
+    writeFileSync(join(repo, "state.txt"), "before\n"); // unstaged: the head is the working tree as it is
+    const unstaged = runCli(["--root", repo, "--base-receipt", receiptDir, "--json"]);
+    expect(unstaged.exitCode).toBe(0);
+    expect(JSON.parse(unstaged.stdout).totals.newlyLinked).toBe(0);
+    writeFileSync(join(repo, "state.txt"), "after\n");
+    // A head run of fewer mods than the receipt holds counts over the mods both ran.
+    const fewer = runCli(["--root", repo, "--base-receipt", receiptDir, "--mods", "a", "--json"]);
+    expect(fewer.exitCode).toBe(0);
+    const scoped = JSON.parse(fewer.stdout).pairs[0];
+    expect(scoped.scoped).toEqual({ before: 2, after: 1 });
+    expect(scoped.modsThatLink).toEqual({ before: 0, after: 1, delta: 1 });
+    expect(scoped.brokenUses).toEqual({ before: 1, after: 0, delta: -1 });
+    expect(scoped.newlyLinked).toEqual(["a--a.jar"]);
+    // A receipt of some mods has no base for others; a receipt names its pairs.
+    const someDir = join(root, "receipt-a");
+    expect(runCli(["--root", repo, "--base", "HEAD~1", "--pairs", "fabric:1.21.1:1.21.2", "--mods", "a", "--save-base", someDir]).exitCode).toBe(0);
+    expect(JSON.parse(readFileSync(join(someDir, "receipt.json"), "utf8")).mods).toBe("a");
+    const outside = runCli(["--root", repo, "--base-receipt", someDir, "--mods", "b"]);
+    expect(outside.exitCode).toBe(2);
+    expect(outside.stderr).toContain("no base for b");
+    const otherPair = runCli(["--root", repo, "--base-receipt", someDir, "--pairs", "fabric:1.21.1:1.21.2,neoforge:1.21.1:1.21.2"]);
+    expect(otherPair.exitCode).toBe(2);
+    // One saved jars summary is a receipt of its pair and mods.
+    const single = runCli(["--root", repo, "--base-receipt", join(someDir, "fabric-1.21.1-1.21.2.json"), "--json"]);
+    expect(single.exitCode).toBe(0);
+    expect(JSON.parse(single.stdout).pairs[0].newlyLinked).toEqual(["a--a.jar"]);
 
     // 2. Missing ref fails cleanly with exit 2 and leaves no worktree.
     const badRun = runCli(["--root", repo, "--base", "no-such-ref-xyz", "--pairs", "fabric:1.21.1:1.21.2"]);
