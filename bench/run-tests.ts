@@ -280,8 +280,8 @@ export const CHECKS: Record<string, Check> = {
   },
   "bun-tests": {
     jar: false,
-    // Every TypeScript file: the bench's and the tools' (tools/cloud-run.ts); the tests are bench/**/*.test.ts.
-    reads: () => gitFiles().filter((f) => f.endsWith(".ts")),
+    // Every TypeScript file (bench/ and tools/cloud-run.ts) plus the workflows and local actions bench/smallest-first.test.ts checks.
+    reads: () => gitFiles().filter((f) => f.endsWith(".ts") || f.startsWith(".github/workflows/") || f.startsWith(".github/actions/")),
     steps: async () => [{ argv: [process.execPath, "test", ...walk("bench", (p) => p.endsWith(".test.ts")).map((p) => "./" + p)] }],
   },
   copies: {
