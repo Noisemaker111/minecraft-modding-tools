@@ -62,11 +62,11 @@ and every new session started from it. These four steps keep that from happening
 
    | Work | Workflow | Whole-goal number |
    |---|---|---|
-   | Try mmt on a new mod or plugin | `.claude/skills/bench-new-mod` | commands that pass on it, before/after loop time |
-   | Port between game versions | `.claude/skills/port-a-mod` | most-downloaded mods with nothing left to port by hand, per update |
-   | Convert between loaders | `.claude/skills/convert-a-mod` | most-downloaded mods that use nothing the bridge lacks |
+   | Try mmt on a new mod or plugin | `.agents/skills/bench-new-mod` | commands that pass on it, before/after loop time |
+   | Port between game versions | `.agents/skills/port-a-mod` | most-downloaded mods with nothing left to port by hand, per update |
+   | Convert between loaders | `.agents/skills/convert-a-mod` | most-downloaded mods that use nothing the bridge lacks |
    | Modpacks | `tools/packcheck/CONTRIBUTING.md` | packs that pass as shipped, and with repairs |
-   | Make a mod faster | `.claude/skills/optimize-a-mod` | mods told what is slow and how to fix it, and mods fixed with no hand edit (0 today) |
+   | Make a mod faster | `.agents/skills/optimize-a-mod` | mods told what is slow and how to fix it, and mods fixed with no hand edit (0 today) |
 
 3. **Choose the work from a list of what real mods use, and only once that list predicts the result.** The list comes
    from a source that names the whole job (what the 150 most-downloaded mods use of the game or of a loader, read
