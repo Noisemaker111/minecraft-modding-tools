@@ -137,7 +137,7 @@ fn pin_flag(number: usize, c: Color) -> El {
     let pole = Shape::new()
         .line([3.0, 2.0], [3.0, 40.0], 1.6, LineCap::Round, ink())
         .fill((0..12).map(|i| {
-            let a = i as f32 / 12.0 * 6.283;
+            let a = i as f32 / 12.0 * std::f32::consts::TAU;
             [3.0 + 3.0 * a.cos(), 40.0 + 3.0 * a.sin()]
         }).collect::<Vec<_>>(), ink());
     el().w(36.0)

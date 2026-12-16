@@ -18,11 +18,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use rune::{App as RuneApp, AppSpec, Cx, El, Image, ImageCache, TextEdit, Titlebar, Tx, Waker};
+use rune::{App as RuneApp, AppSpec, Cx, El, Image, ImageCache, MenuItem, Shortcut, TextEdit, Titlebar, Tx, Waker};
 
 use cli::{Job, Launcher, Outcome};
 
 pub const TITLE: &str = "Minecraft Modding Tools";
+pub const DEFAULT_CONSOLE_SPLIT: f32 = 0.68;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -88,6 +89,8 @@ pub struct App {
     /// Checks still to run after this one ("Run the main checks").
     pub queue: Vec<checks::Check>,
     pub show_output: bool,
+    /// Vertical split ratio between the page and the expanded console strip.
+    pub console_split: f32,
 
     pub checks: checks::Checks,
     pub port: port::PortWizard,
@@ -110,6 +113,7 @@ fn init() -> App {
         running: None,
         queue: Vec::new(),
         show_output: true,
+        console_split: DEFAULT_CONSOLE_SPLIT,
         checks: checks::Checks::default(),
         port: port::PortWizard::default(),
         pack: pack::PackState::default(),
@@ -343,6 +347,71 @@ fn check_standalone() -> ! {
     std::process::exit(1);
 }
 
+pub fn native_menus() -> Vec<MenuItem<App>> {
+    let shortcut = |spec: &str| spec.parse::<Shortcut>().expect("valid menu shortcut");
+    vec![
+        MenuItem::new("Open Folder…", home::choose_folder)
+            .id("file-open-folder")
+            .menu("File")
+            .menu_access_key('F')
+            .access_key('O')
+            .key_equivalent(shortcut("mod+o")),
+        MenuItem::new("Port a .jar…", port::choose_jar)
+            .id("file-port-jar")
+            .menu("File")
+            .access_key('J')
+            .key_equivalent(shortcut("mod+shift+o")),
+        MenuItem::with_action("Bench", |s: &mut App, _| s.screen = Screen::Project)
+            .id("view-bench")
+            .menu("View")
+            .menu_access_key('V')
+            .access_key('B')
+            .key_equivalent(shortcut("mod+1")),
+        MenuItem::with_action("Checks", |s: &mut App, _| s.screen = Screen::Checks)
+            .id("view-checks")
+            .menu("View")
+            .access_key('C')
+            .key_equivalent(shortcut("mod+2")),
+        MenuItem::with_action("Port", |s: &mut App, _| s.screen = Screen::Port)
+            .id("view-port")
+            .menu("View")
+            .access_key('P')
+            .key_equivalent(shortcut("mod+3")),
+        MenuItem::with_action("Modpack", |s: &mut App, _| s.screen = Screen::Pack)
+            .id("view-pack")
+            .menu("View")
+            .access_key('M')
+            .key_equivalent(shortcut("mod+4")),
+        MenuItem::with_action("Measure", |s: &mut App, _| s.screen = Screen::Perf)
+            .id("view-perf")
+            .menu("View")
+            .access_key('E')
+            .key_equivalent(shortcut("mod+5")),
+        MenuItem::separator().menu("View"),
+        MenuItem::with_action("Toggle Output", |s: &mut App, _| s.show_output = !s.show_output)
+            .id("view-toggle-output")
+            .menu("View")
+            .access_key('O')
+            .key_equivalent(shortcut("mod+j")),
+        MenuItem::with_action("Run Every Station", |s: &mut App, _| {
+            if s.project.is_some() && !s.busy() {
+                s.screen = Screen::Checks;
+                checks::run_all(s);
+            }
+        })
+        .id("run-all-checks")
+        .menu("Run")
+        .menu_access_key('R')
+        .access_key('R')
+        .key_equivalent(shortcut("mod+r")),
+        MenuItem::with_action("Stop Current Command", |s: &mut App, _| s.cancel())
+            .id("run-stop")
+            .menu("Run")
+            .access_key('S')
+            .key_equivalent(shortcut("mod+.")),
+    ]
+}
+
 fn main() {
     if std::env::args().any(|a| a == "--check-standalone") {
         check_standalone();
@@ -356,10 +425,13 @@ fn main() {
         poll: Some(poll),
         ..AppSpec::new(TITLE, (1120.0, 760.0), init, view)
     };
-    RuneApp::new(spec)
+    let mut app = RuneApp::new(spec)
         .titlebar(Titlebar::new(shell::TITLEBAR))
         .on_close(|s: &mut App, _tx| {
             s.cancel();
-        })
-        .run();
+        });
+    for item in native_menus() {
+        app = app.menu_item(item);
+    }
+    app.run();
 }
