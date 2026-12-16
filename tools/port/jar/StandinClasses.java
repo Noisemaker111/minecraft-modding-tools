@@ -761,7 +761,7 @@ final class StandinClasses {
      * jar's whole name): two mods carrying one stand-in never put two copies of a package on the game. Adds them to entries and
      * points the classes that use them there; nothing when none is used.
      */
-    private static final byte[] STANDIN_BYTES = STANDIN.getBytes(StandardCharsets.ISO_8859_1);
+    private static final JarEntries.Needle STANDIN_NEEDLE = new JarEntries.Needle(STANDIN);
     private static final Pattern STANDIN_REF = Pattern.compile(Pattern.quote(STANDIN) + "[\\w/$]+");
 
     void bundle(JarPort.Mod mod, Map<String, byte[]> rewritten, Map<String, byte[]> entries, String jarName) {
@@ -771,7 +771,7 @@ final class StandinClasses {
         Set<String> used = new TreeSet<>();
         Deque<byte[]> todo = new ArrayDeque<>();
         for (byte[] bytes : rewritten.values()) {
-            if (JarEntries.indexOf(bytes, STANDIN_BYTES) >= 0) {
+            if (STANDIN_NEEDLE.indexIn(bytes) >= 0) {
                 todo.add(bytes);
             }
         }
@@ -813,7 +813,7 @@ final class StandinClasses {
             }
         };
         for (var e : rewritten.entrySet()) {
-            if (JarEntries.indexOf(e.getValue(), STANDIN_BYTES) >= 0) {
+            if (STANDIN_NEEDLE.indexIn(e.getValue()) >= 0) {
                 e.setValue(relocate(e.getValue(), move));
             }
         }
