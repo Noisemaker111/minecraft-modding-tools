@@ -138,7 +138,7 @@ final class Overrides {
      * parameter worked out from a new one as the game's own code does (graphics.pose()), and the lambda is made for the
      * new method (Sites.capturing writes it). One that cannot move is reported: the interface's method would go unwritten.
      */
-    private static final byte[] LAMBDA_METAFACTORY = "java/lang/invoke/LambdaMetafactory".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    private static final JarEntries.Needle LAMBDA_NEEDLE = new JarEntries.Needle("java/lang/invoke/LambdaMetafactory");
 
     /** Pure bytecode scan of a class's LambdaMetafactory invokedynamics (safe to run in parallel). */
     static List<Object[]> scanLambdas(byte[] bytes) {
@@ -146,7 +146,7 @@ final class Overrides {
     }
 
     static List<Object[]> scanLambdas(byte[] bytes, Set<String> changedInterfaces) {
-        if (bytes == null || bytes.length < 8 || (((bytes[6] & 0xFF) << 8) | (bytes[7] & 0xFF)) < Opcodes.V1_8 || JarEntries.indexOf(bytes, LAMBDA_METAFACTORY) < 0) {
+        if (bytes == null || bytes.length < 8 || (((bytes[6] & 0xFF) << 8) | (bytes[7] & 0xFF)) < Opcodes.V1_8 || LAMBDA_NEEDLE.indexIn(bytes) < 0) {
             return List.of();
         }
         if (changedInterfaces != null && (changedInterfaces.isEmpty() || !JarEntries.referencesAny(bytes, changedInterfaces::contains))) {
