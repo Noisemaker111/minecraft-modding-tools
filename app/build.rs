@@ -3,6 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    // Match macOS/Linux's 8 MiB main-thread stack on Windows MSVC (default 1 MiB overflows in debug layout/paint).
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     println!("cargo:rerun-if-env-changed=MMT_EMBED_JAR");
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let dest = out_dir.join("embedded.rs");

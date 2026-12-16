@@ -3,6 +3,7 @@
 //! follows a running command.
 
 use rune::{Color, Cursor, Cx, El, ScrollSpec, Transition, col, el, row, text};
+use rune_kit::{ScrollBar, SplitPane};
 
 use crate::cli::Outcome;
 use crate::theme::{self, Kind, graphite, ink, moss, ochre, paper, pencil, rule, rust};
@@ -176,7 +177,8 @@ pub fn plain_step(step: &str) -> String {
 }
 
 /// The notebook strip: what the running command prints, lined like a page.
-fn console(s: &App) -> Option<El> {
+/// Returns `(element, expanded)` so an expanded strip can share a vertical `SplitPane` with the page.
+fn console(s: &App) -> Option<(El, bool)> {
     let r = s.running.as_ref()?;
     let snap = r.job.snapshot(if s.show_output { 160 } else { 0 });
     let running = snap.done.is_none();
@@ -215,31 +217,41 @@ fn console(s: &App) -> Option<El> {
         head = head.child(theme::button("dismiss", "Put away", Kind::Plain, true, |s: &mut App, _| s.running = None));
     }
     let mut strip = col().key("console").w_full().fill(paper()).child(el().w_full().h(1.0).fill(rule())).child(head);
-    strip = theme::resting(strip, 1.2);
-    if s.show_output {
-        let first = r.job.total_lines().saturating_sub(snap.lines.len());
-        let mut lines = col().key("console-lines").w_full().px(26.0).pb(12.0);
-        if snap.lines.is_empty() {
-            let words = if running { "Nothing printed yet." } else { "It printed nothing." };
-            lines = lines.child(text(words).font(theme::italic(14.0)).color(pencil()));
-        }
-        let count = snap.lines.len();
-        for (i, l) in snap.lines.iter().enumerate() {
-            let mut line = row()
-                .w_full()
-                .h(21.0)
-                .gap(14.0)
-                .center_y()
-                .child(text(format!("{:>4}", first + i + 1)).font(theme::mono(11.0)).color(pencil()).w(32.0))
-                .child(text(l.clone()).font(theme::mono(12.5)).color(line_color(l)).truncate().grow(1.0).min_w(0.0));
-            if running && i + 1 == count {
-                line = line.child(el().size(7.0, 14.0).fill(ink()).looping(rune::LoopSpec::opacity(1.0, 0.0, 0.0, 1.0)));
-            }
-            lines = lines.child(line);
-        }
-        strip = strip.child(el().w_full().h(1.0).fill(rule())).child(col().w_full().h(200.0).child(lines.scroll(ScrollSpec { stick_bottom: true }).h_full().min_h(0.0)));
+    if !s.show_output {
+        return Some((theme::resting(strip, 1.2), false));
     }
-    Some(strip)
+    let first = r.job.total_lines().saturating_sub(snap.lines.len());
+    let mut lines = col().key("console-lines").w_full().px(26.0).pb(12.0);
+    if snap.lines.is_empty() {
+        let words = if running { "Nothing printed yet." } else { "It printed nothing." };
+        lines = lines.child(text(words).font(theme::italic(14.0)).color(pencil()));
+    }
+    let count = snap.lines.len();
+    for (i, l) in snap.lines.iter().enumerate() {
+        let mut line = row()
+            .w_full()
+            .h(21.0)
+            .gap(14.0)
+            .center_y()
+            .child(text(format!("{:>4}", first + i + 1)).font(theme::mono(11.0)).color(pencil()).w(32.0))
+            .child(text(l.clone()).font(theme::mono(12.5)).color(line_color(l)).truncate().grow(1.0).min_w(0.0));
+        if running && i + 1 == count {
+            line = line.child(el().size(7.0, 14.0).fill(ink()).looping(rune::LoopSpec::opacity(1.0, 0.0, 0.0, 1.0)));
+        }
+        lines = lines.child(line);
+    }
+    let scroller = lines
+        .scroll(ScrollSpec { stick_bottom: true })
+        .scroll_bar_styled(theme::scrollbar(true, Some(21.0)))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0);
+    strip = strip
+        .h_full()
+        .min_h(0.0)
+        .child(el().w_full().h(1.0).fill(rule()))
+        .child(scroller);
+    Some((strip, true))
 }
 
 fn notice(words: &str, c: Color) -> El {
@@ -269,20 +281,47 @@ pub fn frame(s: &App, cx: &mut Cx<App>, page: El) -> El {
     }
     // Each page is its own keyed layer: changing pages slides the new one down into place.
     let screen_key = format!("page-{:?}", s.screen).to_lowercase();
+    let page_scroll = col()
+        .key(format!("{screen_key}-scroll"))
+        .w_full()
+        .h_full()
+        .child(col().w_full().px(40.0).pt(20.0).pb(48.0).child(page))
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_bar_styled(theme::scrollbar(false, None));
     let page_layer = el()
         .key(screen_key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .transition(Transition::offset(0.0, -12.0).combined(Transition::opacity()))
-        .child(col().w_full().h_full().child(col().w_full().px(40.0).pt(20.0).pb(48.0).child(page)).scroll(ScrollSpec { stick_bottom: false }));
+        .child(page_scroll);
+    let page_host = el().w_full().h_full().min_h(0.0).child(page_layer);
     let mut main = col()
         .w_full()
         .h_full()
         .child(titlebar(s, cx))
         .child(el().w_full().h(1.0).fill(theme::oak_deep().alpha(0.35)))
-        .child(top)
-        .child(el().w_full().grow(1.0).min_h(0.0).child(page_layer));
-    if let Some(c) = console(s) {
-        main = main.child(c);
+        .child(top);
+    match console(s) {
+        Some((c, true)) => {
+            let split = SplitPane::vertical(s.console_split, page_host, c)
+                .key("bench-console-split")
+                .min_sizes(220.0, 120.0)
+                .divider_color(rule())
+                .hover_color(theme::oak_deep())
+                .active_color(ink())
+                .label("Resize output pane")
+                .on_change(|s: &mut App, r| s.console_split = r)
+                .on_double_press(|s: &mut App| s.console_split = crate::DEFAULT_CONSOLE_SPLIT)
+                .build(&theme::kit());
+            main = main.child(el().w_full().grow(1.0).min_h(0.0).child(split));
+        }
+        Some((c, false)) => {
+            main = main
+                .child(el().w_full().grow(1.0).min_h(0.0).child(page_host))
+                .child(c);
+        }
+        None => {
+            main = main.child(el().w_full().grow(1.0).min_h(0.0).child(page_host));
+        }
     }
     el().key("root")
         .w_full()

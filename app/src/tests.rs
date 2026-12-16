@@ -118,3 +118,25 @@ fn ported_jar_with_silent_overrides_shows_warning() {
     let rt = runtime(app);
     assert!(rt.find("jar-silent").is_some());
 }
+
+#[test]
+fn expanded_console_uses_resizable_split_pane() {
+    let rt = runtime(scene("checks-running"));
+    assert!(rt.find("bench-console-split").is_some(), "expanded console mounts inside SplitPane");
+    assert!(rt.find("console").is_some());
+    assert!(rt.find("console-lines").is_some());
+}
+
+#[test]
+fn port_preview_renders_structured_diff_changes() {
+    let rt = runtime(scene("port-preview"));
+    assert!(rt.find("changes").is_some(), "port preview shows diff sheet");
+}
+
+#[test]
+fn native_menus_register_expected_commands() {
+    let ids: Vec<String> = crate::native_menus().into_iter().map(|m| m.item_id().to_string()).collect();
+    assert!(ids.contains(&"file-open-folder".to_string()));
+    assert!(ids.contains(&"view-checks".to_string()));
+    assert!(ids.contains(&"run-all-checks".to_string()));
+}

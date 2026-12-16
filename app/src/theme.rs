@@ -102,7 +102,7 @@ pub fn button<S: 'static>(key: &str, words: &str, kind: Kind, enabled: bool, f: 
         b.hover(if kind == Kind::Primary { Color::WHITE.alpha(0.10) } else { ink().alpha(0.05) })
             .press(Color::BLACK.alpha(0.12))
             .cursor(Cursor::Pointer)
-            .on_press_tx(f)
+            .on_press(f)
     } else {
         b.opacity(0.4)
     }
@@ -213,7 +213,7 @@ pub fn bench() -> El {
             let base = y0 + 6.0 + (plank - 12.0) * noise(p, g * 7 + 3);
             let amp = 1.5 + 5.0 * noise(p, g * 7 + 4);
             let freq = 0.002 + 0.004 * noise(p, g * 7 + 5);
-            let phase = 6.28 * noise(p, g * 7 + 6);
+            let phase = std::f32::consts::TAU * noise(p, g * 7 + 6);
             let dark = noise(p, g * 7 + 8) > 0.3;
             let alpha = 0.07 + 0.13 * noise(p, g * 7 + 9);
             let col = if dark { oak_deep().alpha(alpha) } else { Color::WHITE.alpha(alpha * 0.8) };
@@ -231,7 +231,7 @@ pub fn bench() -> El {
             for r in 0..5 {
                 let rr = 6.0 + r as f32 * 5.0;
                 let pts: Vec<[f32; 2]> = (0..=24).map(|i| {
-                    let a = i as f32 / 24.0 * 6.283;
+                    let a = i as f32 / 24.0 * std::f32::consts::TAU;
                     [kx + rr * 2.2 * a.cos(), ky + rr * 0.8 * a.sin()]
                 }).collect();
                 s = s.stroke(pts, 1.0, oak_deep().alpha(0.18 - r as f32 * 0.025));
@@ -303,7 +303,7 @@ pub fn block(w: f32, b: Block, seed: u32) -> El {
         let rad = r as f32 / rings as f32 * 0.55 + 0.02 * noise(seed, r + 3);
         let mut pts = Vec::new();
         for k in 0..=48 {
-            let a = k as f32 / 48.0 * 6.283;
+            let a = k as f32 / 48.0 * std::f32::consts::TAU;
             let wob = 1.0 + 0.04 * (a * 3.0 + r as f32).sin();
             let (u, v) = (pu + rad * wob * a.cos(), pv + rad * wob * a.sin() * 1.2);
             if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
@@ -377,4 +377,36 @@ pub fn block_outline(w: f32) -> El {
 /// A slow breath of opacity: something on the bench is working.
 pub fn working(e: El) -> El {
     e.looping(rune::LoopSpec::opacity(1.4, 0.0, 0.35, 1.0))
+}
+
+/// Neutral light kit tokens shared by `rune-kit` scrollbars and split panes.
+pub fn kit() -> rune_kit::Kit {
+    rune_kit::Kit::neutral(false)
+}
+
+/// Scrollbar styling matched to the maker's bench: Win11 arrow-strip bars on Windows,
+/// overlay pills elsewhere, tinted in warm ink/oak/paper tones.
+pub fn scrollbar(on_paper: bool, row_pitch: Option<f32>) -> rune_kit::ScrollBarStyle {
+    let k = kit();
+    let mut style = if cfg!(target_os = "windows") {
+        let track = if on_paper { paper_shade().alpha(0.75) } else { oak_deep().alpha(0.18) };
+        rune_kit::ScrollBarStyle::windows(&k)
+            .track(track)
+            .thumb(graphite().alpha(0.45))
+            .thumb_hover(ink().alpha(0.62))
+            .thumb_press(ink().alpha(0.82))
+            .arrow_ink(graphite().alpha(0.72))
+            .arrow_ink_hover(ink())
+            .arrow_hover(ink().alpha(0.08))
+            .arrow_press(ink().alpha(0.15))
+    } else {
+        rune_kit::ScrollBarStyle::neutral(false)
+            .thumb(graphite().alpha(0.42))
+            .thumb_hover(ink().alpha(0.65))
+            .thumb_press(ink().alpha(0.85))
+    };
+    if let Some(pitch) = row_pitch {
+        style = style.row_pitch(pitch);
+    }
+    style
 }

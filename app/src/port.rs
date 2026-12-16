@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use rune::{Color, El, FileDialogOptions, LineCap, LoopSpec, Path, Shape, TextEdit, Tx, canvas, col, el, oklch, row, text};
+use rune_kit::diff::{FileDiff, LineKind};
 use serde_json::Value;
 
 use crate::cli::Outcome;
@@ -139,13 +140,6 @@ fn undo(s: &mut App) {
     s.start("Undoing the port", Purpose::PortUndo, args);
 }
 
-fn changed_lines(before: &str, after: &str) -> (Vec<String>, Vec<String>) {
-    let b: Vec<&str> = before.lines().collect();
-    let a: Vec<&str> = after.lines().collect();
-    let removed = b.iter().filter(|l| !a.contains(l)).map(|l| l.to_string()).collect();
-    let added = a.iter().filter(|l| !b.contains(l)).map(|l| l.to_string()).collect();
-    (removed, added)
-}
 
 
 /// How the route is inked: pencil until previewed, ink once it is known, then the result's colour.
@@ -229,7 +223,7 @@ fn contours() -> Shape {
 
 fn circle(c: [f32; 2], r: f32) -> Vec<[f32; 2]> {
     (0..24).map(|i| {
-        let a = i as f32 / 24.0 * 6.283;
+        let a = i as f32 / 24.0 * std::f32::consts::TAU;
         [c[0] + r * a.cos(), c[1] + r * a.sin()]
     }).collect()
 }
@@ -432,13 +426,37 @@ fn changes(s: &App, o: &Outcome) -> Option<El> {
     for e in list.iter().take(12) {
         let file = e["file"].as_str().unwrap_or("");
         let file = file.strip_prefix(&root).unwrap_or(file).trim_start_matches(['\\', '/']);
-        let (removed, added) = changed_lines(e["before"].as_str().unwrap_or(""), e["after"].as_str().unwrap_or(""));
-        let mut lines = col().w_full().gap(3.0);
-        for l in removed.iter().take(8) {
-            lines = lines.child(text(format!("−  {}", l.trim())).font(theme::mono(13.0)).color(rust()).truncate().w_full());
-        }
-        for l in added.iter().take(8) {
-            lines = lines.child(text(format!("+  {}", l.trim())).font(theme::mono(13.0)).color(moss()).truncate().w_full());
+        let diff = FileDiff::from_texts_with_context(file, e["before"].as_str().unwrap_or(""), e["after"].as_str().unwrap_or(""), 1);
+        let mut lines = col().w_full().gap(2.0);
+        let mut shown = 0usize;
+        for (hi, hunk) in diff.hunks.iter().enumerate() {
+            if shown >= 16 {
+                break;
+            }
+            if hi > 0 {
+                lines = lines.child(text(format!("@@ -{},{} +{},{} @@", hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count)).font(theme::mono(11.5)).color(pencil()).pt(4.0));
+            }
+            for line in &hunk.lines {
+                if shown >= 16 {
+                    break;
+                }
+                let (gutter, sign, color, bg) = match line.kind {
+                    LineKind::Removed => (line.old.map(|n| format!("{n:>4}")).unwrap_or_else(|| "    ".into()), "−", rust(), rust().alpha(0.06)),
+                    LineKind::Added => (line.new.map(|n| format!("{n:>4}")).unwrap_or_else(|| "    ".into()), "+", moss(), moss().alpha(0.07)),
+                    LineKind::Context => (line.new.or(line.old).map(|n| format!("{n:>4}")).unwrap_or_else(|| "    ".into()), " ", graphite(), Color::TRANSPARENT),
+                };
+                lines = lines.child(
+                    row()
+                        .w_full()
+                        .gap(10.0)
+                        .px(6.0)
+                        .py(1.0)
+                        .fill(bg)
+                        .child(text(gutter).font(theme::mono(11.5)).color(pencil()).w(32.0))
+                        .child(text(format!("{sign} {}", line.text.trim_end())).font(theme::mono(12.5)).color(color).truncate().grow(1.0).min_w(0.0)),
+                );
+                shown += 1;
+            }
         }
         c = c.child(col().w_full().gap(8.0).child(text(file.to_string()).font(theme::sans(15.0, 600.0)).color(ink())).child(lines));
     }

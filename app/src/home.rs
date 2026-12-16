@@ -228,11 +228,11 @@ fn field_line(s: &App) -> El {
 
 fn magnifier() -> El {
     let ring: Vec<[f32; 2]> = (0..=40).map(|i| {
-        let a = i as f32 / 40.0 * 6.283;
+        let a = i as f32 / 40.0 * std::f32::consts::TAU;
         [48.0 + 34.0 * a.cos(), 46.0 + 34.0 * a.sin()]
     }).collect();
     let lens: Vec<[f32; 2]> = (0..40).map(|i| {
-        let a = i as f32 / 40.0 * 6.283;
+        let a = i as f32 / 40.0 * std::f32::consts::TAU;
         [48.0 + 30.0 * a.cos(), 46.0 + 30.0 * a.sin()]
     }).collect();
     let glint = Path::new().move_to([30.0, 34.0]).quad_to([36.0, 24.0], [48.0, 22.0]);
@@ -245,7 +245,7 @@ fn magnifier() -> El {
         .stroke(ring, 6.0, theme::brass())
         .stroke(
             (0..=40).map(|i| {
-                let a = i as f32 / 40.0 * 6.283;
+                let a = i as f32 / 40.0 * std::f32::consts::TAU;
                 [48.0 + 37.0 * a.cos(), 46.0 + 37.0 * a.sin()]
             }).collect::<Vec<_>>(),
             1.4,
@@ -268,7 +268,7 @@ fn folded_map() -> El {
     s = s.stroke_path(&route, 2.0, LineCap::Round, rust());
     for (x, y) in [(14.0, 76.0), (60.0, 64.0)] {
         let dot: Vec<[f32; 2]> = (0..12).map(|i| {
-            let a = i as f32 / 12.0 * 6.283;
+            let a = i as f32 / 12.0 * std::f32::consts::TAU;
             [x + 4.0 * a.cos(), y + 4.0 * a.sin()]
         }).collect();
         s = s.fill(dot, ink());
@@ -304,11 +304,11 @@ fn parts_tray() -> El {
 
 fn tape_measure() -> El {
     let case: Vec<[f32; 2]> = (0..40).map(|i| {
-        let a = i as f32 / 40.0 * 6.283;
+        let a = i as f32 / 40.0 * std::f32::consts::TAU;
         [44.0 + 40.0 * a.cos(), 50.0 + 40.0 * a.sin()]
     }).collect();
     let hub: Vec<[f32; 2]> = (0..24).map(|i| {
-        let a = i as f32 / 24.0 * 6.283;
+        let a = i as f32 / 24.0 * std::f32::consts::TAU;
         [44.0 + 12.0 * a.cos(), 50.0 + 12.0 * a.sin()]
     }).collect();
     let mut s = Shape::new()
