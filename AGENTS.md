@@ -38,6 +38,7 @@ Use `mmt` for builds and game launches, never raw Gradle or `--no-daemon`: launc
 - Port rules: `knowledge/fixes.json`, each with a `test {error,before,after}` (`mmt dev rules --help`); game change map `coverage/changes/`.
 - Perf: `perf`, `perf-optimize` (`PERFORMANCE.md`); kept runs `coverage/perf-runs.json`, patterns `knowledge/perf-patterns.json`.
 - Receipts: `coverage/{ledger,measures}.json` (`bench/README.md`). Desktop app: `app/` (Rust on Rune). Website, `ROADMAP.md`, and jar scoreboard live on the `generated` branch (`bench/generated.py`).
+- Queued work (preserved from retired `docs/STATE.md`; evidence stays in git, `PERFORMANCE.md`, and the ledgers above): Wave 3 cloud scoreboard refresh (`cloud-exposure.yml` on `main`) then reconcile numbers and rank blocked hops. Wave 4 Engine Rail 4: mixed-mixin splitting + `@WrapOperation` receiver retyping, `StructureProcessorType`/`Screen.renderBackground`/`RecipeSerializer.codec()`/`ScreenMouseEvents` bridges, `1.21.1→1.21.2` NeoForge callback adapters, NeoForge `1.20.4→1.20.5` native tick-event adapters; optional Speed Round 3 (incremental `mod.widened` reset, route-drop re-port, skip `COMPUTE_MAXS` on untouched methods). Open decision: standalone polling bridge helpers (`bench/bridge/run-bridge.ps1`, `bench/forgebridge/run-host.ps1`) — remove or move onto `ui-check`.
 - CI on a ready PR: `portable.yml` (required: linux, windows), `integration.yml`, `app.yml`. By hand or at release: `port-check.yml`, `cloud-*.yml`.
 
 ## Gotchas
