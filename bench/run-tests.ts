@@ -466,7 +466,7 @@ const ALSO_READS: Record<string, () => string[]> = { "checkout-data": experiment
 /** What decides which checks run and how: a change to these runs every check. */
 export const RUNNER = ["bench/run-tests.ts", ".github/workflows/portable.yml", ".tool-versions"];
 /** Files no packaged jar carries. */
-const NOT_IN_JAR = ["docs/", "bench/", ".github/", ".claude/", "app/", "tools/cloud-run", "tools/ci/", "coverage/roadmap", "coverage/ledger.json",
+const NOT_IN_JAR = ["docs/", "bench/", ".github/", ".claude/", "app/", "crates/", "tools/cloud-run", "tools/ci/", "coverage/roadmap", "coverage/ledger.json",
   "coverage/measures.json", "coverage/perf-runs.json", "ROADMAP.md", "skills/"];
 
 export function inJar(path: string): boolean {
