@@ -1,0 +1,7 @@
+{
+  "minecraft:dragon_breath": "minecraft:glass_bottle",
+  "minecraft:honey_bottle": "minecraft:glass_bottle",
+  "minecraft:lava_bucket": "minecraft:bucket",
+  "minecraft:milk_bucket": "minecraft:bucket",
+  "minecraft:water_bucket": "minecraft:bucket"
+}
