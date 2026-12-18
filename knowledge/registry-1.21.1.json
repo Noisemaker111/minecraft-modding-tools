@@ -1,0 +1,8 @@
+{
+  "version": "1.21.1",
+  "loader": "vanilla",
+  "protocol": 767,
+  "minecraft:item": {
+    "minecraft:crafting_table": 300
+  }
+}
