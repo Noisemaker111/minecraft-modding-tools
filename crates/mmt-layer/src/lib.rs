@@ -1,8 +1,7 @@
 //! `mmt-layer`: shared pure-Rust ingestion crate owned by `modding-accelerator` (MMT).
 //!
-//! Both `mc-hyper` (server) and `mc-client-hyper` (client) depend directly on this crate
-//! so every update to MMT's version change maps, loader bridges, port rules, pack fixes,
-//! and performance patterns updates both runtimes from one source of truth.
+//! Shared contract for the server and client. Check each runtime manifest for
+//! adoption and its lockfile for the resolved implementation revision.
 
 pub mod changes;
 pub mod knowledge;

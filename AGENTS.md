@@ -1,8 +1,6 @@
 # Minecraft Modding Tools
 
-Every agent reads this whole file before every reply, so each line costs every task and outlives the change that added it. Before adding to it:
-- Keep a line here only if an agent would get most tasks wrong without it and cannot learn it from code, `--help`, or a linked doc. Goals and rationale live in `CONTRIBUTING.md`.
-- When agents repeat a mistake, fix the tool that lets them make it. Add a line only when that is not possible, and rewrite or delete the line it replaces in the same change.
+Own the shared version and loader knowledge for MC Hyper. Keep the client and server on one data source. Run `cargo test --manifest-path crates/mmt-layer/Cargo.toml` for shared changes and verify consumers separately.
 
 `mmt` tests Minecraft mods and plugins, ports mod source between versions, converts between loaders, and diagnoses modpacks. What it does and why: `README.md`, `SCOPE.md`, `CONTRIBUTING.md`. Traps: `KNOWN_ISSUES.md`. Repo skills live in `.agents/skills/`.
 
@@ -14,8 +12,6 @@ JDK 17+ for the CLI, JDK 25+ to compile the porter and benches, Bun, and Python 
 ./mmt help                            # every command
 ./mmt dev help                        # source checkout commands and short flags
 ./mmt dev test                        # checks affected by changed files (-a: every check)
-./mmt dev cloud packs|ports|convert|load|exposure   # GitHub sweeps and port game proofs
-wait-audit --since YYYY-MM-DD          # audit agent waits
 ```
 
 Use `mmt` for builds and game launches, never raw Gradle or `--no-daemon`: launches outside it outlive their command.
@@ -38,7 +34,6 @@ Use `mmt` for builds and game launches, never raw Gradle or `--no-daemon`: launc
 - Port rules: `knowledge/fixes.json`, each with a `test {error,before,after}` (`mmt dev rules --help`); game change map `coverage/changes/`.
 - Perf: `perf`, `perf-optimize` (`PERFORMANCE.md`); kept runs `coverage/perf-runs.json`, patterns `knowledge/perf-patterns.json`.
 - Receipts: `coverage/{ledger,measures}.json` (`bench/README.md`). Desktop app: `app/` (Rust on Rune). Website, `ROADMAP.md`, and jar scoreboard live on the `generated` branch (`bench/generated.py`).
-- Queued work (evidence stays in git, `PERFORMANCE.md`, and the ledgers above): Wave 3 cloud scoreboard refresh (`cloud-exposure.yml` on `main`) then reconcile numbers and rank blocked hops. Wave 4 Engine Rail 4: mixed-mixin splitting + `@WrapOperation` receiver retyping, `StructureProcessorType`/`Screen.renderBackground`/`RecipeSerializer.codec()`/`ScreenMouseEvents` bridges, `1.21.1→1.21.2` NeoForge callback adapters, NeoForge `1.20.4→1.20.5` native tick-event adapters; optional Speed Round 3 (incremental `mod.widened` reset, route-drop re-port, skip `COMPUTE_MAXS` on untouched methods). Open decision: standalone polling bridge helpers (`bench/bridge/run-bridge.ps1`, `bench/forgebridge/run-host.ps1`) — remove or move onto `ui-check`.
 - CI on a ready PR: `portable.yml` (required: linux, windows), `integration.yml`, `app.yml`. By hand or at release: `port-check.yml`, `cloud-*.yml`.
 
 ## Gotchas

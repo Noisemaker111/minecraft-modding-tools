@@ -2,6 +2,13 @@
 
 <h1 align="center">Minecraft Modding Tools</h1>
 
+## MMT in MC Hyper
+
+MMT owns version changes and loader knowledge for the Rust client and server. The [shared Rust layer](crates/mmt-layer/src/lib.rs) reads this checkout and fingerprints its inputs. The standalone tools below also serve mod authors independently.
+
+Use `cargo test --manifest-path crates/mmt-layer/Cargo.toml` for ingestion, routing and invalidation. Both runtime roles in a crate test exercise the library. Verify actual dependencies and fingerprints in each consuming process separately.
+
+
 <p align="center">
   <b>Port mods between Minecraft versions, switch loaders, fix broken modpacks, test mods in the real game, and find what makes a mod lag and how to fix it.</b>
 </p>
