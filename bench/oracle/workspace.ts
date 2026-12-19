@@ -14,3 +14,9 @@ export function adapter(file: "bot/bot.ts" | "bot/proto.ts" | "bot/neoforge.ts" 
   "lib/proc.ts" | "lib/run.ts" | "lib/server.ts") {
   return import(pathToFileURL(resolve(workspace.server, "tools", file)).href);
 }
+
+// Cargo's per-invocation override tests a local MMT change without modifying
+// either product manifest or its pinned Git dependency.
+export function localLayer() {
+  return ["--config", "paths=" + JSON.stringify([resolve(workspace.mmt, "crates/mmt-layer")])];
+}

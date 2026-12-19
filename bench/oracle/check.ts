@@ -21,4 +21,5 @@ if (Bun.argv[2] !== "--offline") {
   const transcript = /^Evidence (.+)$/m.exec(proof)?.[1];
   if (!transcript) throw Error("Missing compiled proof directory");
   run([join(import.meta.dir, "dispatch-proof.ts"), transcript]);
+  run([join(import.meta.dir, "layer-check.ts")]);
 }

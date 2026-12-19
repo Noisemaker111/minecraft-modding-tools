@@ -1,5 +1,5 @@
 import { contracts } from "./evidence.ts";
-import { workspace, adapter } from "./workspace.ts";
+import { workspace, adapter, localLayer } from "./workspace.ts";
 // Run from the server checkout with a JDK and both sibling repositories.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -43,10 +43,7 @@ wrong["minecraft:item"][key] = wire + 1;
 await Bun.write(changed, JSON.stringify(wrong));
 
 function probe(cwd: string, pkg: string) {
-  // Opt in to Cargo's dependency override for testing a local library
-  // before it is published. Leave manifests and lockfiles untouched.
-  const local = process.argv.includes("--local-layer")
-    ? ["--config", "paths=" + JSON.stringify([join(mmt, "crates/mmt-layer")])] : [];
+  const local = process.argv.includes("--local-layer") ? localLayer() : [];
   const cmd = ["cargo", ...local, "run", "--locked", "-q", "-p", pkg, "--example", "registry_probe", "--"];
   const result = JSON.parse(execute(cwd, [...cmd, fixture]));
   assert.equal(result.protocol, version.protocol_version);

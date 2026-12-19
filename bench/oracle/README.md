@@ -13,7 +13,7 @@ Use a source checkout with Bun. Run `./mmt dev oracle --help` on Linux or `mmt.c
 ./mmt dev oracle compare /absolute/path/to/stock.json /absolute/path/to/rust.json
 ```
 
-`check` generates one Java transcript, runs the server interpreter and native-first executor, and passes that exact directory to Horizon. It checks wrong values, exceptions, state and missing providers. The default uses compiled fixtures. Stock gameplay and pack compatibility require separate runs. Use trusted inputs only. Recording or replaying classes can execute code.
+`check` generates one Java transcript, runs the server interpreter and native-first executor, and passes that exact directory to Horizon. It checks wrong values, exceptions, state and missing providers. The default uses compiled fixtures. It also runs `layer-check`, which builds both registry probes against the local MMT library and verifies that changing each contract in a disposable copy changes both runtime fingerprints. Restoring the files must restore the original result. Stock gameplay and pack compatibility require separate runs. Use trusted inputs only. Recording or replaying classes can execute code.
 
 From MC Hyper use `bun tools/mmt-oracle.ts COMMAND`. From Horizon use `bun tools/hyper/oracle.ts COMMAND`. Existing script names also work. The detailed guides use paths relative to the server checkout. Commands from MMT should use absolute input paths. Keep game files and run outputs outside Git. Use disposable copies only.
 
