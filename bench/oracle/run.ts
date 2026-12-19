@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { workspace } from "./workspace.ts";
 
 const commands = [
-  "api-demand", "api-path", "api-bench", "api-parity", "compiled-proof", "dispatch-proof",
+  "api-demand", "api-path", "api-bench", "api-parity", "compiled-proof", "dispatch-proof", "enum-proof",
   "registry-proof", "registry-calls", "configuration-proof", "menu-proof", "stock-reopen",
   "neoforge-reference", "neoforge-wire", "neoforge-replay", "channel-proof", "frozen-proof",
   "play-codecs", "oracle-diff", "compare", "verify-inputs", "layer-check", "check",
