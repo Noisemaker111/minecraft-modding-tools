@@ -7,7 +7,9 @@ import java.util.regex.Pattern;
 /**
  * Compares behaviour fingerprints (Fingerprint, FINGERPRINT.md). A fingerprint is flattened to leaves keyed by path
  * ("checkpoints/100/levels/minecraft:overworld/blockEntities/3,64,-2"), lists of names become sets, and two records
- * compare leaf by leaf.
+ * compare leaf by leaf. Lists under the explicit keys {@code packets} and {@code events} are the exception: they are
+ * ordered sequences (by index, duplicates kept, including plain string lists nested inside them), never sets, and
+ * neither metadata removal, tick keying, across-version filtering nor the gate's unstable-family suppression drops them.
  *
  * Same game version: every leaf counts. Across game versions (a port): only what the mod owns is compared, after the
  * game's own renames (knowledge/fingerprint-normalise.json): its registry entries and tags, what each of its items
@@ -21,6 +23,21 @@ final class FingerprintDiff {
     static final Pattern META = Pattern.compile(
         "^(arguments|mods|loader|freezes|seeded|settled|settledAfterSeconds|loadedWhenSettled|unfrozen|schema|kind|target|out|dedicated|mode|area)(/.*)?$"
     );
+
+    /** Keys whose lists are ordered sequences, not sets: every descendant list keeps index order and duplicates. */
+    static final Set<String> ORDERED_KEYS = Set.of("packets", "events");
+
+    /** Last path segment of {@code path} (the whole path when it has no slash). */
+    static String lastSegment(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash < 0 ? path : path.substring(slash + 1);
+    }
+
+    /** Whether any segment of a flattened leaf key is an ordered-sequence key ({@code packets} or {@code events}). */
+    static boolean orderedLeaf(String key) {
+        for (String part : key.split("/")) if (ORDERED_KEYS.contains(part)) return true;
+        return false;
+    }
 
     private FingerprintDiff() {}
 
@@ -92,23 +109,36 @@ final class FingerprintDiff {
 
     /**
      * Leaves keyed by path. A list of checkpoints is keyed by tick; a list of strings is a set (each member a key with the
-     * value "+"); any other list by index.
+     * value "+"); any other list by index. A list at or below a {@code packets}/{@code events} key is always by index:
+     * order and duplicates are the behaviour, so a repeated packet is a leaf of its own and a swap moves leaves.
      */
     static Map<String, String> flatten(Object value) {
         Map<String, String> out = new TreeMap<>();
-        flatten("", value, out);
-        out.keySet().removeIf(key -> META.matcher(key).matches());
+        flatten("", value, out, false);
+        // Metadata describes the run, not the behaviour; an ordered packet/event sequence inside it is behaviour.
+        out.keySet().removeIf(key -> META.matcher(key).matches() && !orderedLeaf(key));
         return out;
     }
 
     static void flatten(String path, Object value, Map<String, String> out) {
+        flatten(path, value, out, false);
+    }
+
+    static void flatten(String path, Object value, Map<String, String> out, boolean ordered) {
+        boolean here = ordered || ORDERED_KEYS.contains(lastSegment(path));
         String prefix = path.isEmpty() ? "" : path + "/";
         if (value instanceof Map<?, ?> map) {
             if (map.isEmpty()) out.put(path, "{}");
-            for (var entry : map.entrySet()) flatten(prefix + entry.getKey(), entry.getValue(), out);
+            for (var entry : map.entrySet()) flatten(prefix + entry.getKey(), entry.getValue(), out, here);
         } else if (value instanceof List<?> list) {
             if (list.isEmpty()) {
                 out.put(path, "[]");
+                return;
+            }
+            if (here) {
+                // Ordered sequence: index every element (tick-keyed elements keep their tick as a leaf inside, so two
+                // packets in one tick cannot overwrite each other), and every nested list below stays ordered too.
+                for (int i = 0; i < list.size(); i++) flatten(prefix + i, list.get(i), out, true);
                 return;
             }
             boolean strings = true, ticks = true;
@@ -117,8 +147,15 @@ final class FingerprintDiff {
                 ticks &= item instanceof Map<?, ?> m && m.get("tick") instanceof Number;
             }
             if (strings) for (Object item : list) out.put(prefix + item, "+");
-            else if (ticks) for (Object item : list) flatten(prefix + ((Number) ((Map<?, ?>) item).get("tick")).intValue(), item, out);
-            else for (int i = 0; i < list.size(); i++) flatten(prefix + i, list.get(i), out);
+            else if (ticks) {
+                // Keyed by tick, but a repeated tick gets a suffix instead of silently overwriting the earlier entry.
+                Map<String, Integer> seen = new HashMap<>();
+                for (Object item : list) {
+                    String tick = String.valueOf(((Number) ((Map<?, ?>) item).get("tick")).intValue());
+                    int n = seen.merge(tick, 1, Integer::sum);
+                    flatten(prefix + (n == 1 ? tick : tick + "#" + n), item, out, here);
+                }
+            } else for (int i = 0; i < list.size(); i++) flatten(prefix + i, list.get(i), out, here);
         } else {
             out.put(path, value instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue()) ? String.valueOf(n.longValue()) : String.valueOf(value));
         }
@@ -211,15 +248,16 @@ final class FingerprintDiff {
         // A leaf the baselines disagree on shows that kind of state is not deterministic in this mod (which container an
         // item lands in when it orders equal targets by identity): its whole family is left to the conserved totals.
         Set<String> families = new TreeSet<>();
-        for (String key : unstable) if (!loadResidue(key)) families.add(family(key, base.get(0).getOrDefault(key, base.get(1).get(key))));
+        for (String key : unstable) if (!loadResidue(key) && !orderedLeaf(key)) families.add(family(key, base.get(0).getOrDefault(key, base.get(1).get(key))));
         Map<String, Object> examples = new LinkedHashMap<>();
         Map<String, Integer> sections = new TreeMap<>();
         Set<String> compared = new TreeSet<>();
         for (int i = 0; i < Math.min(base.size(), cand.size()); i++) {
             Map<String, String> b = base.get(i), c = cand.get(i);
             Set<String> differ = differing(b, c);
-            for (String key : b.keySet()) if (!loadResidue(key) && !families.contains(family(key, b.get(key)))) compared.add(key);
-            differ.removeIf(key -> loadResidue(key) || families.contains(family(key, b.getOrDefault(key, c.get(key)))));
+            // Ordered packets/events are never left out: no load residue and no unstable family suppresses them.
+            for (String key : b.keySet()) if (orderedLeaf(key) || (!loadResidue(key) && !families.contains(family(key, b.get(key))))) compared.add(key);
+            differ.removeIf(key -> !orderedLeaf(key) && (loadResidue(key) || families.contains(family(key, b.getOrDefault(key, c.get(key))))));
             if (differ.isEmpty()) continue;
             failures.add("run " + i + ": " + differ.size() + " leaves differ from the paired baseline (" + sectionsOf(differ) + ")");
             for (String key : differ) {
@@ -243,7 +281,8 @@ final class FingerprintDiff {
             "baselineLaunches", base.size(),
             "rule", "Every launch starts from the saved state. A leaf two baseline launches disagree on makes its family (the same section and"
                 + " block-entity type, at any position and checkpoint) unstable, left to the conserved totals and named; chunk tickets at the first"
-                + " checkpoint are what loading left. Every other leaf of each candidate equals its paired baseline's."
+                + " checkpoint are what loading left. Every other leaf of each candidate equals its paired baseline's. Ordered packets and events"
+                + " are always compared in order and are never left out as unstable or load residue."
         );
     }
 
@@ -340,10 +379,10 @@ final class FingerprintDiff {
             Map<String, String> out = new TreeMap<>();
             for (var leaf : leaves.entrySet()) {
                 String key = rename(leaf.getKey()), value = rename(leaf.getValue());
-                for (Pattern pattern : keep) if (pattern.matcher(key).matches()) {
-                    out.put(key, value);
-                    break;
-                }
+                // Ordered packets/events survive across-version filtering even when no keep pattern names them.
+                boolean kept = orderedLeaf(key);
+                for (Pattern pattern : keep) if (pattern.matcher(key).matches()) kept = true;
+                if (kept) out.put(key, value);
             }
             return out;
         }

@@ -210,6 +210,8 @@ public final class CommandTests {
             if (!listed && !Mmt.INTERNAL.contains(command)) unlisted.add(command);
         }
         check(unlisted.isEmpty(), "help lists every command mmt runs; missing: " + unlisted);
+        FingerprintDiffTest.run();
+        check(true, "fingerprint-diff compares packets and events as ordered sequences, tags as sets");
         String restartTimes = ServerCheck.text(
             Json.map(
                 "ok",
