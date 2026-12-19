@@ -152,6 +152,12 @@ async function reject(label: string, edit: (row: string[]) => boolean, message: 
   }
 }
 await reject("wrong-return", r => { r[4] = String(Number(r[4]) ^ 1); return true; }, /first mismatch/);
+await reject("aliased-copy", r => {
+  if (r[1] !== "copyMap" || r[3] !== "7") return false;
+  assert.equal(r[5], "trace:21");
+  r[5] = "trace:11";
+  return true;
+}, /state mismatch/);
 await reject("repeated-factory", r => {
   if (r[1] !== "reflected" || r[3] !== "7") return false;
   assert.equal(r[5], "trace:10");
@@ -261,7 +267,7 @@ const receipt = {
   writersWithChanges: changes.size,
   oracleSha256: new Bun.CryptoHasher("sha256").update(rows).digest("hex"),
   bytecode: results[0], nativeFirst: results[1],
-  controls: ["missing provider", "wrong return", "wrong exception", "wrong trace", "repeated comparison", "repeated factory",
+  controls: ["missing provider", "wrong return", "wrong exception", "wrong trace", "repeated comparison", "repeated factory", "aliased copy",
     ...(stacks ? ["wrong stack", "wrong block", "wrong key", "wrong registry", "wrong location", "wrong payload", "repeated callback"] : []), ...(predicates ? ["wrong predicate"] : []), ...(stock.length ? ["wrong receiver"] : []), "changed hierarchy", "overload", "damaged report"],
 };
 await Bun.write(join(run, "replay.json"), JSON.stringify(receipt, null, 2));

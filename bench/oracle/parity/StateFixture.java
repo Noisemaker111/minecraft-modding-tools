@@ -1,4 +1,6 @@
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 // Independent receiver, lambda, library and exception paths over mutable state.
@@ -11,6 +13,22 @@ public final class StateFixture {
     interface Step { int run(int input); }
     static int trace;
     public static int snapshot() { return trace; }
+
+    public static int copyMap(int x) {
+        var source = new LinkedHashMap<String, Cell>();
+        var first = new Cell(x);
+        source.put("z", first);
+        source.put("a", new Cell(7));
+        var linked = new LinkedHashMap<>(source);
+        var hashed = new HashMap<>(linked);
+        source.clear();
+        first.add(2);
+        hashed.remove("a");
+        trace = 100 * source.size() + 10 * linked.size() + hashed.size();
+        if (x == 0) new LinkedHashMap<>((java.util.Map<?, ?>) null);
+        if (linked.keySet().iterator().next() != "z") return -3;
+        return linked.get("z") == hashed.get("z") ? hashed.get("z").value : -4;
+    }
     static int divide(int x) { trace += 5; return Integer.MIN_VALUE / x; }
 
     static final class Factory {

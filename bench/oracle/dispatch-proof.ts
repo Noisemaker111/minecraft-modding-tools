@@ -58,6 +58,7 @@ for (const run of runs) {
     replay("wrong-trace", jar, /state mismatch/);
     if (receipt.controls.includes("repeated comparison")) replay("repeated-comparison", jar, /state mismatch/);
     if (receipt.controls.includes("repeated factory")) replay("repeated-factory", jar, /state mismatch/);
+    if (receipt.controls.includes("aliased copy")) replay("aliased-copy", jar, /state mismatch/);
     if (receipt.stockCalls) replay("wrong-receiver", jar, /state mismatch/);
     if (receipt.controls.includes("wrong stack")) replay("wrong-stack", jar, /first mismatch/);
     if (receipt.controls.includes("wrong block")) replay("wrong-block", jar, /first mismatch/);
