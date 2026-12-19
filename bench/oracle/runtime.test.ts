@@ -1,8 +1,8 @@
 import { validateEnum } from "./enum-values.ts";
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const home = process.env.MCHYPER_JDK;
 const tool = (name: string) => home ? join(home, "bin", name + (process.platform === "win32" ? ".exe" : "")) : name;
@@ -49,3 +49,33 @@ test("enum evidence requires a negative control and preserves the original seque
   expect(() => validateEnum(names, before, [...old, "VALUE C 4 c"])).toThrow();
   expect(() => validateEnum(["A", "B", "B"], before, after)).toThrow();
 });
+
+const receipt = process.env.MCHYPER_CONSTRUCTOR_RUN;
+test.skipIf(!receipt || !home)("original Log4j service factory preserves laziness, failure and removal", () => {
+  const rows = readFileSync(join(receipt!, "libraries.tsv"), "utf8").trimEnd().split(/\r?\n/);
+  const api = rows.filter(row => /[\\/]log4j-api-[\d.]+\.jar$/.test(row));
+  expect(api.length).toBe(1);
+  const [digest, jar] = api[0].split("\t");
+  expect(new Bun.CryptoHasher("sha256").update(readFileSync(jar)).digest("hex")).toBe(digest);
+  const dir = mkdtempSync(join(tmpdir(), "mmt-service-"));
+  const owner = "org.apache.logging.log4j.util.ServiceFactoryCalls";
+  const resource = join(dir, "META-INF", "services", owner + "$Service");
+  const cp = [dir, jar].join(delimiter);
+  function run(name: string, ...args: string[]) {
+    const p = Bun.spawnSync([tool(name), "-cp", cp, ...args], {cwd:dir});
+    if (!p.success) throw Error(p.stderr.toString());
+    return p.stdout.toString().trim();
+  }
+  try {
+    run("javac", "-proc:none", "-d", dir, join(import.meta.dir, "parity/ServiceFactoryCalls.java"));
+    mkdirSync(join(dir, "META-INF", "services"), {recursive:true});
+    for (const [provider, expected] of [["Provider", "73"], ["Broken", "91"], ["", "0"]]) {
+      if (provider) writeFileSync(resource, owner + "$" + provider + "\n");
+      else unlinkSync(resource);
+      expect(run("java", owner)).toBe(expected);
+      expect(run("java", owner, "factory")).toBe(expected);
+    }
+  } finally {
+    rmSync(dir, {recursive:true, force:true});
+  }
+}, 30000);
