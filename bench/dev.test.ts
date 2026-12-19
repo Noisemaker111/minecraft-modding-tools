@@ -26,7 +26,7 @@ test("source launcher serves help and checks copies from outside the checkout wi
   expect(help.exitCode).toBe(0);
   expect(launch(root).stdout.toString()).toBe(output);
   expect(help.stderr.toString()).toBe("");
-  for (const command of ["test", "copies", "ab", "inspect", "start", "board", "cloud", "rules"]) {
+  for (const command of ["test", "oracle", "copies", "ab", "inspect", "start", "board", "cloud", "rules"]) {
     expect(output).toContain(`mmt dev ${command}`);
   }
   expect(output).toContain("-p/--pair");

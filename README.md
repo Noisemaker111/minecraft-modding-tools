@@ -4,6 +4,8 @@
 
 ## MMT in MC Hyper
 
+Run `mmt dev oracle check` to compare one Java transcript with the Rust server and Horizon. The [shared testing guide](bench/oracle/README.md) covers offline checks, registration, packet replay, inventory, restart and the supported runtime adapters.
+
 MMT owns version changes and loader knowledge for the Rust client and server. The [shared Rust layer](crates/mmt-layer/src/lib.rs) reads this checkout and fingerprints its inputs. The standalone tools below also serve mod authors independently.
 
 Use `cargo test --manifest-path crates/mmt-layer/Cargo.toml` for ingestion, routing and invalidation. Both runtime roles in a crate test exercise the library. Verify actual dependencies and fingerprints in each consuming process separately.

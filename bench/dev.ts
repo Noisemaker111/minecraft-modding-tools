@@ -8,6 +8,7 @@ const BUN = process.execPath;
 const PAIR = "fabric:1.21.1:1.21.2";
 
 const aliases = {
+  oracle: {},
   test: { "-a": "--all", "-o": "--only", "-b": "--base", "-l": "--list" },
   copies: { "--record": "--update" },
   ab: { "-p": "--pairs", "-b": "--base", "-r": "--base-receipt", "-s": "--save-base", "-a": "--affected", "-m": "--mods", "-t": "--type", "-j": "--json" },
@@ -23,6 +24,7 @@ type Action = keyof typeof aliases;
 const HELP = `Usage: mmt dev <action> [options]
 
 Repo checks
+  mmt dev oracle --help              Run shared Minecraft comparisons and replays
   mmt dev test -o bun-tests,copies   Run checks for changed files or selected suites
       -a/--all  -o/--only SUITES  -b/--base REF  -l/--list
   mmt dev copies [--record]          Check for copied code or record removed copies
@@ -199,6 +201,7 @@ async function start(args: string[]): Promise<number> {
 }
 
 const scripts = {
+  oracle: [BUN, "bench/oracle/run.ts"],
   test: [BUN, "bench/run-tests.ts"],
   copies: [BUN, "bench/copies.ts"],
   ab: [BUN, "bench/exposure-ab.ts"],

@@ -1,0 +1,43 @@
+# Shared Minecraft comparisons
+
+MMT owns reference generation, input checks, scenarios, ordered comparisons and replay controls. MC Hyper and Horizon own the runtime hooks, socket transport, process lifecycle, desktop interaction and protected reference files. Keep the existing product commands as small entry points. Add shared checks and their documentation here.
+
+## Run a comparison
+
+Use a source checkout with Bun. Run `./mmt dev oracle --help` on Linux or `mmt.cmd dev oracle --help` on Windows. The offline suite needs only MMT. For engine tests, put the server and Horizon fork beside this checkout under `mc-hyper` and `mc-client-hyper`, or set `MC_HYPER_ROOT` and `HORIZON_ROOT`. From a product checkout, set `MMT_ROOT` if the sibling is not named `modding-accelerator`. Choose the fork with the Horizon integration crates. Java comparisons require JDK 25, Cargo and the target's build prerequisites.
+
+```sh
+./mmt dev oracle check --offline
+./mmt dev oracle check
+./mmt dev oracle dispatch-proof /absolute/path/to/compiled-run
+./mmt dev oracle compare /absolute/path/to/stock.json /absolute/path/to/rust.json
+```
+
+`check` generates one Java transcript, runs the server interpreter and native-first executor, and passes that exact directory to Horizon. It checks wrong values, exceptions, state and missing providers. The default uses compiled fixtures. Stock gameplay and pack compatibility require separate runs. Use trusted inputs only. Recording or replaying classes can execute code.
+
+From MC Hyper use `bun tools/mmt-oracle.ts COMMAND`. From Horizon use `bun tools/hyper/oracle.ts COMMAND`. Existing script names also work. The detailed guides use paths relative to the server checkout. Commands from MMT should use absolute input paths. Keep game files and run outputs outside Git. Use disposable copies only.
+
+| Goal | Commands | Details |
+| --- | --- | --- |
+| Rank compiled calls and find a path | `api-demand`, `api-path`, `api-bench` | [Shared API workflow](api-parity.md) |
+| Compare original Java and Rust behavior | `api-parity`, `compiled-proof`, `dispatch-proof`, `registry-calls` | [Registration and inventory](api-parity.md) |
+| Exercise stock configuration, crafting and restart | `registry-proof`, `configuration-proof`, `menu-proof`, `stock-reopen` | [Live login and recovery](vanilla-join.md) |
+| Check NeoForge channel negotiation and messages | `neoforge-reference`, `neoforge-wire`, `neoforge-replay`, `channel-proof`, `frozen-proof`, `play-codecs` | [Protocol and controls](neoforge-live.md) |
+| Compare Horizon capabilities | `oracle-diff --all --json` | Registry, model, channel and shim membership. A channel list does not establish packet order or effects. |
+| Validate recorded inputs | `verify-inputs RECEIPT.json` | Validate the three 1.21.1 knowledge files against this checkout. |
+| Check mod state on Java | `mmt fingerprint`, `mmt fingerprint-diff`, `mmt pack-check --fingerprint` | [World checkpoints and restart](../../FINGERPRINT.md) |
+| Reproduce an optimization experiment | `mmt perf`, `mmt perf-optimize` | [Measurement rules](../../PERFORMANCE.md) |
+
+## Evidence and failures
+
+`registry-proof` runs the locked products against a generated stock report and rejects an incorrect item ID. `registry-proof --local-layer` asks Cargo to use this checkout's library for the two probes. The receipt names the mode. This option checks local changes before publication and leaves the product manifests and locks unchanged. Ordinary builds use their pinned revisions. Do not compare a local probe to a locked probe as if both ran the same code.
+
+Compiled transcripts also pin the replay class files. New transcript and registry receipts carry hashes for the registry, crafting remainders and NeoForge channel definitions. Fabric recordings preserve the existing byte-digest array and add `registry-contracts.json`. Re-record stale inputs instead of editing the reference. Legacy runs retain the checks available when they were captured and report missing pins. JVM launch recipes describe process startup. They cannot reproduce gameplay actions.
+
+`menu-proof API_RUN` sends the same clicks to stock and a disposable Rust server. In the printed run folder each item has a stock session, Rust session and raw Rust packet pairs. The stock capture retains the original packet pairs and reported inventory. Run `compare ITEM.stock.json ITEM.rust.json` without starting Minecraft. Sessions use [the event format](evidence.ts). Inputs and protocol must match. Each event has a step, phase, direction, packet kind, nonempty hexadecimal bytes and optional decoded fields. The comparison stops on the first difference, preserves duplicates and requires final observations. Inventory responses separate the window and relative revision from the exact bytes of the slots and cursor. The final slots are a packet observation. Use the independent stock reopening workflow to check persistence.
+
+In `fingerprint-diff`, arrays under `packets` or `events` keep their sequence and multiplicity. Other string lists such as tag membership retain set semantics. Never sort a session to make two runs agree. Use `play-codecs` to distinguish bytes from values. Java must read the entire reply and agree on all fields. The report lists accepted byte differences explicitly.
+
+## Extending the suite
+
+Put a shared reference or scenario in this directory. Register its command in [run.ts](run.ts), cover it with a Bun test here and add a negative control that fails for the intended reason. The normal MMT test runner discovers these files. Keep private game data, generated jars, player identifiers, credentials and saves out of fixtures. Prefer one captured reference for both engines. Keep engine-specific fuzzers and native probes with their source dependencies. For a gameplay claim, verify the live connection made progress without manually draining replies and reopen a disposable save through stock. Measure speed only for equivalent work.

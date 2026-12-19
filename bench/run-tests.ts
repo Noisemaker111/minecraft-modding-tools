@@ -381,7 +381,7 @@ export const CHECKS: Record<string, Check> = {
   "bun-tests": {
     jar: false,
     // TypeScript, the launchers bench/dev.test.ts drives, and the CI files bench/smallest-first.test.ts checks.
-    reads: (changed) => changed.filter((f) => f === "mmt" || f === "mmt.cmd" || f.endsWith(".ts") || f.startsWith(".github/workflows/") || f.startsWith(".github/actions/")),
+    reads: (changed) => changed.filter((f) => f === "mmt" || f === "mmt.cmd" || f.startsWith("bench/oracle/parity/") || f.endsWith(".ts") || f.startsWith(".github/workflows/") || f.startsWith(".github/actions/")),
     // Each .test.ts file is independent; running them side-by-side in Slots cuts wall time from sum to max.
     steps: async () => [{ together: walk("bench", (p) => p.endsWith(".test.ts")).map((p) => ({ argv: [process.execPath, "test", "--timeout=30000", "./" + p] })) }],
   },

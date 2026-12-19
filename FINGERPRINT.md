@@ -50,6 +50,10 @@ against the game's own classes) or on the loader's real dedicated server (inside
 
 These show as leaves two baseline runs disagree on. A comparison leaves them out and names them.
 
+## Ordered observations
+
+Lists under `packets` and `events` preserve order and duplicates, including multiple events on one tick. Keep unordered sets such as tag members outside those sequences. See the [shared Minecraft comparisons](bench/oracle/README.md) for wire captures and Java decoding controls.
+
 ## Commands
 
 ```sh
