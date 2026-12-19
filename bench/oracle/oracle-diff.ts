@@ -62,32 +62,24 @@ export function comparePillars(golden: Golden, local: LocalOutputs, pillars: Pil
   return results;
 }
 
-function readJsonArray(file: string, keys: string[]): unknown[] | undefined {
+function readJsonArray(file: string, keys: string[], allowBare = true): string[] | undefined {
   if (!existsSync(file)) return undefined;
   try {
     const data = JSON.parse(readFileSync(file, "utf8"));
-    if (Array.isArray(data)) return data;
-    for (const k of keys) if (Array.isArray(data?.[k])) return data[k];
-    return undefined;
+    const values = allowBare && Array.isArray(data) ? data : keys.map(k => data?.[k]).find(Array.isArray);
+    // Reject the whole inventory. Dropping malformed rows can create a perfect match.
+    return values?.every((v: unknown) => typeof v === "string" && v.trim().length > 0) ? values : undefined;
   } catch { return undefined; }
 }
 
-function loadLocal(outDir: string): LocalOutputs {
+export function loadLocal(outDir: string): LocalOutputs {
   const local: LocalOutputs = {};
-  const regBlocks = readJsonArray(path.join(outDir, "registry.json"), ["blocks"]);
-  const regItems = readJsonArray(path.join(outDir, "registry.json"), ["items"]);
-  if (regBlocks || regItems) {
-    local.registry = {
-      blocks: (regBlocks ?? []).filter((v): v is string => typeof v === "string"),
-      items: (regItems ?? []).filter((v): v is string => typeof v === "string"),
-    };
-  }
-  const models = readJsonArray(path.join(outDir, "models.json"), ["models", "entries"]);
-  if (models) local.models = models.filter((v): v is string => typeof v === "string");
-  const wire = readJsonArray(path.join(outDir, "wire.json"), ["entries"]);
-  if (wire) local.wire = wire.filter((v): v is string => typeof v === "string");
-  const shims = readJsonArray(path.join(outDir, "shims.json"), ["entries"]);
-  if (shims) local.shims = shims.filter((v): v is string => typeof v === "string");
+  const blocks = readJsonArray(path.join(outDir, "registry.json"), ["blocks"], false);
+  const items = readJsonArray(path.join(outDir, "registry.json"), ["items"], false);
+  if (blocks && items) local.registry = { blocks, items };
+  local.models = readJsonArray(path.join(outDir, "models.json"), ["models", "entries"]);
+  local.wire = readJsonArray(path.join(outDir, "wire.json"), ["entries"]);
+  local.shims = readJsonArray(path.join(outDir, "shims.json"), ["entries"]);
   return local;
 }
 

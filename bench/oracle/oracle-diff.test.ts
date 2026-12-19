@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { comparePillars, type Golden } from "./oracle-diff.ts";
+import { comparePillars, loadLocal, type Golden } from "./oracle-diff.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const golden: Golden = {
   blocks: { "pipez:item_pipe": {}, "torchmaster:megatorch": {} },
@@ -9,6 +12,27 @@ const golden: Golden = {
 };
 
 describe("oracle-diff comparePillars", () => {
+  test("a malformed row invalidates the entire inventory, even beside a matching entry", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mmt-oracle-"));
+    try {
+      for (const key of ["models", "wire", "shims"] as const) {
+        const file = join(dir, key + ".json");
+        writeFileSync(file, JSON.stringify({ entries: ["probe:item"] }));
+        expect(loadLocal(dir)[key]).toEqual(["probe:item"]);
+        writeFileSync(file, JSON.stringify({ entries: ["probe:item", null] }));
+        expect(loadLocal(dir)[key]).toBeUndefined();
+      }
+      const file = join(dir, "registry.json");
+      for (const bad of [{blocks: []}, [], {items: [], blocks: [false]}]) {
+        writeFileSync(file, JSON.stringify(bad));
+        expect(loadLocal(dir).registry).toBeUndefined();
+      }
+      writeFileSync(file, JSON.stringify({blocks: ["probe:block"], items: []}));
+      expect(loadLocal(dir).registry).toEqual({blocks: ["probe:block"], items: []});
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
   test("exact match is GREEN (0 divergences on every pillar)", () => {
     const r = comparePillars(golden, {
       registry: { blocks: ["pipez:item_pipe", "torchmaster:megatorch"], items: ["pipez:item_pipe", "torchmaster:frozen_pearl"] },
