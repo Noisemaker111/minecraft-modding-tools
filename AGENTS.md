@@ -1,44 +1,29 @@
 # Minecraft Modding Tools
 
-Own the shared version and loader knowledge for MC Hyper. Keep the client and server on one data source. Run `cargo test --manifest-path crates/mmt-layer/Cargo.toml` for shared changes and verify consumers separately.
+Help authors port and test mods, and help pack maintainers diagnose and repair installations. Give MC Hyper's Rust server and Horizon client a shared account of what changes across game versions and loaders, backed by observations from Java.
 
-`mmt` tests Minecraft mods and plugins, ports mod source between versions, converts between loaders, and diagnoses modpacks. What it does and why: `README.md`, `SCOPE.md`, `CONTRIBUTING.md`. Traps: `KNOWN_ISSUES.md`. Repo skills live in `.agents/skills/`.
+## Start with the user action
 
-## Commands
+- Read [scope](SCOPE.md) for support claims and [architecture](ARCHITECTURE.md) for extension points. Discover commands with `./mmt help` and `./mmt dev help`. On Windows use `mmt.cmd` and `python` in place of `./mmt` and `python3`.
+- The CLI needs JDK 17 or newer. Use JDK 25 or newer for the porter and benches, plus Bun and Python 3.12 or newer. Launch builds and games through MMT so cleanup follows the command.
+- Run `./mmt dev test` for affected checks and add new checks through `bench/run-tests.ts`. Use Bun and TypeScript for new runner code. Keep Java to one statement per line.
+- Put scratch files, logs and clones in ignored `.runs/`. Fetch third-party inputs at runtime. Search the relevant Gradle cache or `~/.mmt` for jars. Keep game files, private profiles and credentials out of Git.
 
-JDK 17+ for the CLI, JDK 25+ to compile the porter and benches, Bun, and Python 3.12+. On Windows use `mmt.cmd` and `python` for `./mmt` and `python3`.
+## Choose the owner
 
-```sh
-./mmt help                            # every command
-./mmt dev help                        # source checkout commands and short flags
-./mmt dev test                        # checks affected by changed files (-a: every check)
-```
+- Record version changes under `coverage/changes/` and tested fixes in `knowledge/fixes.json`. Inspect them with `./mmt dev rules --help`. Derive general rules from the game's code. Avoid mod-specific rules, learning from other authors' ports and runtime AI calls.
+- Add shared Java scenarios, replay controls and ordered packet comparisons to [the oracle](bench/oracle/README.md). Register commands in `bench/oracle/run.ts`. Keep protected fixtures, engine hooks, transport, process control and desktop automation with their products.
+- The server owns world simulation, saves and shared Java execution. Horizon owns client bindings, models, input and rendering. Keep the three repositories separate. A successful port, a successful constructor and a working game session answer different questions.
 
-Use `mmt` for builds and game launches, never raw Gradle or `--no-daemon`: launches outside it outlive their command.
+## Check the result
 
-## Rules
+- For shared data run `cargo test --manifest-path crates/mmt-layer/Cargo.toml`, then `./mmt dev oracle check` with both products. Check their fingerprints, change an input to force invalidation and restore it.
+- Use `./mmt dev oracle registry-proof --local-layer` for unpublished library changes and `./mmt dev oracle registry-proof` for locked builds. `MMT_ROOT` selects data files without changing either product's Cargo lock.
+- Compare the same trusted inputs. Preserve repeated and same-tick packets in order. Re-record stale captures. Include a control that fails for the intended reason.
+- Use `./mmt dev inspect`, `./mmt dev ab` and the [pinned porting loop](bench/README.md#porting-loop). Assert state in game or on real Paper. Keep JBR's `-XX:TieredStopAtLevel=1` during hot redefinition. Restart after registry or mixin edits. Give each ART pass libraries in its input namespace.
+- Run broad sweeps with `./mmt dev cloud`. For performance comparisons interleave equivalent runs on one machine. Use [the measurement guide](PERFORMANCE.md).
 
-- Land proven commits directly on `main`. Sub-threads work in isolated worktrees and push to a branch; once proven locally or on the VPS (`bun bench/run-tests.ts` + real-scope proof), the main chat fast-forwards or cherry-picks verified commits onto `main` and pushes. `portable.yml` (`linux` + `windows`) and path-filtered `integration.yml`/`app.yml` verify every push to `main`. Use a PR only for outside contributors or large cross-cutting changes Jon wants to review first. Every commit's claims (tests pass, numbers) must match an actual run or receipt.
-- Prove the smallest real scope, in-game when changing game behavior. Use `mmt dev ab` for pinned A/B, `mmt dev inspect` for signatures, blockers, and receipts, and `mmt dev start` on a pinned mod or `mmt start-check` on changed jars ([exact loop](bench/README.md#porting-loop)). For game proof, `compute run --need cpu -- ./mmt <check> --focus <mod>` runs one mod plus dependencies. Run the branch Port check by hand with `gh workflow run port-check.yml --ref BRANCH`. Time A/B runs interleaved on one machine.
-- Sweeps go to the cloud (all packs, whole port corpus, every convert, jar scoreboard): `mmt dev cloud`; results land in `.runs/cloud/`. The scoreboard also runs with each release.
-- A test proves something users depend on and fails on a wrong answer (vary inputs; change cached inputs mid-run). Delete tests that cannot fail. Add new checks to `bench/run-tests.ts`, nowhere else; repo runners and tools are Bun + TypeScript (no new `.py` glue).
-- No runtime AI calls doing the agent's job; never learn from other mod creators' ports.
-- General handlers for a type of problem, never a rule naming one mod, file, or customer.
-- Never search the whole disk. Gradle's jars are under `~/.gradle/caches` (`modules-2/files-2.1/GROUP/NAME`, Loom's game jars in `fabric-loom/`); ours are in `~/.mmt`.
-- Scratch, logs, and clones go in ignored `.runs/`. Third-party files (game jars, mappings, mods) are downloaded at run time, never committed.
+## Land the change
 
-## Where things are
-
-- Architecture and extension rules: `ARCHITECTURE.md`. CLI: `tools/cli/Mmt.java` (entry and help), one class per command.
-- Game probes: `tools/{agent,datacheck,mixincheck,nogame,packcheck,plugincheck,servercheck}/`. Modpacks: `tools/cli/Pack*.java` (`tools/packcheck/CONTRIBUTING.md`).
-- Port rules: `knowledge/fixes.json`, each with a `test {error,before,after}` (`mmt dev rules --help`); game change map `coverage/changes/`.
-- Perf: `perf`, `perf-optimize` (`PERFORMANCE.md`); kept runs `coverage/perf-runs.json`, patterns `knowledge/perf-patterns.json`.
-- Receipts: `coverage/{ledger,measures}.json` (`bench/README.md`). Desktop app: `app/` (Rust on Rune). Website, `ROADMAP.md`, and jar scoreboard live on the `generated` branch (`bench/generated.py`).
-- CI on a ready PR: `portable.yml` (required: linux, windows), `integration.yml`, `app.yml`. By hand or at release: `port-check.yml`, `cloud-*.yml`.
-
-## Gotchas
-
-- Builds, MockBukkit, and loading prove no behavior: assert mod state in a real client, or a plugin on real Paper.
-- Keep JBR's `-XX:TieredStopAtLevel=1` (C2 with hot redefinition crashes). Registry and mixin edits need a restart.
-- The pack probe is written in Mojang names; each ART pass needs `--lib` in its input's names.
-- Java: one statement per line.
+- Land verified commits on `main`. Keep delegated edits isolated for integration by the lead. Reserve pull requests for outside contributions or requested review. Check the portable Linux and Windows jobs and affected integration or app jobs.
+- Keep the website, roadmap and jar scoreboard on the `generated` branch. Use `bench/generated.py` for generation. Ground claims in reproducible checks or receipts.

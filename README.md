@@ -2,18 +2,9 @@
 
 <h1 align="center">Minecraft Modding Tools</h1>
 
-## MMT in MC Hyper
+Minecraft Modding Tools (MMT) helps authors port mods, switch loaders and test what actually happens in game. Pack maintainers can diagnose a broken installation, check a proposed repair and find what makes a pack slow.
 
-Run `mmt dev oracle check` to compare one Java transcript with the Rust server and Horizon. The [shared testing guide](bench/oracle/README.md) covers offline checks, registration, packet replay, inventory, restart and the supported runtime adapters.
-
-MMT owns version changes and loader knowledge for the Rust client and server. The [shared Rust layer](crates/mmt-layer/src/lib.rs) reads this checkout and fingerprints its inputs. The standalone tools below also serve mod authors independently.
-
-Use `cargo test --manifest-path crates/mmt-layer/Cargo.toml` for ingestion, routing and invalidation. Both runtime roles in a crate test exercise the library. Verify actual dependencies and fingerprints in each consuming process separately.
-
-
-<p align="center">
-  <b>Port mods between Minecraft versions, switch loaders, fix broken modpacks, test mods in the real game, and find what makes a mod lag and how to fix it.</b>
-</p>
+MMT also supplies the Minecraft knowledge and Java reference tests used by [MC Hyper](#mmt-in-mc-hyper). A change in how Minecraft registers a block can break a port, the Rust server and the Horizon client. Recording the change once gives all three a way to check their behavior.
 
 <p align="center">
   <a href="https://github.com/Noisemaker111/minecraft-modding-tools/releases/latest/download/mmt-desktop.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download_for_Windows-.exe-5d9c3f?style=for-the-badge"></a>
@@ -92,10 +83,22 @@ Run `mmt help` for every command and `mmt help <command>` for options.
 - **Anything that can't be updated automatically is listed clearly** instead of guessed.
 - **Operating systems:** Game checks are proven on Windows and partly on Linux; macOS game checks are not verified yet.
 
+## MMT in MC Hyper
+
+MC Hyper is working toward running existing Java Edition packs on a Rust server and a Rust client built on Horizon. MMT answers two questions for both projects.
+
+**What changed?** The [shared Rust library](crates/mmt-layer/src/lib.rs) reads version changes, loader rules and versioned game data. Each product fingerprints its inputs. A mismatched fingerprint can explain why a client and server disagree before either one runs a mod.
+
+**What should happen?** The [reference suite](bench/oracle/README.md) runs original Java code and records the results. The server's Rust interpreter, its native execution path and Horizon replay the same cases. For network scenarios, checks preserve packet order and repetitions. A wrong registry ID must make the comparison fail.
+
+For example, a mod can register a switch with an inventory item. MMT can capture its registration and the messages stock Java sends. The server decides whether placement succeeds and saves the block. Horizon maps the server's IDs and draws the switch. Checking the saved world in stock is a separate test. The porting support table above describes MMT's tools. It does not predict which packs the two Rust runtimes can play.
+
+From a source checkout, run `./mmt dev oracle --help` to see the available comparisons. With sibling `mc-hyper` and `mc-client-hyper` checkouts, use `./mmt dev oracle check` to test both products. On Windows use `mmt.cmd` in place of `./mmt`. The [setup guide](bench/oracle/README.md) lists the prerequisites, alternate paths and offline checks.
+
 ## More
 
-- [`SCOPE.md`](SCOPE.md) — exact compatibility matrix and verified numbers
-- [`ROADMAP.md`](https://github.com/Noisemaker111/minecraft-modding-tools/blob/generated/ROADMAP.md) — where the project is going next
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — how to contribute and build from source
-- [Porting proof](bench/README.md#porting-loop) — inspect a blocker, compare pinned ports, and read startup receipts
-- [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) — common setup traps
+- [Scope](SCOPE.md) covers verified versions and limits.
+- [Roadmap](https://github.com/Noisemaker111/minecraft-modding-tools/blob/generated/ROADMAP.md) describes upcoming work.
+- [Contributing](CONTRIBUTING.md) and [architecture](ARCHITECTURE.md) explain the build and where to add a rule.
+- [Porting proof](bench/README.md#porting-loop) walks through a blocker, pinned comparisons and startup receipts.
+- [Known issues](KNOWN_ISSUES.md) covers common setup traps.
