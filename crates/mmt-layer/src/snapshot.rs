@@ -103,6 +103,56 @@ impl MmtSnapshot {
     }
 }
 
+/// Versioned knowledge contracts in `knowledge/` whose contents must bust
+/// downstream caches exactly like the fixed catalogues above. Matched by
+/// filename prefix so a new version (e.g. `registry-1.22.json`) is picked up
+/// without a code change, while older checkouts that predate a family simply
+/// contribute no files for it.
+const VERSIONED_KNOWLEDGE_PREFIXES: [&str; 3] = [
+    "registry-",
+    "crafting-remainders-",
+    "neoforge-network-",
+];
+
+fn versioned_knowledge_files(kdir: &Path) -> Result<Vec<PathBuf>, MmtError> {
+    let entries = match fs::read_dir(kdir) {
+        Ok(entries) => entries,
+        // Older/minimal fixtures may not have a knowledge directory at all;
+        // they contribute no versioned contracts rather than failing to load.
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => {
+            return Err(MmtError::Io {
+                path: kdir.to_path_buf(),
+                source,
+            })
+        }
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| MmtError::Io {
+            path: kdir.to_path_buf(),
+            source,
+        })?;
+        let path = entry.path();
+        if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if VERSIONED_KNOWLEDGE_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            files.push(path);
+        }
+    }
+    // read_dir order is unspecified; sort by file name so the aggregate hash
+    // depends only on the contract set and contents, never on enumeration.
+    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    Ok(files)
+}
+
 fn compute_fingerprint(root: &MmtRoot, changes: &ChangeGraph) -> Result<LayerFingerprint, MmtError> {
     let kdir = root.knowledge_dir();
     let cdir = root.changes_dir();
@@ -119,7 +169,9 @@ fn compute_fingerprint(root: &MmtRoot, changes: &ChangeGraph) -> Result<LayerFin
     for step in changes.step_paths() {
         files.push(step.to_path_buf());
     }
+    files.extend(versioned_knowledge_files(&kdir)?);
     files.sort();
+    files.dedup();
 
     let mut hasher = Sha256::new();
     for path in &files {
