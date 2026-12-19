@@ -862,14 +862,20 @@ export function sweepStaleRuns(root: string): void {
   if (!existsSync(baseDir)) return;
   let pruned = false;
   for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.startsWith("run-")) continue;
+    if (!entry.isDirectory()) continue;
+    // The name publishes ownership at mkdir time. A concurrent run can see
+    // the directory before the PID file exists or while it is still empty.
+    const owner = /^run-([1-9]\d*)-/.exec(entry.name);
+    if (!owner || pidAlive(Number(owner[1]))) continue;
     const runDir = join(baseDir, entry.name);
-    const pidFile = join(runDir, "pid");
-    if (existsSync(pidFile)) {
-      const pid = Number(readFileSync(pidFile, "utf8").trim());
-      if (pidAlive(pid)) continue;
+    let children;
+    try {
+      children = readdirSync(runDir, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
     }
-    for (const sub of readdirSync(runDir, { withFileTypes: true })) {
+    for (const sub of children) {
       if (sub.isDirectory() && sub.name.startsWith("wt-")) {
         git(["worktree", "remove", "--force", join(runDir, sub.name)], root);
         pruned = true;

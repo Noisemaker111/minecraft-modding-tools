@@ -22,6 +22,21 @@ import {
   validateJarsSummary,
 } from "./exposure-ab.ts";
 
+test("a concurrent sweep preserves an active run before its PID marker is ready", () => {
+  const root = mkdtempSync(join(tmpdir(), "exposure-ab-sweep-"));
+  try {
+    const active = join(root, ".runs", "exposure-ab", `run-${process.pid}-starting`);
+    mkdirSync(active, { recursive: true });
+    sweepStaleRuns(root);
+    expect(existsSync(active)).toBe(true);
+    writeFileSync(join(active, "pid"), "");
+    sweepStaleRuns(root);
+    expect(existsSync(active)).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function makeSummary(overrides: Partial<JarsSummary> = {}): JarsSummary {
   return {
     loader: "fabric",
@@ -340,7 +355,7 @@ test("worktree lifecycle, missing ref error, shallow fallback, and end-to-end A/
         if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
       })(),
     ]);
-    expect(fromReceipt.exitCode).toBe(0);
+    expect(fromReceipt.exitCode, fromReceipt.stderr).toBe(0);
     const viaReceipt = JSON.parse(fromReceipt.stdout);
     expect(viaReceipt.mode).toBe("receipt");
     expect(viaReceipt.base.sha).toBe(shaBefore);
@@ -349,7 +364,7 @@ test("worktree lifecycle, missing ref error, shallow fallback, and end-to-end A/
     expect(fromReceipt.stderr).not.toContain("creating detached worktree");
     expect(fromReceipt.stderr).toContain("stub state=after");
     // A head run of fewer mods than the receipt holds counts over the mods both ran.
-    expect(fewer.exitCode).toBe(0);
+    expect(fewer.exitCode, fewer.stderr).toBe(0);
     const scoped = JSON.parse(fewer.stdout).pairs[0];
     expect(scoped.scoped).toEqual({ before: 2, after: 1 });
     expect(scoped.modsThatLink).toEqual({ before: 0, after: 1, delta: 1 });

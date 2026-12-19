@@ -245,8 +245,21 @@ function mostAtOnce(spans: [number, number][]): number {
 test("a run with many checks never has more commands running than it has slots, python-style together steps too", async () => {
   const dir = mkdtempSync(join(tmpdir(), "run-tests-slots-"));
   // Each command records when it was running, from inside the process, so a span is never wider than its slot.
-  const command = (id: string) => ({ argv: [process.execPath, "-e",
-    `const s = Date.now(); await Bun.sleep(35); require("fs").writeFileSync(${JSON.stringify(join(dir, id))}, s + " " + Date.now());`] });
+  // Hold the first wave until all three slots have started. On a busy host
+  // starting the next process can take longer than the entire simulated job.
+  const command = (id: string) => ({ argv: [process.execPath, "-e", `
+    const fs = require("fs");
+    const dir = ${JSON.stringify(dir)};
+    const file = ${JSON.stringify(join(dir, id))};
+    const s = Date.now();
+    fs.writeFileSync(file, "");
+    while (fs.readdirSync(dir).length < 3) {
+      if (Date.now() - s > 10000) throw Error("three slots never started");
+      await Bun.sleep(10);
+    }
+    await Bun.sleep(35);
+    fs.writeFileSync(file, s + " " + Date.now());
+  `] });
   const fake = Array.from({ length: 12 }, (_, i) => `slots-demo-${i}`);
   for (const [i, n] of fake.entries()) {
     const steps = i === 0 ? [{ together: Array.from({ length: 8 }, (_, j) => command(`together-${j}`)) }] : [command(`${n}-a`), command(`${n}-b`)];
