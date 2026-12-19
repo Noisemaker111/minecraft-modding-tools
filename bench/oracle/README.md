@@ -41,3 +41,7 @@ In `fingerprint-diff`, arrays under `packets` or `events` keep their sequence an
 ## Extending the suite
 
 Put a shared reference or scenario in this directory. Register its command in [run.ts](run.ts), cover it with a Bun test here and add a negative control that fails for the intended reason. The normal MMT test runner discovers these files. Keep private game data, generated jars, player identifiers, credentials and saves out of fixtures. Prefer one captured reference for both engines. Keep engine-specific fuzzers and native probes with their source dependencies. For a gameplay claim, verify the live connection made progress without manually draining replies and reopen a disposable save through stock. Measure speed only for equivalent work.
+
+### Platform callers
+
+The server's `bun tools/platform-proof.ts CONSTRUCTOR_RUN` reads the Java sources here from `MMT_ROOT` and runs both sides against the same pinned inputs. `HeapShortCalls` compares annotation parsing and signed reads with and without the annotation classes. `ChannelCalls` exercises an isolated temporary filesystem and map iteration. `PinnedCalls` uses two installed configuration writers. `IdCalls` checks the mapped game's codec callbacks and numeric index lookups. Run `bun test ./bench/oracle/runtime.test.ts` for the JDK-only controls. Use `MCHYPER_JDK` to select the JDK. All game archives and generated class files stay outside the source tree.
