@@ -18,6 +18,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.PushReaction;
 
 // Use original 1.21.1 methods for construction, mutation, copies and identity.
@@ -26,6 +27,17 @@ public final class StackFixture {
     static int trace;
 
     public static int snapshot() { return trace; }
+
+    public static int blockIdentity(int n) {
+        var selected = n == 0 ? Blocks.WHEAT : n == 1 ? Blocks.CAMPFIRE : Blocks.CAVE_AIR;
+        var registry = BuiltInRegistries.BLOCK;
+        var id = registry.getKey(selected);
+        trace = id.getPath().length() * 10 + Registries.ROOT_REGISTRY_NAME.getPath().length();
+        return (registry.get(id) == selected ? 1 : 0)
+             | (registry.get(ResourceLocation.parse("minecraft:wheat")) == selected ? 2 : 0)
+             | (selected.defaultBlockState().isAir() ? 4 : 0)
+             | (registry.containsKey(ResourceLocation.parse("probe:missing")) ? 8 : 0);
+    }
 
     public static ItemStack consume(Item item, int count) {
         var stack = new ItemStack(item, count);
@@ -254,6 +266,9 @@ public final class StackFixture {
         for (int n = 0; n < 3; n++) {
             int result = registryKey(n);
             rows.append("StackFixture\tregistryKey\t(I)I\t").append(n)
+                .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
+            result = blockIdentity(n);
+            rows.append("StackFixture\tblockIdentity\t(I)I\t").append(n)
                 .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
             result = mapped(n);
             rows.append("StackFixture\tmapped\t(I)I\t").append(n)

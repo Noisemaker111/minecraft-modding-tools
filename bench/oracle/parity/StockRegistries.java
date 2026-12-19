@@ -12,6 +12,8 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 
 // Run after stock bootstrap. Access transformers can expose private fields to callers.
 public final class StockRegistries {
@@ -25,6 +27,23 @@ public final class StockRegistries {
     }
 
     public static void write() throws Exception {
+        var blocks = BuiltInRegistries.BLOCK;
+        var byBlock = new java.util.IdentityHashMap<Block, String>();
+        for (var field : Blocks.class.getDeclaredFields()) {
+            if (!matches(field, Block.class)) continue;
+            field.setAccessible(true);
+            var block = (Block) field.get(null);
+            var id = blocks.getKey(block);
+            if (id == null || blocks.get(id) != block || byBlock.containsKey(block))
+                throw new AssertionError("Unregistered or aliased block " + field);
+            byBlock.put(block, row(field, id) + "\t" + block.defaultBlockState().isAir());
+        }
+        var ordered = new java.util.ArrayList<String>();
+        for (var block : blocks) ordered.add(byBlock.get(block));
+        if (ordered.isEmpty() || ordered.contains(null) || ordered.size() != byBlock.size())
+            throw new AssertionError("Block registry and fields disagree");
+        Files.writeString(Path.of("block_fields_1_21_1.tsv"), String.join("\n", ordered) + "\n");
+
         var root = BuiltInRegistries.REGISTRY;
         var remaining = new HashSet<>(root.keySet());
         var aliases = new TreeSet<String>();
