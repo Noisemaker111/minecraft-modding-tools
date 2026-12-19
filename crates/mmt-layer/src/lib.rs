@@ -158,6 +158,19 @@ mod tests {
     }
 
     #[test]
+    fn json_line_endings_do_not_change_runtime_identity() {
+        let (tmp, knowledge) = synthetic_mmt_root("line-endings");
+        let path = knowledge.join("registry-1.21.1.json");
+        std::fs::write(&path, b"{\n\"slot\":3\n}\n").unwrap();
+        let base = fingerprint_at(&tmp, RuntimeSide::Server);
+        std::fs::write(&path, b"{\r\n\"slot\":3\r\n}\r\n").unwrap();
+        assert_eq!(base, fingerprint_at(&tmp, RuntimeSide::Client));
+        std::fs::write(&path, b"{\r\n\"slot\":4\r\n}\r\n").unwrap();
+        assert_ne!(base, fingerprint_at(&tmp, RuntimeSide::Client));
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
     fn versioned_contracts_affect_fingerprint_add_change_remove_both_sides() {
         for (contract, file) in [
             ("registry", "registry-1.21.1.json"),

@@ -115,18 +115,10 @@ const VERSIONED_KNOWLEDGE_PREFIXES: [&str; 3] = [
 ];
 
 fn versioned_knowledge_files(kdir: &Path) -> Result<Vec<PathBuf>, MmtError> {
-    let entries = match fs::read_dir(kdir) {
-        Ok(entries) => entries,
-        // Older/minimal fixtures may not have a knowledge directory at all;
-        // they contribute no versioned contracts rather than failing to load.
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => {
-            return Err(MmtError::Io {
-                path: kdir.to_path_buf(),
-                source,
-            })
-        }
-    };
+    let entries = fs::read_dir(kdir).map_err(|source| MmtError::Io {
+        path: kdir.to_path_buf(),
+        source,
+    })?;
     let mut files = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|source| MmtError::Io {
@@ -147,9 +139,6 @@ fn versioned_knowledge_files(kdir: &Path) -> Result<Vec<PathBuf>, MmtError> {
             files.push(path);
         }
     }
-    // read_dir order is unspecified; sort by file name so the aggregate hash
-    // depends only on the contract set and contents, never on enumeration.
-    files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
     Ok(files)
 }
 
@@ -186,7 +175,19 @@ fn compute_fingerprint(root: &MmtRoot, changes: &ChangeGraph) -> Result<LayerFin
             path: path.clone(),
             source,
         })?;
-        hasher.update(&bytes);
+        // These inputs are JSON. A Windows checkout may expand LF to CRLF.
+        // Preserve every other byte, including escaped newlines inside strings.
+        if bytes.contains(&b'\r') {
+            let mut canonical = Vec::with_capacity(bytes.len());
+            for (i, byte) in bytes.iter().enumerate() {
+                if *byte != b'\r' || bytes.get(i + 1) != Some(&b'\n') {
+                    canonical.push(*byte);
+                }
+            }
+            hasher.update(&canonical);
+        } else {
+            hasher.update(&bytes);
+        }
         hasher.update(b"\0");
     }
 
