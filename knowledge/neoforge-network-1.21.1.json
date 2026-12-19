@@ -1,0 +1,133 @@
+{
+  "minecraft": "1.21.1",
+  "protocol": 767,
+  "loader": "neoforge",
+  "reference": "21.1.268",
+  "universalSha256": "e6fcccbf378ebe0c8a400292f92f5308429ec18b620a024e5eb3a8801f5e43d5",
+  "builtin": [
+    "minecraft:register",
+    "minecraft:unregister",
+    "neoforge:register",
+    "neoforge:network",
+    "neoforge:modded_network_setup_failed",
+    "c:version",
+    "c:register"
+  ],
+  "channels": {
+    "1": [
+      {
+        "id": "neoforge:advanced_add_entity",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:advanced_container_set_data",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:advanced_open_screen",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:auxiliary_light_data",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:custom_time_packet",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:registry_data_map_sync",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:split",
+        "version": "1",
+        "optional": true
+      },
+      {
+        "id": "neoforge:sync_attachments",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      }
+    ],
+    "4": [
+      {
+        "id": "neoforge:config_file",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:extensible_enum_ack",
+        "version": "1",
+        "flow": 0,
+        "optional": true
+      },
+      {
+        "id": "neoforge:extensible_enum_data",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:feature_flags",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:feature_flags_ack",
+        "version": "1",
+        "flow": 0,
+        "optional": true
+      },
+      {
+        "id": "neoforge:frozen_registry",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:frozen_registry_sync_completed",
+        "version": "1",
+        "optional": true
+      },
+      {
+        "id": "neoforge:frozen_registry_sync_start",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:known_registry_data_maps",
+        "version": "1",
+        "flow": 1,
+        "optional": true
+      },
+      {
+        "id": "neoforge:known_registry_data_maps_reply",
+        "version": "1",
+        "flow": 0,
+        "optional": true
+      },
+      {
+        "id": "neoforge:split",
+        "version": "1",
+        "optional": true
+      }
+    ]
+  }
+}
