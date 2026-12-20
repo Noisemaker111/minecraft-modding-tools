@@ -26,4 +26,18 @@ public final class DispatchFixture {
         return cb.apply(x);
     }
     public static int read(int x) { return saved + x; }
+
+    private static long combine(long left, long right) {
+        return (left << 5) ^ (right >>> 32);
+    }
+
+    public static int wideArguments(int x, int y) {
+        return (int) combine(x, ((long) y << 32) | 7L);
+    }
+
+    // The sum is rounded to float before the subtraction.
+    public static int roundedSum(int x) {
+        float base = 16777216.0f;
+        return (int) ((base + x) - base);
+    }
 }
