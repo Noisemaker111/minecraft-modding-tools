@@ -8,6 +8,7 @@ import java.util.List;
 import net.minecraft.Util;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.util.ExtraCodecs;
 import net.minecraft.world.phys.Vec3;
 
@@ -141,6 +142,45 @@ public final class CodecCalls {
             return 0;
         } catch (IllegalStateException expected) {
             return input.calls == 2 ? 1 : 0;
+        }
+    }
+
+    public static int streamMap() {
+        var buffer = new int[1];
+        var trace = new int[1];
+        var base = StreamCodec.<int[], Integer>of((out, value) -> {
+            trace[0] = trace[0] * 10 + 2;
+            out[0] = value;
+        }, in -> {
+            trace[0] = trace[0] * 10 + 3;
+            return in[0];
+        });
+        var codec = base.map(value -> {
+            trace[0] = trace[0] * 10 + 4;
+            if (value < 0) throw new IllegalStateException("decode");
+            return value + 4;
+        }, value -> {
+            trace[0] = trace[0] * 10 + 1;
+            if (value < 0) throw new IllegalArgumentException("encode");
+            return value - 4;
+        });
+        codec.encode(buffer, 13);
+        if (buffer[0] != 9 || trace[0] != 12) return -1;
+        if (codec.decode(buffer) != 13 || trace[0] != 1234) return -2;
+        trace[0] = 0;
+        try {
+            codec.encode(buffer, -1);
+            return -3;
+        } catch (IllegalArgumentException expected) {
+            if (!"encode".equals(expected.getMessage()) || buffer[0] != 9 || trace[0] != 1) return -4;
+        }
+        trace[0] = 0;
+        buffer[0] = -1;
+        try {
+            codec.decode(buffer);
+            return -5;
+        } catch (IllegalStateException expected) {
+            return "decode".equals(expected.getMessage()) && trace[0] == 34 ? 1 : -6;
         }
     }
 
