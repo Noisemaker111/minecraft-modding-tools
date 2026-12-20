@@ -37,6 +37,31 @@ public final class IndexOfFixture {
         }
     }
 
+    public static int byList(int key) {
+        var left = new ArrayList<Query>();
+        var right = new ArrayList<Query>();
+        int before = comparisons;
+        if (!left.equals(right) || left.equals(null) || left.equals(new Object())) return -1;
+        var probe = new Query(key);
+        left.add(probe);
+        if (left.equals(right) || comparisons != before) return -2;
+        left.add(null);
+        right.add(new Query(key));
+        right.add(probe);
+        if (key == 0) probe.replaceNext = left;
+        boolean result = java.util.Objects.equals(left, right);
+        return (result ? 100 : 0) + comparisons - before;
+    }
+
+    public static int byObjects(int key) {
+        var query = new Query(key);
+        int before = comparisons;
+        if (!java.util.Objects.equals(query, query)
+                || java.util.Objects.equals(null, query) || before != comparisons) return -1;
+        boolean same = java.util.Objects.equals(query, new Query(31));
+        return (same ? 100 : 0) + comparisons - before;
+    }
+
     public static int byIdentity(int key) {
         ArrayList<Object> values = new ArrayList<>();
         Runnable token = () -> { throw new IllegalArgumentException(); };

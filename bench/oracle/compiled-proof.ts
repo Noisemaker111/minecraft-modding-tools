@@ -109,7 +109,7 @@ const cases = join(run, "calls.tsv");
 await Bun.write(cases, rows);
 const methods = new Set(lines.map(row => row.split("\t")[1]));
 for (const name of ["bound", "captured", "read", "virtual", "callback", "collection", "interrupted", "escape", "afterThrow", "remainder", "wide",
-  "iterator", "bounds", "optional", "required", "floor", "missing", "nested", "byEquality", "byIdentity"])
+  "iterator", "bounds", "optional", "required", "floor", "missing", "nested", "byEquality", "byIdentity", "byList", "byObjects"])
   assert(methods.has(name), name);
 const build = Bun.spawnSync(["cargo", "build", "--locked", "--message-format=json", "-p", "mchyper-jvmrt", "-p", "mchyper-aot", "--example", "compiled_calls", "--example", "native_calls"], {cwd:root});
 if (!build.success) throw Error(build.stderr.toString() + build.stdout.toString());
