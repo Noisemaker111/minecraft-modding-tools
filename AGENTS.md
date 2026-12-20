@@ -1,6 +1,8 @@
 # Minecraft Modding Tools
 
-Help authors port and test mods, and help pack maintainers diagnose and repair installations. Give MC Hyper's Rust server and Horizon client a shared account of what changes across game versions and loaders, backed by observations from Java.
+Help authors port and test mods, and help pack maintainers diagnose and repair installations. Give MC Hyper's Rust server and Horizon client a shared account of what changes across game versions and loaders (`1.7.10`–`26.x`, Forge/NeoForge/Fabric/Quilt/Paper), backed by observations from Java. `SCOPE.md` tracks MMT's own CLI/desktop tools; `../mc-hyper/scoreboard.md` tracks the unified end-to-end Rust server + Horizon compatibility matrix.
+
+**Operating model:** Jon sets product direction (non-technical partner). Agents own implementation, proof, truthful docs/receipts, and pushing verified trunk commits so new chats never start behind.
 
 ## Start with the user action
 
