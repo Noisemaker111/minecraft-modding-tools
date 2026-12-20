@@ -61,6 +61,8 @@ for (const run of runs) {
     if (receipt.controls.includes("aliased copy")) replay("aliased-copy", jar, /state mismatch/);
     if (receipt.stockCalls) replay("wrong-receiver", jar, /state mismatch/);
     if (receipt.controls.includes("wrong stack")) replay("wrong-stack", jar, /first mismatch/);
+    if (receipt.controls.includes("wrong sound")) replay("wrong-sound", jar, /first mismatch/);
+    if (receipt.controls.includes("repeated path")) replay("repeated-path", jar, /state mismatch/);
     if (receipt.controls.includes("wrong block")) replay("wrong-block", jar, /first mismatch/);
     if (receipt.controls.includes("wrong key")) replay("wrong-key", jar, /first mismatch/);
     if (receipt.controls.includes("wrong registry")) replay("wrong-registry", jar, /first mismatch/);

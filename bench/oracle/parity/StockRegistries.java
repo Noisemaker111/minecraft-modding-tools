@@ -7,6 +7,9 @@ import java.util.HashMap;
 import java.util.Set;
 import java.util.TreeSet;
 import net.minecraft.core.Registry;
+import net.minecraft.core.Holder;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -27,6 +30,34 @@ public final class StockRegistries {
     }
 
     public static void write() throws Exception {
+        var sounds = BuiltInRegistries.SOUND_EVENT;
+        var soundFields = new java.util.IdentityHashMap<SoundEvent, String>();
+        for (var field : SoundEvents.class.getDeclaredFields()) {
+            if (!matches(field, SoundEvent.class) && !matches(field, Holder.class)) continue;
+            field.setAccessible(true);
+            var value = field.get(null);
+            var sound = (SoundEvent) (value instanceof Holder<?> holder ? holder.value() : value);
+            var id = sounds.getKey(sound);
+            if (id == null || !id.equals(sound.getLocation()) || sounds.get(id) != sound
+                    || soundFields.put(sound, row(field, id)) != null)
+                throw new AssertionError("Unregistered or aliased sound " + field);
+            if (value instanceof Holder<?> && sounds.getHolder(id).orElseThrow() != value)
+                throw new AssertionError("Wrong sound holder " + field);
+        }
+        var soundRows = new java.util.ArrayList<String>();
+        for (var sound : sounds) {
+            var id = sounds.getKey(sound);
+            if (!id.equals(sound.getLocation())) throw new AssertionError("Wrong sound location " + id);
+            var row = soundFields.getOrDefault(sound, "-\t-\t" + id);
+            float near = sound.getRange(1.0f);
+            float far = sound.getRange(2.0f);
+            if (near != far && (near != 16.0f || far != 32.0f))
+                throw new AssertionError("Unknown range policy " + id);
+            soundRows.add(row + "\t" + (near == far ? Float.toString(near) : "variable"));
+        }
+        if (soundFields.isEmpty()) throw new AssertionError("Missing sound fields");
+        Files.writeString(Path.of("sound_fields_1_21_1.tsv"), String.join("\n", soundRows) + "\n");
+
         var blocks = BuiltInRegistries.BLOCK;
         var byBlock = new java.util.IdentityHashMap<Block, String>();
         for (var field : Blocks.class.getDeclaredFields()) {

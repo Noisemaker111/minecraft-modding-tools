@@ -14,6 +14,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -28,6 +29,19 @@ public final class StackFixture {
 
     public static int snapshot() { return trace; }
 
+    public static int soundIdentity(int n) {
+        var sound = n == 0 ? SoundEvents.BUCKET_FILL_LAVA :
+            n == 1 ? SoundEvents.NOTE_BLOCK_HARP.value() : SoundEvents.ARMOR_EQUIP_GOLD.value();
+        var id = sound.getLocation();
+        var registry = BuiltInRegistries.SOUND_EVENT;
+        trace = id.getPath().length() * 100 + (int) sound.getRange(2.0f);
+        return (registry.get(id) == sound ? 1 : 0)
+             | (registry.getHolder(id).orElseThrow() == SoundEvents.NOTE_BLOCK_HARP ? 2 : 0)
+             | (sound == SoundEvents.BUCKET_FILL_LAVA ? 4 : 0)
+             | (registry.getResourceKey(sound).orElseThrow() == ResourceKey.create(Registries.SOUND_EVENT, id) ? 8 : 0)
+             | (registry.getResourceKey(net.minecraft.sounds.SoundEvent.createVariableRangeEvent(id)).isPresent() ? 16 : 0);
+    }
+
     public static int blockIdentity(int n) {
         var selected = n == 0 ? Blocks.WHEAT : n == 1 ? Blocks.CAMPFIRE : Blocks.CAVE_AIR;
         var registry = BuiltInRegistries.BLOCK;
@@ -36,7 +50,8 @@ public final class StackFixture {
         return (registry.get(id) == selected ? 1 : 0)
              | (registry.get(ResourceLocation.parse("minecraft:wheat")) == selected ? 2 : 0)
              | (selected.defaultBlockState().isAir() ? 4 : 0)
-             | (registry.containsKey(ResourceLocation.parse("probe:missing")) ? 8 : 0);
+             | (registry.containsKey(ResourceLocation.parse("probe:missing")) ? 8 : 0)
+             | (registry.getResourceKey(selected).orElseThrow() != ResourceKey.create(Registries.BLOCK, id) ? 16 : 0);
     }
 
     public static ItemStack consume(Item item, int count) {
@@ -155,6 +170,32 @@ public final class StackFixture {
             | (type.equals(id) ? 4 : 0) | (type.toString().equals("Type[id=example:update]") ? 8 : 0);
     }
 
+    public static int replacePath(int n) {
+        var original = ResourceLocation.parse("ore:rock");
+        trace = 1;
+        try {
+            var changed = n == 0 ? original.withPath("a/b") :
+                n == 1 ? original.withPath((String)null) :
+                original.withPath(path -> {
+                    trace += path.length();
+                    if (n == 2) throw new IllegalArgumentException();
+                    if (n == 3) return null;
+                    return n == 4 ? "Bad" : "a/b";
+                });
+            return (changed != original ? 1 : 0)
+                 | (original.getPath().equals("rock") ? 2 : 0)
+                 | (changed.getNamespace().equals("ore") ? 4 : 0)
+                 | (ResourceLocation.isValidPath(changed.getPath()) ? 8 : 0)
+                 | (ResourceLocation.isValidPath("Bad") ? 16 : 0);
+        } catch (NullPointerException expected) {
+            return 20;
+        } catch (net.minecraft.ResourceLocationException expected) {
+            return 30;
+        } catch (IllegalArgumentException expected) {
+            return 40;
+        }
+    }
+
     public static int location(int n) {
         var original = ResourceLocation.tryParse(n == 0 ? ":rock" : "ore:rock");
         trace = original.getNamespace().length();
@@ -267,6 +308,9 @@ public final class StackFixture {
             int result = registryKey(n);
             rows.append("StackFixture\tregistryKey\t(I)I\t").append(n)
                 .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
+            result = soundIdentity(n);
+            rows.append("StackFixture\tsoundIdentity\t(I)I\t").append(n)
+                .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
             result = blockIdentity(n);
             rows.append("StackFixture\tblockIdentity\t(I)I\t").append(n)
                 .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
@@ -286,6 +330,9 @@ public final class StackFixture {
         for (int n = 0; n < 6; n++) {
             int result = configure(n);
             rows.append("StackFixture\tconfigure\t(I)I\t").append(n)
+                .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
+            result = replacePath(n);
+            rows.append("StackFixture\treplacePath\t(I)I\t").append(n)
                 .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
             result = location(n);
             rows.append("StackFixture\tlocation\t(I)I\t").append(n)
