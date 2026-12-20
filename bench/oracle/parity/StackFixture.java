@@ -111,6 +111,16 @@ public final class StackFixture {
              | (air.copy() == ItemStack.EMPTY ? 32 : 0);
     }
 
+    public static int itemBuilder(int n) {
+        // Exercise Java new, including the real allocation path in both runtimes.
+        var properties = new Item.Properties();
+        var other = new Item.Properties();
+        trace = properties.stacksTo(n) == properties ? 1 : 0;
+        if (properties.craftRemainder(Items.PAPER) == properties) trace += 2;
+        if (other.durability(250) == other) trace += 4;
+        return properties != other && other.stacksTo(1) == other ? n : -1;
+    }
+
     public static int registryKey(int n) {
         ResourceKey<? extends net.minecraft.core.Registry<?>> registry = n == 0 ? Registries.ARMOR_MATERIAL :
             n == 1 ? Registries.DIMENSION_TYPE : Registries.ENCHANTMENT;
@@ -351,7 +361,10 @@ public final class StackFixture {
             }
         }
         for (int n = 0; n < 3; n++) {
-            int result = inheritedDefault(n);
+            int result = itemBuilder(n);
+            rows.append("StackFixture\titemBuilder\t(I)I\t").append(n)
+                .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
+            result = inheritedDefault(n);
             rows.append("StackFixture\tinheritedDefault\t(I)I\t").append(n)
                 .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
             result = registryKey(n);

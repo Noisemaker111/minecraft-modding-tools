@@ -83,7 +83,7 @@ if (stacks) {
     assert.equal(saved.replaceAll("\r\n", "\n"), await Bun.file(join(run, table)).text(),
       "Stock registry field identities changed in " + table);
   }
-  assert.equal(calls.trimEnd().split("\n").length, 54 + predicateCalls);
+  assert.equal(calls.trimEnd().split("\n").length, 57 + predicateCalls);
   rows += calls;
   probes.push("StackFixture");
   await Bun.write(join(run, "origin.txt"), "named 1.21.1 " + hash);
