@@ -180,6 +180,27 @@ public final class StockRegistries {
         Files.writeString(Path.of("block_settings_1_21_1.tsv"), String.join("\n", rows) + "\n");
     }
 
+    private static void writeBlockHierarchy() throws Exception {
+        var pending = new java.util.ArrayDeque<Class<?>>(java.util.List.of(
+                Block.class, BlockState.class, net.minecraft.world.level.block.state.StateDefinition.class,
+                net.minecraft.world.level.block.entity.BlockEntity.class,
+                net.minecraft.world.item.BlockItem.class, net.minecraft.core.Direction.class,
+                net.minecraft.core.DefaultedRegistry.class, net.minecraft.core.MappedRegistry.class));
+        var seen = new HashSet<Class<?>>();
+        var rows = new TreeSet<String>();
+        while (!pending.isEmpty()) {
+            var type = pending.remove();
+            if (!type.getName().startsWith("net.minecraft.") || !seen.add(type)) continue;
+            var parents = new java.util.ArrayList<Class<?>>();
+            if (type.getSuperclass() != null) parents.add(type.getSuperclass());
+            parents.addAll(java.util.List.of(type.getInterfaces()));
+            for (var parent : parents) pending.add(parent);
+            var names = parents.stream().map(t -> t.getName().replace('.', '/')).toList();
+            rows.add(type.getName().replace('.', '/') + (names.isEmpty() ? "" : "\t" + String.join("\t", names)));
+        }
+        Files.writeString(Path.of("block_hierarchy_1_21_1.tsv"), String.join("\n", rows) + "\n");
+    }
+
     public static void write() throws Exception {
         var componentFields = new TreeSet<String>();
         var componentIds = new HashSet<ResourceLocation>();
@@ -196,6 +217,7 @@ public final class StockRegistries {
         if (componentFields.isEmpty()) throw new AssertionError("Missing component types");
         Files.writeString(Path.of("component_fields_1_21_1.tsv"), String.join("\n",componentFields) + "\n");
         writeBlockSettings();
+        writeBlockHierarchy();
         writeProperties();
         writeTags();
         var sounds = BuiltInRegistries.SOUND_EVENT;
