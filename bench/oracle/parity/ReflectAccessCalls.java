@@ -13,6 +13,13 @@ public class ReflectAccessCalls {
 
     private ReflectAccessCalls() { calls++; value = -1; }
 
+    public static class Cached {
+        static int made;
+        final int sequence = ++made;
+        public Cached() {}
+    }
+
+    @SuppressWarnings("deprecation")
     static int probe() throws Exception {
         var factory = ReflectionFactory.getReflectionFactory();
         var ctor = ReflectAccessCalls.class.getConstructor(long.class);
@@ -35,6 +42,12 @@ public class ReflectAccessCalls {
         } catch (InvocationTargetException expected) {
             if (!(expected.getCause() instanceof IllegalStateException)) return -6;
         }
+        Class<Cached> mirror = Cached.class;
+        String name = mirror.getName();
+        Cached first = mirror.newInstance();
+        Cached second = Cached.class.newInstance();
+        if (first.sequence != 1 || second.sequence != 2 || first == second ||
+                !name.equals(mirror.getName()) || !mirror.isInstance(second)) return -7;
         return (int) instance.value + calls;
     }
 
