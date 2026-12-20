@@ -75,6 +75,10 @@ for (const run of runs) {
     if (receipt.controls.includes("wrong predicate")) replay("wrong-predicate", jar, /first mismatch/);
     const incomplete = pack("missing", files.filter(name => name !== "StateFixture$Provider.class"));
     replay("missing-provider", incomplete, /(?:ClassNotFound|MethodNotFound).*StateFixture\$Provider/);
+    if (receipt.controls.includes("missing null target")) {
+      const missingTarget = pack("missing-null-target", files.filter(name => name !== "StateFixture$Cell.class"));
+      replay("missing-null-target", missingTarget, /(?:ClassNotFound|MethodNotFound).*StateFixture\$Cell/);
+    }
     console.log("Rejected changed results, exception, state and missing provider");
   } finally {
     rmSync(temp, { recursive: true, force: true });

@@ -53,6 +53,7 @@ if (Bun.argv[2] && !stacks) {
   probes.push("Isolated");
 }
 let rows = exec("java", "-cp", classes, "CompiledCalls", ...probes);
+let standardStreams: {stdout:string,stderr:string} | undefined;
 if (stacks) {
   const game = join(homedir(), ".mmt/game/1.21.1");
   const named = join(game, "minecraft-1.21.1-named.jar");
@@ -66,12 +67,18 @@ if (stacks) {
   const cp = [classes, named, resources, ...readdirSync(libs, {recursive:true})
     .filter(f => f.endsWith(".jar")).sort().map(f => join(libs, f))].join(delimiter);
   exec("javac", "-proc:none", "-cp", cp, "-d", classes,
-    ...["StackFixture", "StockRegistries", "CodecWireProbe", "RegistryBootstrapCalls"].map(name => join(source, name + ".java")));
+    ...["StackFixture", "StockRegistries", "CodecWireProbe", "RegistryBootstrapCalls", "StandardStreamsCalls"].map(name => join(source, name + ".java")));
   await Bun.write(join(run, "codec-wire-stock.txt"), exec("java", "-cp", cp, "CodecWireProbe"));
   for (const mode of ["cold", "boot"]) {
     await Bun.write(join(run, `registry-bootstrap-${mode}.txt`),
       exec("java", "-Xmx512m", "-cp", cp, "RegistryBootstrapCalls", mode));
   }
+  const java = stockHome ? join(stockHome, "bin", process.platform === "win32" ? "java.exe" : "java") : "java";
+  const streams = Bun.spawnSync([java, "-cp", classes, "StandardStreamsCalls"], {cwd:run});
+  assert(streams.success, streams.stderr.toString());
+  standardStreams = {stdout:streams.stdout.toString().trim(),stderr:streams.stderr.toString().trim()};
+  assert.deepEqual(standardStreams,{stdout:"standard output",stderr:"standard error"});
+  await Bun.write(join(run,"standard-streams.json"),JSON.stringify(standardStreams));
   if (predicates) {
     const names = mmtNames(classes, "ApiDemand", "StackPredicates");
     exec(...names.compile);
@@ -136,11 +143,27 @@ const programs = ["compiled_calls", "native_calls"].map(name => {
   assert(artifact, "Missing replay executable " + name);
   return artifact.executable as string;
 });
+if (standardStreams) {
+  const file = join(run,"standard-streams.tsv");
+  await Bun.write(file,"StandardStreamsCalls\tprobe\t(I)I\t0\t1\t-\n");
+  for (const program of programs) {
+    const result = Bun.spawnSync([program,"--standard-streams",file,join(classes,"StandardStreamsCalls.class")],{cwd:root});
+    assert(result.success,result.stderr.toString());
+    assert.deepEqual(result.stdout.toString().trimEnd().split(/\r?\n/).slice(0,2),
+      [standardStreams.stdout,"matched 1 compiled calls"]);
+    assert.equal(result.stderr.toString().trim(),standardStreams.stderr);
+  }
+  console.log("Both loaders matched Java standard output and error separately");
+}
 const replay = (binary: string, file: string, inputs = files) =>
   Bun.spawnSync([binary, file, ...inputs.map(name => join(classes, name))], {cwd: root});
 console.log("Evidence", run);
 const missing = join(run, "missing-provider.tsv");
 await Bun.write(missing, lines.filter(line => line.startsWith("StateFixture\tmissing\t")).join("\n") + "\n");
+const nullTarget = join(run, "missing-null-target.tsv");
+const nullCall = lines.find(line => line.startsWith("StateFixture\tcaughtReceivers\t(I)I\t0\t"));
+assert(nullCall?.endsWith("\t1727\ttrace:27"));
+await Bun.write(nullTarget, nullCall + "\n");
 const results: string[] = [];
 for (const program of programs) {
   const result = replay(program, cases);
@@ -151,6 +174,9 @@ for (const program of programs) {
   const absent = replay(program, missing, files.filter(f => f !== "StateFixture$Provider.class"));
   assert(!absent.success);
   assert.match(absent.stderr.toString(), /(?:ClassNotFound|MethodNotFound).*StateFixture\$Provider/);
+  const unresolved = replay(program, nullTarget, files.filter(f => f !== "StateFixture$Cell.class"));
+  assert(!unresolved.success);
+  assert.match(unresolved.stderr.toString(), /(?:ClassNotFound|MethodNotFound).*StateFixture\$Cell/);
 }
 // Isolate the throw so unrelated calls cannot satisfy the fallback check.
 const throwingSearch = lines.find(line => line.startsWith("IndexOfFixture\tbyEquality\t(I)I\t7\t"));
@@ -320,7 +346,7 @@ const receipt = {
   writersWithChanges: changes.size,
   oracleSha256: new Bun.CryptoHasher("sha256").update(rows).digest("hex"),
   bytecode: results[0], nativeFirst: results[1],
-  controls: ["missing provider", "wrong return", "wrong exception", "wrong trace", "repeated comparison", "repeated factory", "aliased copy",
+  controls: ["missing provider", "missing null target", "wrong return", "wrong exception", "wrong trace", "repeated comparison", "repeated factory", "aliased copy",
     ...(stacks ? ["wrong stack", "wrong block", "wrong default", "wrong sound", "repeated path", "wrong key", "wrong property", "wrong tag", "wrong registry", "wrong location", "wrong payload", "repeated callback"] : []), ...(predicates ? ["wrong predicate"] : []), ...(stock.length ? ["wrong receiver"] : []), "changed hierarchy", "overload", "damaged report"],
 };
 await Bun.write(join(run, "replay.json"), JSON.stringify(receipt, null, 2));

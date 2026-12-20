@@ -14,6 +14,7 @@ public final class StateFixture {
         long value;
     }
     interface Step { int run(int input); }
+    private static Cell unsetReceiver;
     static int trace;
     public static int snapshot() { return trace; }
 
@@ -160,6 +161,51 @@ public final class StateFixture {
             return arrayLength(x);
         } catch (NullPointerException expected) {
             return trace;
+        }
+    }
+
+    private static int invokeArgument(int x) {
+        trace = 10 * trace + 7;
+        return x;
+    }
+
+    public static int virtualReceiver(int x) {
+        Cell receiver = x == 0 ? null : new Cell(3);
+        trace = 1;
+        receiver.add(invokeArgument(x));
+        trace = 10 * trace + 9;
+        return receiver.value;
+    }
+
+    public static int interfaceReceiver(int x) {
+        Step receiver = x == 0 ? null : value -> {
+            trace = 10 * trace + 3;
+            return value + 4;
+        };
+        trace = 2;
+        int result = receiver.run(invokeArgument(x));
+        trace = 10 * trace + 9;
+        return result;
+    }
+
+    public static int unsetReceiver(int x) {
+        trace = 3;
+        unsetReceiver.add(invokeArgument(x));
+        trace = 39;
+        return trace;
+    }
+
+    public static int caughtReceivers(int x) {
+        int result;
+        try {
+            result = virtualReceiver(x);
+        } catch (NullPointerException expected) {
+            result = trace;
+        }
+        try {
+            return 100 * result + interfaceReceiver(x);
+        } catch (NullPointerException expected) {
+            return 100 * result + trace;
         }
     }
 
