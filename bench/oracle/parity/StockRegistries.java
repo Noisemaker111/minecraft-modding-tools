@@ -19,6 +19,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Property;
 
 // Run after stock bootstrap. Access transformers can expose private fields to callers.
 public final class StockRegistries {
@@ -57,7 +59,64 @@ public final class StockRegistries {
         Files.writeString(Path.of("tag_fields_1_21_1.tsv"), String.join("\n", tags) + "\n");
     }
 
+    private static <T extends Comparable<T>> String domain(Property<T> property) {
+        var values = new java.util.ArrayList<String>();
+        var seen = new HashSet<String>();
+        for (T value : property.getPossibleValues()) {
+            var text = property.getName(value);
+            if (!text.matches("[a-z0-9_]+") || !seen.add(text)
+                    || !property.getValue(text).orElseThrow().equals(value))
+                throw new AssertionError("Non-reversible property " + property);
+            var identity = value instanceof Enum<?> entry ? entry.name() : value.toString();
+            if (!identity.matches("[A-Za-z0-9_]+")) throw new AssertionError(identity);
+            values.add(text + "=" + identity);
+        }
+        if (values.size() < 2 || property.getValue("not-a-value!").isPresent())
+            throw new AssertionError("Invalid domain " + property);
+        return String.join(",", values);
+    }
+
+    private static void writeProperties() throws Exception {
+        var rows = new TreeSet<String>();
+        var aliases = new java.util.IdentityHashMap<Property<?>, String>();
+        var members = BlockStateProperties.class.getDeclaredFields();
+        java.util.Arrays.sort(members, java.util.Comparator.comparing(Field::getName));
+        for (var field : members) {
+            if (!matches(field, Property.class)) continue;
+            field.setAccessible(true);
+            var property = (Property<?>)field.get(null);
+            if (property == null || property.getClass() != field.getType())
+                throw new AssertionError("Unexpected property class " + field);
+            var first = aliases.computeIfAbsent(property, ignored -> field.getName());
+            rows.add(field.getName() + "\t" + field.getType().descriptorString() + "\t" + first
+                    + "\t" + property.getName() + "\t" + property.getValueClass().descriptorString()
+                    + "\t" + domain(property));
+        }
+        if (rows.isEmpty()) throw new AssertionError("No block state properties");
+        Files.writeString(Path.of("property_fields_1_21_1.tsv"), String.join("\n", rows) + "\n");
+        // Only link fields that refer to the very same stock object. Distinct
+        // properties can share both a serialized name and a value domain.
+        var visited = new HashSet<Class<?>>();
+        var links = new TreeSet<String>();
+        for (var block : BuiltInRegistries.BLOCK) {
+            for (Class<?> owner = block.getClass(); owner != null && visited.add(owner);
+                    owner = owner.getSuperclass()) {
+                for (var field : owner.getDeclaredFields()) {
+                    if (!matches(field, Property.class)) continue;
+                    field.setAccessible(true);
+                    var canonical = aliases.get(field.get(null));
+                    if (canonical == null) continue;
+                    links.add(owner.getName().replace('.', '/') + "\t" + field.getName()
+                            + "\t" + field.getType().descriptorString() + "\t" + canonical);
+                }
+            }
+        }
+        if (links.isEmpty()) throw new AssertionError("No stock property aliases");
+        Files.writeString(Path.of("property_aliases_1_21_1.tsv"), String.join("\n", links) + "\n");
+    }
+
     public static void write() throws Exception {
+        writeProperties();
         writeTags();
         var sounds = BuiltInRegistries.SOUND_EVENT;
         var soundFields = new java.util.IdentityHashMap<SoundEvent, String>();

@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import net.minecraft.SharedConstants;
 import net.minecraft.Util;
 import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
@@ -26,6 +27,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 import net.minecraft.world.level.material.PushReaction;
 
@@ -35,6 +37,33 @@ public final class StackFixture {
     static int trace;
 
     public static int snapshot() { return trace; }
+
+    public static int stateProperty(int n) {
+        var horizontal = BlockStateProperties.HORIZONTAL_FACING;
+        var facing = BlockStateProperties.FACING;
+        trace = horizontal != facing && horizontal.getName().equals(facing.getName()) ? 1 : 0;
+        if (horizontal.getValue("up").isEmpty() && facing.getValue("up").get() == Direction.UP) trace += 2;
+        if (BlockStateProperties.TRIGGERED.getValue("true").get()) trace += 4;
+        if (BlockStateProperties.AGE_3.getValue("4").isEmpty()) trace += 8;
+        if (horizontal.getValueClass() == Direction.class) trace += 16;
+        if (net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING == horizontal
+                && net.minecraft.world.level.block.DirectionalBlock.FACING == facing) trace += 32;
+        try {
+            var filtered = net.minecraft.world.level.block.state.properties.DirectionProperty.create("side", d -> {
+                trace = trace * 31 + d.getSerializedName().charAt(0);
+                if (n == 2 && d == Direction.SOUTH) throw new IllegalArgumentException();
+                return d != Direction.DOWN;
+            });
+            int order = filtered.getValue("down").isEmpty() ? 17 : -1;
+            for (Direction value : filtered.getPossibleValues()) {
+                order = order * 31 + filtered.getName(value).charAt(0);
+            }
+            for (Direction value : horizontal.getPossibleValues()) {
+                order = order * 31 + horizontal.getName(value).charAt(0);
+            }
+            return order + BlockStateProperties.AGE_3.getValue(n % 2 == 0 ? "2" : "3").get();
+        } catch (IllegalArgumentException failure) { return -n; }
+    }
 
     public static int tagIdentity(int n) {
         var block = BlockTags.MINEABLE_WITH_AXE;
@@ -435,6 +464,16 @@ public final class StackFixture {
             result = tagIdentity(n);
             if (trace != 31) throw new AssertionError("Stock tag identity");
             rows.append("StackFixture\ttagIdentity\t(I)I\t").append(n)
+                .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
+            result = stateProperty(n);
+            int expected = 63;
+            for (Direction direction : Direction.values()) {
+                expected = expected * 31 + direction.getSerializedName().charAt(0);
+                if (n == 2 && direction == Direction.SOUTH) break;
+            }
+            if (trace != expected || (n == 2 && result != -n))
+                throw new AssertionError("Stock property identity, callback order or domain");
+            rows.append("StackFixture\tstateProperty\t(I)I\t").append(n)
                 .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
             result = replacePath(n);
             rows.append("StackFixture\treplacePath\t(I)I\t").append(n)

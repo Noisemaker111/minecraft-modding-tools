@@ -78,12 +78,12 @@ if (stacks) {
   assert.equal((await Bun.file(keys).text()).replaceAll("\r\n", "\n"),
     await Bun.file(join(run, "registry-keys.tsv")).text(), "Stock registry keys changed");
   const calls = await Bun.file(join(run, "stack.tsv")).text();
-  for (const table of ["block_fields_1_21_1.tsv", "builtin_registries_1_21_1.tsv", "creative_tabs_1_21_1.tsv", "sound_fields_1_21_1.tsv", "tag_fields_1_21_1.tsv"]) {
+  for (const table of ["block_fields_1_21_1.tsv", "builtin_registries_1_21_1.tsv", "creative_tabs_1_21_1.tsv", "property_aliases_1_21_1.tsv", "property_fields_1_21_1.tsv", "sound_fields_1_21_1.tsv", "tag_fields_1_21_1.tsv"]) {
     const saved = await Bun.file(join(root, "crates/mchyper-jvmrt/src", table)).text();
     assert.equal(saved.replaceAll("\r\n", "\n"), await Bun.file(join(run, table)).text(),
       "Stock registry field identities changed in " + table);
   }
-  assert.equal(calls.trimEnd().split("\n").length, 63 + predicateCalls);
+  assert.equal(calls.trimEnd().split("\n").length, 69 + predicateCalls);
   rows += calls;
   probes.push("StackFixture");
   await Bun.write(join(run, "origin.txt"), "named 1.21.1 " + hash);
@@ -219,6 +219,11 @@ if (stacks) await reject("wrong-key", r => {
   r[4] = String(Number(r[4]) ^ 8);
   return true;
 }, /first mismatch/);
+if (stacks) await reject("wrong-property", r => {
+  if (r[1] !== "stateProperty" || r[3] !== "2") return false;
+  r[4] = String(Number(r[4]) + 1);
+  return true;
+}, /first mismatch/);
 if (stacks) await reject("wrong-tag", r => {
   if (r[1] !== "tagIdentity" || r[3] !== "1") return false;
   assert.equal(r[5], "trace:31");
@@ -298,7 +303,7 @@ const receipt = {
   oracleSha256: new Bun.CryptoHasher("sha256").update(rows).digest("hex"),
   bytecode: results[0], nativeFirst: results[1],
   controls: ["missing provider", "wrong return", "wrong exception", "wrong trace", "repeated comparison", "repeated factory", "aliased copy",
-    ...(stacks ? ["wrong stack", "wrong block", "wrong default", "wrong sound", "repeated path", "wrong key", "wrong tag", "wrong registry", "wrong location", "wrong payload", "repeated callback"] : []), ...(predicates ? ["wrong predicate"] : []), ...(stock.length ? ["wrong receiver"] : []), "changed hierarchy", "overload", "damaged report"],
+    ...(stacks ? ["wrong stack", "wrong block", "wrong default", "wrong sound", "repeated path", "wrong key", "wrong property", "wrong tag", "wrong registry", "wrong location", "wrong payload", "repeated callback"] : []), ...(predicates ? ["wrong predicate"] : []), ...(stock.length ? ["wrong receiver"] : []), "changed hierarchy", "overload", "damaged report"],
 };
 await Bun.write(join(run, "replay.json"), JSON.stringify(receipt, null, 2));
 console.log("Verified", receipt.stockCalls, "stock integer calls,", receipt.predicateCalls,

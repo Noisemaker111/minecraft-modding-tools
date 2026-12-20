@@ -12,6 +12,10 @@ For the named 1.21.1 game run `mmt.cmd dev oracle compiled-proof --stacks --capt
 
 Review the capture against the previous table. Investigate missing rows and changed identities before replacing the corresponding server data. Run `mmt.cmd dev oracle compiled-proof --stacks` to compare the complete tables and the Java callers on both server execution paths. The altered tag trace must fail. Replay the same receipt on Horizon after syncing its pin. Keep generated outputs private except for the reviewed versioned data consumed by the runtime.
 
+The same capture enumerates typed block state properties after bootstrap. Each value must parse back, including enum constants whose Java identifiers differ from their serialized labels. The alias table follows object identity on fields declared by actual registered block classes and their superclasses. It excludes independent properties with similar names. The caller checks a filtered direction domain and the state left by an interrupted predicate.
+
+The server patch comparison currently covers NeoForge 21.1.233 on 1.21.1. The server tool passes the ordered library manifest and declarations to `verifyServerPatch`. It checks the installation against pinned inputs and reproduces every patched class in a private directory. For another version, obtain the original installer and exact side-specific dependencies, check the profile and processor inputs, reproduce the class set and compare independent callers before adding a contract. Keep unsupported versions explicit.
+
 ## Run a comparison
 
 Use a source checkout with Bun. Run `./mmt dev oracle --help` on Linux or `mmt.cmd dev oracle --help` on Windows. The offline suite needs only MMT. For engine tests, put the server and Horizon fork beside this checkout under `mc-hyper` and `mc-client-hyper`, or set `MC_HYPER_ROOT` and `HORIZON_ROOT`. From a product checkout, set `MMT_ROOT` if the sibling is not named `modding-accelerator`. Choose the fork with the Horizon integration crates. Java comparisons require JDK 25, Cargo and the target's build prerequisites.
