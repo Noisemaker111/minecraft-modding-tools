@@ -29,6 +29,27 @@ public final class StackFixture {
 
     public static int snapshot() { return trace; }
 
+    interface BaseAction {
+        default int apply(int n) { trace = trace * 10 + 1; return n + 1; }
+    }
+    interface RefinedAction extends BaseAction {
+        default int apply(int n) { trace = trace * 10 + 2; return n + 2; }
+    }
+    static class Defaults implements BaseAction, RefinedAction {}
+    static final class Forwarder extends Defaults {
+        public int apply(int n) { trace = trace * 10 + 3; return super.apply(n) * 2; }
+    }
+    static class Concrete implements RefinedAction {
+        public int apply(int n) { trace = trace * 10 + 4; return n + 4; }
+    }
+    static final class OverrideAction extends Concrete {
+        public int apply(int n) { trace = trace * 10 + 5; return super.apply(n) * 3; }
+    }
+    public static int inheritedDefault(int n) {
+        trace = 0;
+        return n == 0 ? new OverrideAction().apply(n) : new Forwarder().apply(n);
+    }
+
     public static int soundIdentity(int n) {
         var sound = n == 0 ? SoundEvents.BUCKET_FILL_LAVA :
             n == 1 ? SoundEvents.NOTE_BLOCK_HARP.value() : SoundEvents.ARMOR_EQUIP_GOLD.value();
@@ -305,7 +326,10 @@ public final class StackFixture {
             }
         }
         for (int n = 0; n < 3; n++) {
-            int result = registryKey(n);
+            int result = inheritedDefault(n);
+            rows.append("StackFixture\tinheritedDefault\t(I)I\t").append(n)
+                .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
+            result = registryKey(n);
             rows.append("StackFixture\tregistryKey\t(I)I\t").append(n)
                 .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
             result = soundIdentity(n);

@@ -83,7 +83,7 @@ if (stacks) {
     assert.equal(saved.replaceAll("\r\n", "\n"), await Bun.file(join(run, table)).text(),
       "Stock registry field identities changed in " + table);
   }
-  assert.equal(calls.trimEnd().split("\n").length, 51 + predicateCalls);
+  assert.equal(calls.trimEnd().split("\n").length, 54 + predicateCalls);
   rows += calls;
   probes.push("StackFixture");
   await Bun.write(join(run, "origin.txt"), "named 1.21.1 " + hash);
@@ -190,6 +190,12 @@ if (stacks) await reject("wrong-stack", r => {
   r[4] = String(Number(r[4]) ^ 1);
   return true;
 }, /first mismatch/);
+if (stacks) await reject("wrong-default", r => {
+  if (r[1] !== "inheritedDefault" || r[3] !== "1") return false;
+  assert.equal(r[5], "trace:32");
+  r[5] = "trace:31";
+  return true;
+}, /state mismatch/);
 if (stacks) await reject("wrong-sound", r => {
   if (r[1] !== "soundIdentity" || r[3] !== "1") return false;
   assert.equal(r[4], "11");
@@ -286,7 +292,7 @@ const receipt = {
   oracleSha256: new Bun.CryptoHasher("sha256").update(rows).digest("hex"),
   bytecode: results[0], nativeFirst: results[1],
   controls: ["missing provider", "wrong return", "wrong exception", "wrong trace", "repeated comparison", "repeated factory", "aliased copy",
-    ...(stacks ? ["wrong stack", "wrong block", "wrong sound", "repeated path", "wrong key", "wrong registry", "wrong location", "wrong payload", "repeated callback"] : []), ...(predicates ? ["wrong predicate"] : []), ...(stock.length ? ["wrong receiver"] : []), "changed hierarchy", "overload", "damaged report"],
+    ...(stacks ? ["wrong stack", "wrong block", "wrong default", "wrong sound", "repeated path", "wrong key", "wrong registry", "wrong location", "wrong payload", "repeated callback"] : []), ...(predicates ? ["wrong predicate"] : []), ...(stock.length ? ["wrong receiver"] : []), "changed hierarchy", "overload", "damaged report"],
 };
 await Bun.write(join(run, "replay.json"), JSON.stringify(receipt, null, 2));
 console.log("Verified", receipt.stockCalls, "stock integer calls,", receipt.predicateCalls,

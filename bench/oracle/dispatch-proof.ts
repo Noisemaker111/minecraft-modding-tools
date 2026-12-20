@@ -62,6 +62,7 @@ for (const run of runs) {
     if (receipt.stockCalls) replay("wrong-receiver", jar, /state mismatch/);
     if (receipt.controls.includes("wrong stack")) replay("wrong-stack", jar, /first mismatch/);
     if (receipt.controls.includes("wrong sound")) replay("wrong-sound", jar, /first mismatch/);
+    if (receipt.controls.includes("wrong default")) replay("wrong-default", jar, /state mismatch/);
     if (receipt.controls.includes("repeated path")) replay("repeated-path", jar, /state mismatch/);
     if (receipt.controls.includes("wrong block")) replay("wrong-block", jar, /first mismatch/);
     if (receipt.controls.includes("wrong key")) replay("wrong-key", jar, /first mismatch/);
