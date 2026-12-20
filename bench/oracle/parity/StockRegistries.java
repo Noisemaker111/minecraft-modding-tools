@@ -184,7 +184,8 @@ public final class StockRegistries {
         var pending = new java.util.ArrayDeque<Class<?>>(java.util.List.of(
                 Block.class, BlockState.class, net.minecraft.world.level.block.state.StateDefinition.class,
                 net.minecraft.world.level.block.entity.BlockEntity.class,
-                net.minecraft.world.item.BlockItem.class, net.minecraft.core.Direction.class,
+                net.minecraft.world.item.BlockItem.class,
+                net.minecraft.world.item.context.BlockPlaceContext.class, net.minecraft.core.Direction.class,
                 net.minecraft.core.DefaultedRegistry.class, net.minecraft.core.MappedRegistry.class));
         var seen = new HashSet<Class<?>>();
         var rows = new TreeSet<String>();
