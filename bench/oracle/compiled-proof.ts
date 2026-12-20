@@ -15,18 +15,29 @@ const inputs = contracts();
 const run = mkdtempSync(join(cache, "compiled-"));
 const source = join(import.meta.dir, "parity");
 const classes = join(run, "classes");
+// Keep stock observations on the selected runtime. The separate demand
+// index and method extractor require the newer classfile API on PATH.
+const stockHome = Bun.argv[2] === "--stacks" && (!Bun.argv[3] || Bun.argv[3] === "--capture-tables") ? process.env.MCHYPER_JDK : undefined;
 function exec(...cmd: string[]) {
+  if (stockHome && ["java","javac","jar"].includes(cmd[0])) {
+    cmd[0] = join(stockHome, "bin", cmd[0] + (process.platform === "win32" ? ".exe" : ""));
+  }
   const p = Bun.spawnSync(cmd, {cwd: run});
   assert(p.success, p.stderr.toString() + p.stdout.toString());
   return p.stdout.toString();
 }
+const javaVersion = exec("java", "--version").trim();
+console.log("Java reference",javaVersion.split("\n")[0]);
 const probes = ["DispatchFixture", "StateFixture", "IndexOfFixture"];
-exec("javac", "-d", classes, ...[...probes, "CompiledCalls", "IsolateCalls"].map(name => join(source, name + ".java")));
+exec("javac", "-d", classes, ...[...probes, "CompiledCalls"].map(name => join(source, name + ".java")));
 const stacks = Bun.argv[2] === "--stacks";
 const captureTables = stacks && Bun.argv[3] === "--capture-tables";
 const predicates = stacks && !captureTables && Bun.argv[3] ? resolve(Bun.argv[3]) : null;
 let predicateCalls = 0;
 if (Bun.argv[2] && !stacks) {
+  // Only the isolated-method extractor uses the Java 24+ classfile API.
+  // Keep it off the regular stack replay classpath.
+  exec("javac", "-cp", classes, "-d", classes, join(source, "IsolateCalls.java"));
   const side = Bun.argv[3];
   assert(side === "client" || side === "server", "bun tools/compiled-proof.ts RUN SIDE");
   const dir = resolve(Bun.argv[2]);
@@ -296,6 +307,7 @@ await Bun.write(join(full.out, "possible.tsv"), edges);
 console.log("Changed archive, overload, callback and stale-report controls passed");
 
 const receipt = {
+  javaVersion,
   inputs,
   classes: replayClasses(classes),
   side: stacks ? "stacks" : Bun.argv[3] ?? "fixtures", stockCalls: stock.length, predicateCalls, fixtureCalls: lines.length - stock.length - predicateCalls,
