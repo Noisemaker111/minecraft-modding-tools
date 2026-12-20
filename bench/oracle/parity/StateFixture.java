@@ -10,6 +10,9 @@ public final class StateFixture {
         Cell(int value) { this.value = value; }
         void add(int delta) { value += delta; }
     }
+    static final class WideCell {
+        long value;
+    }
     interface Step { int run(int input); }
     static int trace;
     public static int snapshot() { return trace; }
@@ -158,6 +161,14 @@ public final class StateFixture {
         } catch (NullPointerException expected) {
             return trace;
         }
+    }
+
+    public static int duplicatedWideStore(int x) {
+        var cell = new WideCell();
+        long stored = cell.value = ((long) x << 32) | 23L;
+        long previous = cell.value++;
+        trace = (int) (cell.value >>> 32) ^ (int) cell.value;
+        return 31 * (int) stored + (int) (previous >>> 32);
     }
 
     public static int remainder(int x) {
