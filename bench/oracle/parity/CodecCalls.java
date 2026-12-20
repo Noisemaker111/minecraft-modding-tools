@@ -1,15 +1,50 @@
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.JavaOps;
 import java.util.List;
 import net.minecraft.Util;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.util.ExtraCodecs;
 import net.minecraft.world.phys.Vec3;
 
 public final class CodecCalls {
     public static int text() {
         return ComponentSerialization.CODEC != null ? 1 : 0;
+    }
+
+    public static int jsonListDecode() {
+        var ops = JsonOps.INSTANCE;
+        var input = new JsonArray();
+        input.add("left");
+        input.add("right");
+        var values = new java.util.ArrayList<String>();
+        ops.getList(input).getOrThrow().accept(value -> values.add(value.getAsString()));
+        if (values.size() != 2 || !"left".equals(values.get(0)) || !"right".equals(values.get(1))) return -1;
+        var decoded = Codec.STRING.listOf().parse(ops, input).getOrThrow();
+        if (decoded.size() != 2 || !"left".equals(decoded.get(0)) || !"right".equals(decoded.get(1))) return -2;
+        var wrongType = Codec.STRING.listOf().parse(ops, ops.createString("not a list"));
+        return wrongType.isError() ? 1 : -3;
+    }
+
+    public static int textNestedFieldDecode() {
+        var ops = JsonOps.INSTANCE;
+        var list = ExtraCodecs.nonEmptyList(Codec.STRING.listOf());
+        var field = list.optionalFieldOf("extra", List.of()).codec();
+        var object = new JsonObject();
+        var input = new JsonArray();
+        input.add("left");
+        input.add("right");
+        object.add("extra", input);
+        if (list.parse(ops, input).getOrThrow().size() != 2) return -1;
+        var decoded = field.parse(ops, object).getOrThrow();
+        if (decoded.size() != 2 || !"left".equals(decoded.get(0)) || !"right".equals(decoded.get(1))) return -2;
+        if (!field.parse(ops, new JsonObject()).getOrThrow().isEmpty()) return -3;
+        object.add("extra", new JsonArray());
+        return field.parse(ops, object).isError() ? 1 : -4;
     }
 
     public static int textRoundTrip() throws Exception {
@@ -33,7 +68,8 @@ public final class CodecCalls {
         if (decoded.getSiblings().size()!=2) return -7;
         if (!decoded.getStyle().isBold()) return -8;
         var json2 = codec.encodeStart(ops, decoded).getOrThrow(msg -> new RuntimeException("re-encode: " + msg));
-        if (!json.equals(json2)) throw new IllegalStateException(json.toString() + " vs " + json2.toString());
+        if (!json.toString().equals(json2.toString()))
+            throw new IllegalStateException(json.toString() + " vs " + json2.toString());
         if (!"hello worldchilddeep".equals(decoded.getString())) return -2;
         if (decoded.getSiblings().isEmpty()) return -3;
 
