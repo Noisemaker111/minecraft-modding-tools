@@ -144,6 +144,22 @@ public final class StateFixture {
         return result;
     }
 
+    public static int arrayLength(int x) {
+        Object[] values = x == 0 ? null : new Object[x < 0 ? 0 : 2];
+        trace = 13;
+        int length = values.length;
+        trace = 37;
+        return length;
+    }
+
+    public static int caughtArrayLength(int x) {
+        try {
+            return arrayLength(x);
+        } catch (NullPointerException expected) {
+            return trace;
+        }
+    }
+
     public static int remainder(int x) {
         trace = x - 2;
         return Integer.MIN_VALUE % x;
