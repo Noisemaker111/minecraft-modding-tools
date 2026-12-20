@@ -7,6 +7,8 @@ import net.minecraft.SharedConstants;
 import net.minecraft.Util;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.network.codec.StreamCodec;
@@ -264,6 +266,29 @@ public final class StackFixture {
     }
 
     static void verifyProperties() throws Exception {
+        // Inspect stock snapshots without registering new items after bootstrap.
+        var build = Item.Properties.class.getDeclaredMethod("buildAndValidateComponents");
+        build.setAccessible(true);
+        for (int n : new int[]{1, 16, 99, 100, 0, -3}) {
+            var props = new Item.Properties();
+            if (props.stacksTo(n) != props) throw new AssertionError("Changed item builder");
+            var snapshot = (DataComponentMap) build.invoke(props);
+            props.durability(250);
+            var durable = (DataComponentMap) build.invoke(props);
+            if (snapshot.get(DataComponents.MAX_STACK_SIZE) != n ||
+                    durable.get(DataComponents.MAX_STACK_SIZE) != 1 ||
+                    durable.get(DataComponents.MAX_DAMAGE) != 250 ||
+                    durable.get(DataComponents.DAMAGE) != 0)
+                throw new AssertionError("Item component snapshot changed");
+        }
+        var conflict = new Item.Properties().durability(250).stacksTo(4);
+        try {
+            build.invoke(conflict);
+            throw new AssertionError("Stackable damageable item was accepted");
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (!(e.getCause() instanceof IllegalStateException) ||
+                    !"Item cannot have both durability and be stackable".equals(e.getCause().getMessage())) throw e;
+        }
         var p = BlockBehaviour.Properties.of();
         var configured = p.noOcclusion().noCollission().forceSolidOn().forceSolidOff()
             .requiresCorrectToolForDrops().randomTicks().dynamicShape().air().noTerrainParticles()
