@@ -40,4 +40,18 @@ public final class DispatchFixture {
         float base = 16777216.0f;
         return (int) ((base + x) - base);
     }
+
+    static int initializations;
+    interface RootProvider { int VALUE = initialize(41); }
+    interface ViaProvider extends RootProvider {}
+    static class Proxy implements ViaProvider {
+        static int unrelated = initialize(99);
+    }
+    private static int initialize(int value) {
+        initializations++;
+        return value;
+    }
+    public static int interfaceField(int x) {
+        return Proxy.VALUE + x + 100 * initializations;
+    }
 }
