@@ -17,6 +17,9 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -32,6 +35,18 @@ public final class StackFixture {
     static int trace;
 
     public static int snapshot() { return trace; }
+
+    public static int tagIdentity(int n) {
+        var block = BlockTags.MINEABLE_WITH_AXE;
+        var item = ItemTags.PLANKS;
+        trace = block.registry() == Registries.BLOCK ? 1 : 0;
+        if (TagKey.create(Registries.BLOCK, block.location()) == block) trace += 2;
+        if (TagKey.create(Registries.ITEM, item.location()) == item) trace += 4;
+        if ((Object)BlockTags.PLANKS != item) trace += 8;
+        var path = (n % 2 == 0 ? block.location() : ItemTags.BOW_ENCHANTABLE.location()).getPath();
+        if (path.equals(n % 2 == 0 ? "mineable/axe" : "enchantable/bow")) trace += 16;
+        return trace * 100 + path.length() + n;
+    }
 
     interface BaseAction {
         default int apply(int n) { trace = trace * 10 + 1; return n + 1; }
@@ -416,6 +431,10 @@ public final class StackFixture {
         for (int n = 0; n < 6; n++) {
             int result = configure(n);
             rows.append("StackFixture\tconfigure\t(I)I\t").append(n)
+                .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
+            result = tagIdentity(n);
+            if (trace != 31) throw new AssertionError("Stock tag identity");
+            rows.append("StackFixture\ttagIdentity\t(I)I\t").append(n)
                 .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
             result = replacePath(n);
             rows.append("StackFixture\treplacePath\t(I)I\t").append(n)

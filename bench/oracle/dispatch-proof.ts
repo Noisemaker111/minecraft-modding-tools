@@ -66,6 +66,7 @@ for (const run of runs) {
     if (receipt.controls.includes("repeated path")) replay("repeated-path", jar, /state mismatch/);
     if (receipt.controls.includes("wrong block")) replay("wrong-block", jar, /first mismatch/);
     if (receipt.controls.includes("wrong key")) replay("wrong-key", jar, /first mismatch/);
+    if (receipt.controls.includes("wrong tag")) replay("wrong-tag", jar, /state mismatch/);
     if (receipt.controls.includes("wrong registry")) replay("wrong-registry", jar, /first mismatch/);
     if (receipt.controls.includes("wrong location")) replay("wrong-location", jar, /first mismatch/);
     if (receipt.controls.includes("wrong payload")) replay("wrong-payload", jar, /first mismatch/);

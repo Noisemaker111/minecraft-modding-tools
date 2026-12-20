@@ -6,6 +6,8 @@ import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.jar.JarFile;
+import net.minecraft.tags.TagKey;
 import net.minecraft.core.Registry;
 import net.minecraft.core.Holder;
 import net.minecraft.sounds.SoundEvent;
@@ -29,7 +31,34 @@ public final class StockRegistries {
         return field.getName() + "\t" + field.getType().descriptorString() + "\t" + id;
     }
 
+    // Discover tag holders in the named game archive. A Java field name
+    // alone cannot tell us the registry or the slash-separated tag path.
+    private static void writeTags() throws Exception {
+        var source = TagKey.class.getProtectionDomain().getCodeSource().getLocation();
+        var tags = new TreeSet<String>();
+        try (var jar = new JarFile(Path.of(source.toURI()).toFile())) {
+            for (var entry : jar.stream().toList()) {
+                var name = entry.getName();
+                if (!name.matches("net/minecraft/tags/[^/$]+Tags[.]class")) continue;
+                var owner = name.substring(0, name.length() - 6);
+                var type = Class.forName(owner.replace('/', '.'), false, TagKey.class.getClassLoader());
+                for (var field : type.getDeclaredFields()) {
+                    if (!matches(field, TagKey.class)) continue;
+                    field.setAccessible(true);
+                    var tag = (TagKey<?>)field.get(null);
+                    if (tag == null || TagKey.create(tag.registry(), tag.location()) != tag)
+                        throw new AssertionError("Missing or non-interned tag " + field);
+                    var row = owner + "\t" + field.getName() + "\t" + tag.registry().location() + "\t" + tag.location();
+                    if (!tags.add(row)) throw new AssertionError("Duplicate " + field);
+                }
+            }
+        }
+        if (tags.isEmpty()) throw new AssertionError("No stock tag keys");
+        Files.writeString(Path.of("tag_fields_1_21_1.tsv"), String.join("\n", tags) + "\n");
+    }
+
     public static void write() throws Exception {
+        writeTags();
         var sounds = BuiltInRegistries.SOUND_EVENT;
         var soundFields = new java.util.IdentityHashMap<SoundEvent, String>();
         for (var field : SoundEvents.class.getDeclaredFields()) {

@@ -2,6 +2,16 @@
 
 MMT owns reference generation, input checks, scenarios, ordered comparisons and replay controls. MC Hyper and Horizon own the runtime hooks, socket transport, process lifecycle, desktop interaction and protected reference files. Keep the existing product commands as small entry points. Add shared checks and their documentation here.
 
+## Generating versioned bindings
+
+Start with the exact owner, member and descriptor reached by independent callers. Read the selected class and check the actual producer of the value. The loader may transform the class or select a nested dependency. Record that choice, the side, ordered inputs and hashes. Only compare bytecode in the same namespace. A filename, package, field spelling or registry path alone cannot establish identity, side or behavior.
+
+For a stable data family, bootstrap the pinned Java reference once and enumerate typed fields. Verify each against an independent lookup or factory. Preserve aliases, identities, exact paths and exceptions. A successful capture says nothing yet about either Rust replay. For executable behavior, prefer the original bytecode and exercise a changed input and a failing control.
+
+For the named 1.21.1 game run `mmt.cmd dev oracle compiled-proof --stacks --capture-tables`. It prints a private output directory. [StockRegistries](parity/StockRegistries.java) scans top-level tag holders in the game tags package, checks static final tag fields against the real interning factory and emits owner, field, registry and location. Scope is vanilla tag keys. Membership depends on loaded data packs. NeoForge has separate providers and patches.
+
+Review the capture against the previous table. Investigate missing rows and changed identities before replacing the corresponding server data. Run `mmt.cmd dev oracle compiled-proof --stacks` to compare the complete tables and the Java callers on both server execution paths. The altered tag trace must fail. Replay the same receipt on Horizon after syncing its pin. Keep generated outputs private except for the reviewed versioned data consumed by the runtime.
+
 ## Run a comparison
 
 Use a source checkout with Bun. Run `./mmt dev oracle --help` on Linux or `mmt.cmd dev oracle --help` on Windows. The offline suite needs only MMT. For engine tests, put the server and Horizon fork beside this checkout under `mc-hyper` and `mc-client-hyper`, or set `MC_HYPER_ROOT` and `HORIZON_ROOT`. From a product checkout, set `MMT_ROOT` if the sibling is not named `modding-accelerator`. Choose the fork with the Horizon integration crates. Java comparisons require JDK 25, Cargo and the target's build prerequisites.

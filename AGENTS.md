@@ -11,6 +11,9 @@ Help authors port and test mods, and help pack maintainers diagnose and repair i
 
 ## Choose the owner
 
+- Capture actual Java values, types, identities, ordering and failures with pinned game, mappings, loader build and side. Paths and symbols locate candidates. Never infer behavior, side, registry IDs or provider selection from file or field names. Reject absent, changed or ambiguous references explicitly.
+- Prefer one repeatable capture per shared capability. Compare independent callers across packs, include an incorrect-input control and preserve the original bytes. See [the reference workflow](bench/oracle/README.md#generating-versioned-bindings) and the server's `docs/compatibility-workflow.md`. Keep discovery, verified execution and live play separate.
+
 - Record version changes under `coverage/changes/` and tested fixes in `knowledge/fixes.json`. Inspect them with `./mmt dev rules --help`. Derive general rules from the game's code. Avoid mod-specific rules, learning from other authors' ports and runtime AI calls.
 - Add shared Java scenarios, replay controls and ordered packet comparisons to [the oracle](bench/oracle/README.md). Register commands in `bench/oracle/run.ts`. Keep protected fixtures, engine hooks, transport, process control and desktop automation with their products.
 - The server owns world simulation, saves and shared Java execution. Horizon owns client bindings, models, input and rendering. Keep the three repositories separate. A successful port, a successful constructor and a working game session answer different questions.
