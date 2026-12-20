@@ -89,7 +89,7 @@ if (stacks) {
   assert.equal((await Bun.file(keys).text()).replaceAll("\r\n", "\n"),
     await Bun.file(join(run, "registry-keys.tsv")).text(), "Stock registry keys changed");
   const calls = await Bun.file(join(run, "stack.tsv")).text();
-  for (const table of ["block_fields_1_21_1.tsv", "builtin_registries_1_21_1.tsv", "component_fields_1_21_1.tsv", "creative_tabs_1_21_1.tsv", "property_aliases_1_21_1.tsv", "property_fields_1_21_1.tsv", "sound_fields_1_21_1.tsv", "tag_fields_1_21_1.tsv"]) {
+  for (const table of ["block_fields_1_21_1.tsv", "block_settings_1_21_1.tsv", "builtin_registries_1_21_1.tsv", "component_fields_1_21_1.tsv", "creative_tabs_1_21_1.tsv", "property_aliases_1_21_1.tsv", "property_fields_1_21_1.tsv", "sound_fields_1_21_1.tsv", "tag_fields_1_21_1.tsv"]) {
     const saved = await Bun.file(join(root, "crates/mchyper-jvmrt/src", table)).text();
     assert.equal(saved.replaceAll("\r\n", "\n"), await Bun.file(join(run, table)).text(),
       "Stock registry field identities changed in " + table);

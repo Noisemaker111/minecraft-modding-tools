@@ -19,8 +19,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.material.MapColor;
 
 // Run after stock bootstrap. Access transformers can expose private fields to callers.
 public final class StockRegistries {
@@ -115,6 +118,68 @@ public final class StockRegistries {
         Files.writeString(Path.of("property_aliases_1_21_1.tsv"), String.join("\n", links) + "\n");
     }
 
+    private static String staticIdentity(Class<?> owner, Object value) throws Exception {
+        for (var field : owner.getFields()) {
+            if (matches(field, value.getClass()) && field.get(null) == value)
+                return owner.getName().replace('.', '/') + " " + field.getName() + " " + field.getType().descriptorString();
+        }
+        throw new AssertionError("No static identity on " + owner + " for " + value);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void writeBlockSettings() throws Exception {
+        var source = BlockBehaviour.class.getDeclaredField("properties");
+        source.setAccessible(true);
+        var type = BlockBehaviour.Properties.class;
+        var defaults = BlockBehaviour.Properties.of();
+        var rows = new TreeSet<String>();
+        // The pinned Blocks initializer supplies constant color and light for these providers.
+        // The remaining predicates must be the original Properties constructor's callbacks.
+        for (var block : new Block[]{Blocks.ENCHANTING_TABLE, Blocks.OBSIDIAN}) {
+            var id = BuiltInRegistries.BLOCK.getKey(block);
+            if (BuiltInRegistries.BLOCK.get(id) != block) throw new AssertionError(id);
+            var properties = (BlockBehaviour.Properties)source.get(block);
+            var copy = BlockBehaviour.Properties.ofFullCopy(block);
+            if (copy == properties) throw new AssertionError("Aliased settings for " + id);
+            for (var field : type.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) continue;
+                field.setAccessible(true);
+                var value = field.get(properties);
+                if (field.getType().isPrimitive() ? !value.equals(field.get(copy)) : value != field.get(copy))
+                    throw new AssertionError("Copy changed " + field + " for " + id);
+                var name = field.getName();
+                String encoded;
+                if (value == null) {
+                    encoded = "null";
+                } else if (value instanceof Boolean flag) {
+                    encoded = "bool " + flag;
+                } else if (value instanceof Float number) {
+                    encoded = "float " + number;
+                } else if (name.equals("mapColor")) {
+                    var fn = (java.util.function.Function<BlockState, MapColor>)value;
+                    var color = fn.apply(null);
+                    if (fn.apply(block.defaultBlockState()) != color || fn.apply(Blocks.AIR.defaultBlockState()) != color)
+                        throw new AssertionError("State-dependent color for " + id);
+                    encoded = "color " + staticIdentity(MapColor.class, color);
+                } else if (name.equals("lightEmission")) {
+                    var fn = (java.util.function.ToIntFunction<BlockState>)value;
+                    int light = fn.applyAsInt(null);
+                    if (fn.applyAsInt(block.defaultBlockState()) != light || fn.applyAsInt(Blocks.AIR.defaultBlockState()) != light)
+                        throw new AssertionError("State-dependent light for " + id);
+                    encoded = "light " + light;
+                } else if (value instanceof BlockBehaviour.StatePredicate || value instanceof BlockBehaviour.StateArgumentPredicate<?>) {
+                    if (value != field.get(defaults)) throw new AssertionError("Nondefault callback " + field + " for " + id);
+                    encoded = "predicate";
+                } else {
+                    var owner = name.equals("requiredFeatures") ? net.minecraft.world.flag.FeatureFlags.class : field.getType();
+                    encoded = "static " + staticIdentity(owner, value);
+                }
+                rows.add(id + "\t" + name + "\t" + encoded);
+            }
+        }
+        Files.writeString(Path.of("block_settings_1_21_1.tsv"), String.join("\n", rows) + "\n");
+    }
+
     public static void write() throws Exception {
         var componentFields = new TreeSet<String>();
         var componentIds = new HashSet<ResourceLocation>();
@@ -130,6 +195,7 @@ public final class StockRegistries {
         }
         if (componentFields.isEmpty()) throw new AssertionError("Missing component types");
         Files.writeString(Path.of("component_fields_1_21_1.tsv"), String.join("\n",componentFields) + "\n");
+        writeBlockSettings();
         writeProperties();
         writeTags();
         var sounds = BuiltInRegistries.SOUND_EVENT;
