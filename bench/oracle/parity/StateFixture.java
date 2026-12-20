@@ -37,6 +37,21 @@ public final class StateFixture {
         private static Cell fail() { trace += 9; throw new IllegalStateException(); }
     }
 
+    public static int reflectedArgument(int x) throws Exception {
+        trace = 1;
+        try {
+            var method = Factory.class.getDeclaredMethod("build", x == 0 ? long.class : int.class);
+            method.setAccessible(true);
+            if (x == -1) method.invoke(null, "wrong");
+            method.invoke(null, x);
+            return trace;
+        } catch (NoSuchMethodException expected) {
+            return 31;
+        } catch (IllegalArgumentException expected) {
+            return 41;
+        }
+    }
+
     public static int reflected(int x) throws Exception {
         trace = 1;
         try {
