@@ -22,6 +22,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
+import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 import net.minecraft.world.level.material.PushReaction;
 
 // Use original 1.21.1 methods for construction, mutation, copies and identity.
@@ -303,12 +305,13 @@ public final class StackFixture {
         var configured = p.noOcclusion().noCollission().forceSolidOn().forceSolidOff()
             .requiresCorrectToolForDrops().randomTicks().dynamicShape().air().noTerrainParticles()
             .ignitedByLava().replaceable().pushReaction(PushReaction.DESTROY)
+            .instrument(NoteBlockInstrument.COW_BELL).noLootTable()
             .friction(-2.5f).speedFactor(-2.5f).jumpFactor(-2.5f).destroyTime(-2.5f).explosionResistance(-2.5f);
         if (configured != p) throw new AssertionError("Properties receiver changed");
         for (String field : new String[]{"canOcclude", "hasCollision", "isRandomlyTicking", "forceSolidOn",
                 "requiresCorrectToolForDrops", "dynamicShape", "ignitedByLava", "forceSolidOff",
                 "spawnTerrainParticles", "isAir", "replaceable", "friction", "speedFactor", "jumpFactor",
-                "destroyTime", "explosionResistance", "pushReaction"}) {
+                "destroyTime", "explosionResistance", "pushReaction", "instrument", "drops"}) {
             var member = BlockBehaviour.Properties.class.getDeclaredField(field);
             member.setAccessible(true);
             Object expected = switch (field) {
@@ -316,9 +319,30 @@ public final class StackFixture {
                 case "friction", "speedFactor", "jumpFactor", "destroyTime" -> -2.5f;
                 case "explosionResistance" -> 0.0f;
                 case "pushReaction" -> PushReaction.DESTROY;
+                case "instrument" -> NoteBlockInstrument.COW_BELL;
+                case "drops" -> BuiltInLootTables.EMPTY;
                 default -> true;
             };
             if (!expected.equals(member.get(p))) throw new AssertionError(field);
+        }
+        var original = BlockBehaviour.class.getDeclaredField("properties");
+        original.setAccessible(true);
+        for (var block : new BlockBehaviour[]{Blocks.WHEAT, Blocks.SMITHING_TABLE}) {
+            var source = original.get(block);
+            var copy = BlockBehaviour.Properties.ofFullCopy(block);
+            var legacy = BlockBehaviour.Properties.ofLegacyCopy(block);
+            if (source == copy || copy == legacy || legacy == source) throw new AssertionError("copy identity");
+            for (String field : new String[]{"instrument", "friction", "jumpFactor", "drops", "isValidSpawn"}) {
+                var member = BlockBehaviour.Properties.class.getDeclaredField(field);
+                member.setAccessible(true);
+                Object value = member.get(source);
+                if (!java.util.Objects.equals(value, member.get(copy))) throw new AssertionError("full copy " + field);
+                if (field.equals("drops") && member.get(legacy) != null) throw new AssertionError("legacy drops");
+                if (field.equals("friction")) {
+                    copy.friction(-5.5f);
+                    if (!value.equals(member.get(source))) throw new AssertionError("mutated original");
+                }
+            }
         }
     }
 
