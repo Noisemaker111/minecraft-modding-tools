@@ -116,6 +116,20 @@ public final class StockRegistries {
     }
 
     public static void write() throws Exception {
+        var componentFields = new TreeSet<String>();
+        var componentIds = new HashSet<ResourceLocation>();
+        var components = BuiltInRegistries.DATA_COMPONENT_TYPE;
+        for (var field : net.minecraft.core.component.DataComponents.class.getDeclaredFields()) {
+            if (!matches(field, net.minecraft.core.component.DataComponentType.class)) continue;
+            field.setAccessible(true);
+            var type = (net.minecraft.core.component.DataComponentType<?>)field.get(null);
+            var id = components.getKey(type);
+            if (id == null || components.get(id) != type || !componentIds.add(id))
+                throw new AssertionError("Unregistered or aliased component " + field);
+            componentFields.add(row(field, id));
+        }
+        if (componentFields.isEmpty()) throw new AssertionError("Missing component types");
+        Files.writeString(Path.of("component_fields_1_21_1.tsv"), String.join("\n",componentFields) + "\n");
         writeProperties();
         writeTags();
         var sounds = BuiltInRegistries.SOUND_EVENT;

@@ -144,6 +144,21 @@ public final class StackFixture {
              | (copy.is(Items.DIAMOND) ? 32 : 0);
     }
 
+    public static int linkedStacks(int n) {
+        var set = net.minecraft.world.item.ItemStackLinkedSet.createTypeAndComponentsSet();
+        var first = new ItemStack(Items.PAPER, n);
+        var second = new ItemStack(Items.PAPER, 3);
+        var other = new ItemStack(Items.DIAMOND);
+        var changed = other.copy();
+        changed.set(DataComponents.MAX_STACK_SIZE, 7);
+        trace = (set.add(first) ? 1 : 0) | (set.add(second) ? 2 : 0)
+              | (set.add(other) ? 4 : 0) | (set.add(changed) ? 8 : 0)
+              | (set.add(ItemStack.EMPTY) ? 16 : 0) | (set.contains(null) ? 32 : 0);
+        if (set.iterator().next() == first) trace += 64;
+        if (set.remove(new ItemStack(Items.PAPER, 5))) trace += 128;
+        return set.size() * 10 + (set.contains(changed) ? 1 : 0);
+    }
+
     public static int counted(int n) {
         var stack = new ItemStack(Items.DIAMOND, n);
         var other = stack.copyWithCount(3);
@@ -421,9 +436,9 @@ public final class StackFixture {
         }
         Files.writeString(Path.of("registry-keys.tsv"), String.join("\n", registries) + "\n");
         var rows = new StringBuilder();
-        for (String method : new String[]{"spend", "counted"}) {
+        for (String method : new String[]{"spend", "counted", "linkedStacks"}) {
             for (int n : new int[]{3, 1, 0, 65, -2, Integer.MAX_VALUE}) {
-                int result = method.equals("spend") ? spend(n) : counted(n);
+                int result = method.equals("spend") ? spend(n) : method.equals("counted") ? counted(n) : linkedStacks(n);
                 rows.append("StackFixture\t").append(method).append("\t(I)I\t").append(n)
                     .append("\t").append(result).append("\ttrace:").append(trace).append('\n');
             }
