@@ -65,7 +65,9 @@ if (stacks) {
     "30c73b1c5da787909b2f73340419fdf13b9def88");
   const cp = [classes, named, resources, ...readdirSync(libs, {recursive:true})
     .filter(f => f.endsWith(".jar")).sort().map(f => join(libs, f))].join(delimiter);
-  exec("javac", "-proc:none", "-cp", cp, "-d", classes, join(source, "StackFixture.java"), join(source, "StockRegistries.java"));
+  exec("javac", "-proc:none", "-cp", cp, "-d", classes,
+    ...["StackFixture", "StockRegistries", "CodecWireProbe"].map(name => join(source, name + ".java")));
+  await Bun.write(join(run, "codec-wire-stock.txt"), exec("java", "-cp", cp, "CodecWireProbe"));
   if (predicates) {
     const names = mmtNames(classes, "ApiDemand", "StackPredicates");
     exec(...names.compile);
