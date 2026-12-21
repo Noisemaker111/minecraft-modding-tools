@@ -155,10 +155,28 @@ final class Installation {
         return directory;
     }
 
-    static Map<String, Object> pack(Path harness, Mmt.Report report) throws Exception {
-        Runtimes.Jdk jdk = Runtimes.ensureAtLeast(harness, 17);
+    /** Builds mmt.jar and the portable ZIP around it; with `--jar BUILT`, the ZIP gets that jar byte for byte instead of a new build. */
+    static Map<String, Object> pack(Path harness, Mmt.Report report, String built) throws Exception {
         Path directory = report.root.resolve("build/distributions");
         Files.createDirectories(directory);
+        Path target = directory.resolve("mmt.jar");
+        if (built.isEmpty()) buildJar(harness, report, target);
+        else adoptJar(Path.of(built).toAbsolutePath(), target);
+        return packTarget(harness, directory, target);
+    }
+
+    /** A release packages the mmt.jar it already self-tested and embedded in the desktop app: a second build is a different file. */
+    static void adoptJar(Path built, Path target) throws IOException {
+        if (!Files.isRegularFile(built)) throw new IOException(
+            "--jar " + built + " is not a file. Give package the mmt.jar to put in the ZIP, or leave --jar out to build one."
+        );
+        if (Files.exists(target) && Files.isSameFile(built, target)) return;
+        Files.copy(built, target, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    static void buildJar(Path harness, Mmt.Report report, Path target) throws Exception {
+        Runtimes.Jdk jdk = Runtimes.ensureAtLeast(harness, 17);
+        Path directory = target.getParent();
         Path classes = report.directory.resolve("package-classes");
         Files.createDirectories(classes);
         List<String> command = jdk.javac("--release", "17", "-encoding", "UTF-8", "-d", classes.toString());
@@ -193,7 +211,7 @@ final class Installation {
         Manifest manifest = new Manifest();
         manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
         manifest.getMainAttributes().putValue("Main-Class", launcher.exit() == 0 ? "MmtLauncher" : "Mmt");
-        Path target = directory.resolve("mmt.jar"), temporary = directory.resolve("mmt.jar.tmp");
+        Path temporary = directory.resolve("mmt.jar.tmp");
         try (
             var output = new JarOutputStream(Files.newOutputStream(temporary), manifest);
             var files = Files.walk(classes)
@@ -220,6 +238,9 @@ final class Installation {
             output.closeEntry();
         }
         Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    static Map<String, Object> packTarget(Path harness, Path directory, Path target) throws Exception {
         String sha = Fingerprints.bytes(Files.readAllBytes(target));
         Files.writeString(directory.resolve("mmt.jar.sha256"), sha + "  mmt.jar\n");
         Path zip = directory.resolve("mmt-portable.zip"), zipTemporary = directory.resolve(

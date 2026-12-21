@@ -479,7 +479,7 @@ public final class Mmt {
                     ". Run mmt setup to evaluate the build itself."
                 );
             } else if (options.command.equals("package")) {
-                result = Installation.pack(home, report);
+                result = Installation.pack(home, report, options.get("jar", ""));
                 exit = 0;
             } else if (options.command.equals("self-test")) {
                 result = Installation.test(home, report, options.get("only", ""));
@@ -1221,7 +1221,7 @@ public final class Mmt {
             "  fingerprint            what a mod does in a seeded frozen world, recorded the same way for every mod\n" +
             "  fingerprint-diff       compare two fingerprints, or decide the generic gate on recorded launches\n" +
             "  why                    the first real error of a failed log, folder or GitHub run, and where it came from\n" +
-            "  package, self-test     build or test mmt itself\n" +
+            "  package, self-test     build or test mmt itself (package --jar BUILT puts that mmt.jar in the ZIP unbuilt)\n" +
             "Run mmt help COMMAND for one command (port, convert, fast, compile, mixin-check, data-check, explain, ui-check, eval, reload ...).\n" +
             "--root is the mod's Gradle source checkout (the folder with gradlew); a multi-version build needs --project, e.g. --project :1.21.6.";
         };

@@ -454,6 +454,13 @@ export const CHECKS: Record<string, Check> = {
     },
   },
   zip: { jar: true, tests: ["tools/tests/PackageAcceptanceTest.java"], steps: async () => [{ argv: java(["tools/tests/PackageAcceptanceTest.java", ZIP, ZIP + ".sha256", tmpdir()]) }] },
+  // The Release workflow's last gate: it publishes only files a check ran on. Proven here, not first on a release day.
+  "release-files": {
+    jar: false,
+    tests: ["tools/tests/ReleaseFilesTest.java"],
+    reads: () => ["tools/tests/ReleaseFilesTest.java"],
+    steps: async () => [{ argv: java(["tools/tests/ReleaseFilesTest.java", "--self-test", join(ROOT, ".runs", "release-files-test")]) }],
+  },
 };
 
 /** The performance experiments (each folder of bench/ holding an experiment*.json) and the kept runs: read beside the jar. */

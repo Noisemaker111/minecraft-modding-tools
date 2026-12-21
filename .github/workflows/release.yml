@@ -2,7 +2,9 @@ name: Release
 # One button: Actions > Release > Run workflow, on main. It numbers the release from the last one (0.MINOR.PATCH,
 # CONTRIBUTING.md says which to pick), builds and self-tests mmt.jar, builds the standalone desktop app for Windows
 # and Linux with mmt.jar embedded inside, proves each standalone binary in an empty folder, packages the portable ZIP
-# and runs its acceptance test, then tags the commit and publishes standalone binaries + ZIP + JAR.
+# around that same mmt.jar (never a second build) and runs its acceptance test, then tags the commit and publishes
+# standalone binaries + ZIP + JAR. Each check records the SHA-256 of the file it ran on, and ReleaseFilesTest refuses
+# any file to publish that is not one of those (0.2.0's jar was a second build, not the one inside the desktop app).
 # Notes come from .github/whats-new.md (with merged PRs folded underneath); it refuses to publish if unchanged.
 # Run on any other branch, it is a rehearsal: every step runs except tag and publish. On main it then starts the
 # whole jar scoreboard (cloud-exposure.yml), which records main's table and headline numbers.
@@ -26,6 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
       previous: ${{ steps.ver.outputs.previous }}
+      jar_sha256: ${{ steps.selftest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,9 +60,11 @@ jobs:
           sed -i "s/static final String VERSION = \"dev\";/static final String VERSION = \"$VERSION\";/" tools/cli/Support.java
           grep -q "VERSION = \"$VERSION\"" tools/cli/Support.java
       - name: Build and self-test mmt.jar
+        id: selftest
         run: |
           java tools/cli/Bootstrap.java . package --json
           java -jar build/distributions/mmt.jar self-test --root . --json
+          echo "sha256=$(sha256sum build/distributions/mmt.jar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: mmt-jar
@@ -108,6 +113,9 @@ jobs:
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item app/target/release/mmt-desktop.exe $dir/mmt-desktop.exe
           & "$dir/mmt-desktop.exe" --check-standalone
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sha = (Get-FileHash "$dir/mmt-desktop.exe" -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Encoding ascii app/target/release/mmt-desktop.exe.tested.sha256 "$sha  mmt-desktop.exe"
       - name: Prove standalone binary in an empty folder (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -116,10 +124,13 @@ jobs:
           cp app/target/release/mmt-desktop "$dir/mmt-desktop"
           chmod +x "$dir/mmt-desktop"
           "$dir/mmt-desktop" --check-standalone
+          echo "$(sha256sum "$dir/mmt-desktop" | cut -d' ' -f1)  mmt-desktop-linux" > app/target/release/mmt-desktop.tested.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ runner.os }}
-          path: app/target/release/${{ matrix.binary }}
+          path: |
+            app/target/release/${{ matrix.binary }}
+            app/target/release/${{ matrix.binary }}.tested.sha256
           if-no-files-found: error
 
   release:
@@ -134,36 +145,58 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-      - name: Stamp the version into the build
-        env:
-          VERSION: ${{ needs.jar.outputs.version }}
-        run: |
-          sed -i "s/static final String VERSION = \"dev\";/static final String VERSION = \"$VERSION\";/" tools/cli/Support.java
-          grep -q "VERSION = \"$VERSION\"" tools/cli/Support.java
+      - uses: actions/download-artifact@v4
+        with:
+          name: mmt-jar
+          path: ${{ runner.temp }}/tested
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-*
           path: app/target/release
           merge-multiple: true
-      - name: Package (command line + desktop app)
+      - name: Package (command line + desktop app) around the self-tested mmt.jar
         run: |
           chmod +x app/target/release/mmt-desktop
           touch app/target/release/mmt-desktop app/target/release/mmt-desktop.exe
-          java tools/cli/Bootstrap.java . package --json
+          java tools/cli/Bootstrap.java . package --jar "${{ runner.temp }}/tested/mmt.jar" --json
           unzip -l build/distributions/mmt-portable.zip | grep -E 'mmt-desktop(\.exe|-linux)$'
           test "$(unzip -l build/distributions/mmt-portable.zip | grep -cE 'mmt-desktop(\.exe|-linux)$')" = 2
       - name: Extracted ZIP acceptance
-        run: java tools/tests/PackageAcceptanceTest.java build/distributions/mmt-portable.zip build/distributions/mmt-portable.zip.sha256 "${{ runner.temp }}"
+        id: accept
+        run: |
+          java tools/tests/PackageAcceptanceTest.java build/distributions/mmt-portable.zip build/distributions/mmt-portable.zip.sha256 "${{ runner.temp }}"
+          echo "sha256=$(sha256sum build/distributions/mmt-portable.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Release files, with the hash of the file each check ran on
+        env:
+          VERSION: ${{ needs.jar.outputs.version }}
+          JAR_SHA256: ${{ needs.jar.outputs.jar_sha256 }}
+          ZIP_SHA256: ${{ steps.accept.outputs.sha256 }}
+        run: |
+          out="${{ runner.temp }}/assets"; mkdir -p "$out"
+          cp app/target/release/mmt-desktop.exe "$out/mmt-desktop.exe"
+          cp app/target/release/mmt-desktop "$out/mmt-desktop-linux"
+          cp build/distributions/mmt.jar "$out/mmt-$VERSION.jar"
+          cp build/distributions/mmt-portable.zip "$out/mmt-$VERSION-portable.zip"
+          (cd "$out" && for f in mmt-desktop.exe mmt-desktop-linux *.jar *.zip; do sha256sum "$f" > "$f.sha256"; done)
+          tested="${{ runner.temp }}/tested.sha256"
+          { echo "$JAR_SHA256  mmt-$VERSION.jar"
+            cat app/target/release/mmt-desktop.exe.tested.sha256 app/target/release/mmt-desktop.tested.sha256
+            echo "$ZIP_SHA256  mmt-$VERSION-portable.zip"; } > "$tested"
+          echo "OUT=$out" >> "$GITHUB_ENV"
+          echo "TESTED=$tested" >> "$GITHUB_ENV"
+      - name: Publish only the files that were tested
+        run: java tools/tests/ReleaseFilesTest.java "$OUT" "$TESTED"
       - name: Notes from what's new
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.jar.outputs.version }}
           PREVIOUS: ${{ needs.jar.outputs.previous }}
         run: |
+          # Publishing refuses unchanged notes; a rehearsal between releases only says so, so it can still prove the build.
           if [ -n "$PREVIOUS" ] && git cat-file -e "$PREVIOUS:.github/whats-new.md" 2>/dev/null \
              && git diff --quiet "$PREVIOUS" HEAD -- .github/whats-new.md; then
             echo ".github/whats-new.md is the same as in $PREVIOUS. Write what's new in this release there, merge, then release."
-            exit 1
+            if [ "$GITHUB_REF" = refs/heads/main ]; then exit 1; fi
           fi
           notes="${{ runner.temp }}/notes.md"
           cp .github/whats-new.md "$notes"
@@ -183,13 +216,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.jar.outputs.version }}
         run: |
-          out="${{ runner.temp }}/assets"; mkdir -p "$out"
-          cp app/target/release/mmt-desktop.exe "$out/mmt-desktop.exe"
-          cp app/target/release/mmt-desktop "$out/mmt-desktop-linux"
-          cp build/distributions/mmt.jar "$out/mmt-$VERSION.jar"
-          cp build/distributions/mmt-portable.zip "$out/mmt-$VERSION-portable.zip"
-          cd "$out"
-          for f in mmt-desktop.exe mmt-desktop-linux *.jar *.zip; do sha256sum "$f" > "$f.sha256"; done
+          cd "$OUT"
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Minecraft Modding Tools $VERSION" --notes-file "$NOTES" *
 
