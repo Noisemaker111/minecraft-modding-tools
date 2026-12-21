@@ -46,6 +46,20 @@ fn only_a_behaviour_check_counts_as_working() {
 }
 
 #[test]
+fn the_standalone_check_reads_supports_bare_answer() {
+    // `mmt support --json` prints the support list with no receipt around it; the release proves each binary with it.
+    let support = || Outcome {
+        exit: Some(0),
+        json: Some(json!({"version": "0.2.0", "features": [], "testedExamples": ["Fabric 1.21.5 -> 1.21.6 automatic port"]})),
+        text: String::new(),
+        cancelled: false,
+    };
+    assert!(crate::support_answered(&support()));
+    assert!(!crate::support_answered(&Outcome { exit: Some(1), ..support() }));
+    assert!(!crate::support_answered(&answer(true, json!({"features": []}))));
+}
+
+#[test]
 fn a_client_that_only_loaded_leaves_the_behaviour_node_dark() {
     let app = scene("checks-not-proven");
     assert_eq!(checks::node(&app, Check::Client), Node::Done(Verdict::Loaded));

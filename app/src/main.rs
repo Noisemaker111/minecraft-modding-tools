@@ -338,13 +338,17 @@ fn check_standalone() -> ! {
         }
     };
     let out = launcher.run_sync(&["support", "--json"], &launcher.home);
-    let ok = out.ok() && out.json.as_ref().is_some_and(|j| j["result"]["testedExamples"].is_array());
-    if ok {
+    if support_answered(&out) {
         println!("PASS standalone launcher ({})", launcher.home.display());
         std::process::exit(0);
     }
     eprintln!("FAIL standalone support check: {}", out.summary());
     std::process::exit(1);
+}
+
+/// `mmt support --json` answers with the support list itself, not a command receipt, so read it through `result()`.
+pub(crate) fn support_answered(out: &Outcome) -> bool {
+    out.ok() && out.result()["testedExamples"].is_array()
 }
 
 pub fn native_menus() -> Vec<MenuItem<App>> {

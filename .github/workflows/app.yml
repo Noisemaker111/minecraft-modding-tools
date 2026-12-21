@@ -4,13 +4,14 @@ name: Desktop app
 # app/Cargo.toml. A draft's pushes start no job, and a merge to main does not run it again (main takes only pull
 # requests that are up to date with it, so the merged tree is the tree the pull request ran it on). main runs it only to
 # keep the build cache, which is saved from main alone: when the crates or the toolchain change, or by hand.
+# It also builds the one-file app with the real mmt.jar inside and runs the release's own --check-standalone on it.
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/app.yml']
+    paths: ['app/**', '.github/workflows/app.yml', 'tools/cli/Support.java', 'mmt', 'mmt.cmd', 'tools/bootstrap-jre.ps1']
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
-    paths: ['app/**', '.github/workflows/app.yml']
+    paths: ['app/**', '.github/workflows/app.yml', 'tools/cli/Support.java', 'mmt', 'mmt.cmd', 'tools/bootstrap-jre.ps1']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,3 +34,16 @@ jobs:
           workspaces: app
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
+      # The release proves each standalone binary this way; doing it here catches a broken one before a release does.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Standalone binary with the real mmt.jar embedded passes its check in an empty folder
+        run: |
+          (cd .. && java tools/cli/Bootstrap.java . package --json > /dev/null)
+          MMT_EMBED_JAR="$PWD/../build/distributions/mmt.jar" cargo build --locked
+          dir="$RUNNER_TEMP/standalone-check"
+          mkdir -p "$dir"
+          cp target/debug/mmt-desktop "$dir/mmt-desktop"
+          "$dir/mmt-desktop" --check-standalone
