@@ -112,8 +112,9 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'standalone-check'
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item app/target/release/mmt-desktop.exe $dir/mmt-desktop.exe
-          & "$dir/mmt-desktop.exe" --check-standalone
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # A windowed exe: & returns before it ends and leaves $LASTEXITCODE unset, so a failed check passed. Wait for it.
+          $check = Start-Process -FilePath "$dir/mmt-desktop.exe" -ArgumentList '--check-standalone' -Wait -PassThru -NoNewWindow
+          if ($check.ExitCode -ne 0) { throw "mmt-desktop.exe --check-standalone exited $($check.ExitCode)" }
           $sha = (Get-FileHash "$dir/mmt-desktop.exe" -Algorithm SHA256).Hash.ToLower()
           Set-Content -Encoding ascii app/target/release/mmt-desktop.exe.tested.sha256 "$sha  mmt-desktop.exe"
       - name: Prove standalone binary in an empty folder (Linux)
