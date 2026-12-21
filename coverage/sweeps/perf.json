@@ -116,7 +116,7 @@
           "decidedFrom": "recorded launches"
         },
         {
-          "diff": "git:d9e538e~1:bench/storagenetwork/cumulative.diff",
+          "diff": "git:32bfdf8~1:bench/storagenetwork/cumulative.diff",
           "expect": "fail",
           "decidedRight": true,
           "gatePassed": false,

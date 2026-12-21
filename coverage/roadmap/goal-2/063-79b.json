@@ -9,5 +9,5 @@
  "target": "2026-11-22",
  "finish": "the type's finishes and mods fall, every update and big updates up, a freed mod loads on a real server and client",
  "wrongIf": "a freed mod fails in game on the converted call",
- "result": "Against main at 539cdb24e7 (run 44962948917): every update 6,145 -> 6,150, big updates 1,979 -> 1,983, newest 21; 'call, game: linked' finishes 199 -> 194, mods 1,973 -> 1,940; none lower. Clumps, freed on Fabric 1.18.2 -> 1.19 (its getRandom), passes on a real 1.19 server and client. Most of the type is redesigns (1.21.6's GuiGraphics.pose(), the render passes) and calls whose parameters changed, left for later steps."
+ "result": "Against main at e01167f74e (run 44962948917): every update 6,145 -> 6,150, big updates 1,979 -> 1,983, newest 21; 'call, game: linked' finishes 199 -> 194, mods 1,973 -> 1,940; none lower. Clumps, freed on Fabric 1.18.2 -> 1.19 (its getRandom), passes on a real 1.19 server and client. Most of the type is redesigns (1.21.6's GuiGraphics.pose(), the render passes) and calls whose parameters changed, left for later steps."
 }
