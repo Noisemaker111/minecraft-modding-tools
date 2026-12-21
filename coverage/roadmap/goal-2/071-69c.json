@@ -14,5 +14,5 @@
   "port.jar-links.newest"
  ],
  "done": "2026-11-23",
- "result": "Done in PR #198 (4807a5d2): 8 mod ports now link (FastQuit x3, Sounds x2, Fabrishot, Enchantment Descriptions x2), no mod stopped linking, references still 'not read' 197 -> 13 over 11 updates; FastQuit and Enchantment Descriptions load in a real client (cloud-load 45106650389, 45110805332)."
+ "result": "Done in PR #198 (37f3d0ac): 8 mod ports now link (FastQuit x3, Sounds x2, Fabrishot, Enchantment Descriptions x2), no mod stopped linking, references still 'not read' 197 -> 13 over 11 updates; FastQuit and Enchantment Descriptions load in a real client (cloud-load 45106650389, 45110805332)."
 }

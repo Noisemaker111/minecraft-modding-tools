@@ -1,4 +1,4 @@
-bench/data_check_linux.sh at b7f561f on a fresh boat.dev Ubuntu machine (4 cores, 8 GB), run through fairshare lease boat with --no-env, 2026-11-07.
+bench/data_check_linux.sh at efe6540 on a fresh boat.dev Ubuntu machine (4 cores, 8 GB), run through fairshare lease boat with --no-env, 2026-11-07.
 Stack trace lines cut; nothing else changed.
 
 creating a default sandbox...

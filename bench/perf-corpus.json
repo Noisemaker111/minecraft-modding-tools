@@ -11,7 +11,7 @@
       "minecraft": "1.21.1",
       "experiment": "bench/storagenetwork/experiment.json",
       "shipped": ["bench/storagenetwork/cumulative.diff"],
-      "wrong": [{"diff": "git:d9e538e~1:bench/storagenetwork/cumulative.diff", "why": "the #75 cumulative diff: cached lookups skipped the chunk reads that kept a network's chunks loaded"}]
+      "wrong": [{"diff": "git:32bfdf8~1:bench/storagenetwork/cumulative.diff", "why": "the #75 cumulative diff: cached lookups skipped the chunk reads that kept a network's chunks loaded"}]
     },
     {
       "id": "cyclic",

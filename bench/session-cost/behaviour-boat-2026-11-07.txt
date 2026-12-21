@@ -1,4 +1,4 @@
-bench/behaviour_checks.sh on a fresh boat.dev Ubuntu machine (4 cores, 8 GB, no GPU), 2026-11-07, at the PR #42 working tree after 2adfc30.
+bench/behaviour_checks.sh on a fresh boat.dev Ubuntu machine (4 cores, 8 GB, no GPU), 2026-11-07, at the PR #42 working tree after 9a87e34.
 Run: fairshare lease boat -- boat.exe run --no-env --timeout 3600 --push . -- bash bench/behaviour_checks.sh
 The client ran hidden and quiet on Xvfb (1280x720) with Mesa software OpenGL.
 
