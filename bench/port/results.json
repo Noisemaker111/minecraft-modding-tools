@@ -2,7 +2,7 @@
   "benchmark": "one-step Minecraft version bump on real open-source Fabric/Architectury mods",
   "date": "2026-10-21",
   "machine": "AMD Ryzen 9 3900X (12C/24T), 64 GB RAM, Windows 11",
-  "jdk": "Temurin 21 (C:/Users/you/tools/jdk-21). JDK 25 was tried first and every mod's Gradle 8.11-8.14 wrapper rejected it: \"BUG! ... Unsupported class file major version 69\" (log-jdk25-probe.txt).",
+  "jdk": "Temurin 21 (~/tools/jdk-21). JDK 25 was tried first and every mod's Gradle 8.11-8.14 wrapper rejected it: \"BUG! ... Unsupported class file major version 69\" (log-jdk25-probe.txt).",
   "method": "git clone --depth 1 at a 1.21.x branch -> .\\gradlew.bat build -x test --console=plain (baseline) -> edit only version pins (minecraft_version, yarn/mojang mappings, fabric_api_version, plus loader/loom/third-party pins only when resolution or tooling forced it) -> rebuild -> count javac errors. Builds ran 1-4 in parallel on one machine.",
   "caveat": "Wall seconds include Gradle startup and dependency/MC setup. Baselines were cold (fresh clone: Gradle distribution + full dependency graph); bumped builds reused warm caches, so bump seconds understate the extra work and baseline seconds include one-off downloads. Bump seconds still include the new Minecraft jar download + remap.",
   "mods": [

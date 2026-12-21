@@ -4,8 +4,8 @@
 #   .\build.ps1                       # default: the minecolonies dev run and its JDK 17
 #   .\build.ps1 -ClasspathFile <txt>  # any other run's build\classpath\runClient_minecraftClasspath.txt
 param(
-    [string]$ClasspathFile = 'C:\Users\you\Projects\modding-accelerator\bench\mods\minecolonies\build\classpath\runClient_minecraftClasspath.txt',
-    [string]$Jdk = 'C:\Users\you\Projects\modding-accelerator\bench\mods\jdk-17.0.20.1+1'
+    [string]$ClasspathFile = (Join-Path $PSScriptRoot '..\mods\minecolonies\build\classpath\runClient_minecraftClasspath.txt'),
+    [string]$Jdk = (Join-Path $PSScriptRoot '..\mods\jdk-17.0.20.1+1')
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path

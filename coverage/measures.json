@@ -1,6 +1,6 @@
 {
  "about": "Every number mmt shows: on the roadmap page, in ROADMAP.md, in a PR or a report. One entry per thing measured, with every point it ever had and the target it is heading for. Record a point with python bench/measures.py add; print a table for a PR with python bench/measures.py table. A point carries its date, value, how many runs (n), what it was measured on, and where the receipt is. Cold and warm are separate measures, and so is the same check on another loader: a measure only ever compares the same work. A measure with 'computed' gets its points from the ledger or the roadmap at render time instead of from 'points'. A target with value null is set once its step measures a baseline. 'context' measures are other people's numbers we compare against, and 'info' measures are facts worth showing; neither has a target. Every other measure has one. The measures that say most about each goal are named in that goal's 'headline' in coverage/roadmap.json.",
- "machines": {"my-pc": "Ryzen 9 3900X, Windows 11, JDK 25 (JDK 21 for NeoForge 1.21.1)", "ci": "GitHub-hosted runners (windows, macos, ubuntu)", "boat": "boat.dev default machine: 4 vCPU, 8 GB, Ubuntu, idle apart from the check", "boat-host": "boat.dev Linux T3 host: 8 cores, 16 GB, Ubuntu 24.04, Temurin 21, idle apart from one thread's work"},
+ "machines": {"desktop": "Ryzen 9 3900X, Windows 11, JDK 25 (JDK 21 for NeoForge 1.21.1)", "ci": "GitHub-hosted runners (windows, macos, ubuntu)", "boat": "boat.dev default machine: 4 vCPU, 8 GB, Ubuntu, idle apart from the check", "boat-host": "boat.dev Linux T3 host: 8 cores, 16 GB, Ubuntu 24.04, Temurin 21, idle apart from one thread's work"},
  "areas": {"test": "Goal 1 · Testing mods", "plugin": "Goal 1 · Testing plugins", "port": "Goal 2 · Porting versions", "pack": "Goal 3 · Modpacks", "loader": "Goal 4 · Loaders and platforms", "perf": "Goal 5 · Making mods faster", "ci": "CI", "roadmap": "Roadmap", "context": "Compared with"},
  "measures": [
   {
@@ -51,7 +51,7 @@
    "unit": "errors",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 0, "by": "2026-11-20", "step": "7"},
    "points": [
     {"date": "2026-10-24", "value": 62, "note": "Loom and Gradle bumped by hand, before rules", "source": "coverage/ledger.json"},
@@ -68,7 +68,7 @@
    "unit": "errors",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 0, "by": "2026-12-04", "step": "10"},
    "points": [
     {"date": "2026-10-24", "value": 38, "note": "reported before rules", "source": "coverage/ledger.json"},
@@ -85,7 +85,7 @@
    "unit": "errors",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 0, "by": "2026-12-04", "step": "10"},
    "points": [
     {"date": "2026-10-25", "value": 14, "note": "untouched mod; no learned rule matched", "source": "coverage/ledger.json"},
@@ -99,7 +99,7 @@
    "unit": "errors",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 0, "by": "2027-01-15", "step": "12"},
    "points": [
     {"date": "2026-10-24", "value": 98, "note": "the 1.21.6 GUI rewrite", "source": "coverage/ledger.json"},
@@ -113,7 +113,7 @@
    "unit": "errors",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 0, "by": "2027-01-15", "step": "17"},
    "points": [
     {"date": "2026-10-25", "value": 69, "note": "hub router across nine hops", "source": "coverage/ledger.json"},
@@ -127,7 +127,7 @@
    "name": "Hand-written files: AppleSkin, NeoForge 1.21.6 → 26.3",
    "unit": "files",
    "better": "lower",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 0, "by": "2026-11-27", "step": "17"},
    "points": [
     {"date": "2026-10-24", "value": 1, "note": "the removed debug-text event needs a new debug screen entry", "source": "coverage/ledger.json"},
@@ -141,7 +141,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 90, "by": "2026-12-18", "step": "10"},
    "points": [
     {"date": "2026-10-24", "value": 154, "n": 1, "note": "one jump, fresh copy", "source": "coverage/ledger.json"},
@@ -155,7 +155,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-24", "value": 66, "n": 1, "note": "mixin audit included", "source": "coverage/ledger.json"}
    ],
@@ -186,13 +186,13 @@
    ]
   },
   {
-   "id": "setup.neoform.neoforge-1.21.6.cold.my-pc",
+   "id": "setup.neoform.neoforge-1.21.6.cold.desktop",
    "area": "port",
    "name": "NeoForge 1.21.6 game setup (NeoForm), first mod, on Jon's PC",
    "unit": "min",
    "better": "lower",
    "condition": "cold",
-   "machine": "my-pc",
+   "machine": "desktop",
    "info": true,
    "points": [
     {"date": "2026-11-08", "value": 92, "n": 1, "note": "lower bound: decompile 12, inject 24, transformSource 34, recompile 22+ min under fairshare's idle priority with the PC busy; killed in recompile, once per mod folder", "source": "Jon's step timings, 2026-11-08 (PR #47)"}
@@ -219,7 +219,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "cold",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-21", "value": 36.5, "n": 1, "source": "bench/data.json loop"}
    ],
@@ -232,7 +232,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "cold",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-22", "value": 18.4, "n": 1, "source": "bench/data.json neoforgeloop"}
    ],
@@ -245,7 +245,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "cold",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-22", "value": 24.2, "n": 1, "source": "bench/data.json multiplayer"},
     {"date": "2026-11-07", "value": 15, "n": 2, "note": "mp-check's own server, 19 and 11 s: the loader's first log line to Done, a hidden client starting beside it; machine busy with other work", "source": "bench/session-cost/mp-check-2026-11-07.json"}
@@ -259,7 +259,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "cold",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-22", "value": 27.1, "n": 1, "source": "bench/data.json multiplayer"}
    ],
@@ -272,7 +272,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-21", "value": 15.0, "n": 3, "source": "bench/data.json loop"}
    ],
@@ -285,7 +285,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 1, "by": "2026-11-27", "step": "34", "note": "hold"},
    "points": [
     {"date": "2026-10-21", "value": 0.79, "n": 5, "source": "bench/data.json loop"}
@@ -298,7 +298,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-21", "value": 1.49, "n": 5, "note": "with a game window", "source": "bench/data.json loop"},
     {"date": "2026-11-07", "value": 3.94, "n": 5, "note": "ui-check --screen, hidden game, 0 windows on screen, the whole mmt command; machine 29.3% busy", "source": "bench/session-cost/warm-2026-11-07T17-33-07.json"}
@@ -312,7 +312,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 1.5, "by": "2026-11-27", "step": "34", "note": "hold, with no window"},
    "points": [
     {"date": "2026-10-22", "value": 1.5, "n": 1, "note": "with a game window", "source": "bench/data.json hotreload"}
@@ -325,7 +325,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 2.5, "by": "2026-11-27", "step": "34", "note": "hold, with no window"},
    "points": [
     {"date": "2026-10-21", "value": 2.09, "n": 5, "source": "bench/data.json loop"}
@@ -338,7 +338,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-21", "value": 2.9, "n": 5, "source": "bench/data.json loop"},
     {"date": "2026-11-07", "value": 5.14, "n": 5, "note": "eval step then ui-check capture, hidden game, 0 windows on screen, the whole mmt command; machine 29.3% busy", "source": "bench/session-cost/warm-2026-11-07T17-33-07.json"}
@@ -352,7 +352,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-22", "value": 4.1, "n": 1, "source": "bench/data.json multiplayer"}
    ],
@@ -377,7 +377,7 @@
    "name": "Memory for one hidden game session, Fabric 26.3",
    "unit": "GB",
    "better": "lower",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-06", "value": 1.08, "n": 1, "note": "peak working set, title screen, default JIT", "source": "bench/session-cost/2026-11-06T20-46-13.json"},
     {"date": "2026-11-06", "value": 0.98, "n": 1, "note": "peak working set, saved launch, C1 only", "source": "bench/session-cost/2026-11-06T21-25-10.json"}
@@ -391,7 +391,7 @@
    "name": "Game checks mmt runs at once on one PC",
    "unit": "sessions",
    "better": "higher",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 8, "by": "2027-01-08", "step": "36"},
    "points": [
     {"date": "2026-11-07", "value": 8, "n": 1, "note": "data-check on 8 projects at once, each starting its own game: longest 26.6 s; 2.85 GB loaded and 2.41 GB spare games together", "source": "bench/session-cost/projects-2026-11-07T17-46-36.json"}
@@ -404,7 +404,7 @@
    "unit": "CPU-s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-06", "value": 95, "n": 8, "note": "8 clients at once, 759 CPU-s in all, default JIT", "source": "bench/session-cost/2026-11-06T20-50-36.json"},
     {"date": "2026-11-06", "value": 49, "n": 8, "note": "8 clients at once, 389 CPU-s in all, C1 only", "source": "bench/session-cost/2026-11-06T21-27-14.json"}
@@ -433,7 +433,7 @@
    "better": "lower",
    "info": true,
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-07", "value": 33, "n": 1, "note": "first full run, machine 98% busy", "source": "bench/session-cost/data-check-2026-11-07T07-42-47.json"},
     {"date": "2026-11-07", "value": 28.3, "n": 1, "note": "machine 98% busy", "source": "bench/session-cost/data-check-2026-11-07T07-48-20.json"},
@@ -448,7 +448,7 @@
    "unit": "CPU-s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 5, "by": "2026-12-18", "step": "35"},
    "points": [
     {"date": "2026-11-07", "value": 2.2, "n": 1, "note": "Prism Lab demo mod, data read again by the loaded game, 2 s", "source": "bench/session-cost/data-check-2026-11-07T19-18-08.json"},
@@ -463,7 +463,7 @@
    "unit": "CPU-s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 5, "by": "2026-12-18", "step": "35"},
    "points": [
     {"date": "2026-11-07", "value": 6.2, "n": 1, "note": "Prism Lab's initializer changed, 3.9 s; the spare's 15.8 CPU-s start was paid in the background before", "source": "bench/session-cost/data-check-2026-11-07T20-37-54.json"},
@@ -477,7 +477,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-07", "value": 45.6, "n": 1, "note": "25 s of it Gradle reading the build again, its cache expired after an hour", "source": "bench/session-cost/data-check-2026-11-07T19-17-21.json"},
     {"date": "2026-11-07", "value": 11.7, "n": 1, "note": "no Gradle: the build read once and kept; serial collector, block shapes skipped", "source": "bench/session-cost/data-check-2026-11-07T21-14-41.json"}
@@ -492,7 +492,7 @@
    "better": "lower",
    "info": true,
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-07", "value": 0.52, "n": 1, "note": "Java's default collector (G1)", "source": "bench/session-cost/data-check-memory-2026-11-07.txt"},
     {"date": "2026-11-07", "value": 0.38, "n": 2, "note": "serial collector, 64 MB starting heap", "source": "bench/session-cost/data-check-memory-2026-11-07.txt"}
@@ -505,7 +505,7 @@
    "unit": "cores",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 0.05, "by": "2027-01-08", "step": "36"},
    "points": [
     {"date": "2026-11-06", "value": 0.21, "n": 1, "note": "title screen, 20 s, default JIT", "source": "bench/session-cost/2026-11-06T20-46-13.json"},
@@ -520,7 +520,7 @@
    "unit": "sessions",
    "better": "higher",
    "info": true,
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-06", "value": 16, "n": 1, "note": "bench/session_cost.py parallel from one saved launch, 18.2 GB, 100 s on a busy PC; not yet a mmt command", "source": "bench/session-cost/2026-11-06T20-52-48.json"}
    ]
@@ -532,7 +532,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-26", "value": 25, "note": "about 25 s", "source": "SCOPE.md section 5"},
     {"date": "2026-11-07", "value": 51.0, "n": 2, "note": "bench/server-plugins/agentcraft.scenario, 44 steps with a server restart, mock backend; Paper started in 18.7 and 10.6 s; machine 46 to 58% busy; the Oct 26 figure was a shorter scenario", "source": "bench/session-cost/paper-2026-11-07.json"}
@@ -546,7 +546,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "cold",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-10-26", "value": 55, "note": "about 55 s, Paper download included", "source": "SCOPE.md section 5"},
     {"date": "2026-11-07", "value": 316.0, "n": 1, "note": "a fresh clone: 152 s Gradle reading the build, 112 s building the plugin, 48 s the scenario on a fresh Paper server", "source": "bench/session-cost/paper-2026-11-07.json"}
@@ -561,7 +561,7 @@
    "better": "lower",
    "info": true,
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-07", "value": 130, "n": 2, "note": "everything server-check started: Gradle, Paper, the bot, the mock backend", "source": "bench/session-cost/paper-2026-11-07.json"}
    ]
@@ -574,7 +574,7 @@
    "better": "lower",
    "info": true,
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-07", "value": 2.4, "n": 2, "note": "peak of everything server-check started", "source": "bench/session-cost/paper-2026-11-07.json"}
    ]
@@ -586,7 +586,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 7, "by": "2026-11-27", "step": "34", "note": "hold"},
    "points": [
     {"date": "2026-10-26", "value": 7, "note": "4 to 7 s across runs; the slow end shown", "source": "SCOPE.md section 5"}
@@ -656,7 +656,7 @@
    "name": "pack-check on a 368-mod pack, shipped and repaired",
    "unit": "min",
    "better": "lower",
-   "machine": "my-pc",
+   "machine": "desktop",
    "condition": "warm",
    "points": [
     {"date": "2026-10-30", "value": 12.7, "n": 1, "note": "shipped then repaired pack, one after the other; each lane's first start found the client-only mod and started again", "source": "bench/session-cost/pack-check-2026-11-07.json"},
@@ -760,7 +760,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "cold",
-   "machine": "my-pc",
+   "machine": "desktop",
    "context": true,
    "points": [
     {"date": "2026-10-21", "value": 332.0, "n": 6, "note": "median of 6 Fabric mods", "source": "bench/port/results.json"}
@@ -773,7 +773,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "context": true,
    "points": [
     {"date": "2026-10-23", "value": 8.55, "n": 8, "note": "median of 8 mods, 3 edits each", "source": "bench/data.json editloop"}
@@ -786,7 +786,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "target": {"value": 4, "by": "2026-11-27", "step": "34", "note": "hold"},
    "points": [
     {"date": "2026-10-23", "value": 4.0, "n": 8, "note": "median of 8 mods, 3 edits each, PowerShell start included", "source": "bench/data.json editloop"}
@@ -799,7 +799,7 @@
    "unit": "s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "context": true,
    "points": [
     {"date": "2026-10-21", "value": 158.55, "n": 6, "note": "median of 6 Fabric mods", "source": "bench/port/results.json"}
@@ -812,7 +812,7 @@
    "unit": "CPU-s",
    "better": "lower",
    "condition": "cold",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-14", "value": 35.3, "n": 6, "note": "Diorama 0.10.1 unmodified, mean of 6 launches", "source": "coverage/perf-runs.json#2026-11-15T06-25-41.604795900Z-ad5239e8"},
     {"date": "2026-11-14", "value": 26.6, "n": 6, "note": "with bench/diorama/tint-carry-over.patch and dirty-only-gpu-spots.patch, mean of 6 paired launches", "source": "coverage/perf-runs.json#2026-11-15T06-25-41.604795900Z-ad5239e8"}
@@ -826,7 +826,7 @@
    "unit": "CPU-s",
    "better": "lower",
    "condition": "warm",
-   "machine": "my-pc",
+   "machine": "desktop",
    "points": [
     {"date": "2026-11-14", "value": 31.1, "n": 6, "note": "Diorama 0.10.1 unmodified, mean of 6 launches", "source": "coverage/perf-runs.json#2026-11-15T06-25-41.604795900Z-ad5239e8"},
     {"date": "2026-11-14", "value": 24.2, "n": 6, "note": "with bench/diorama/tint-carry-over.patch and dirty-only-gpu-spots.patch, mean of 6 paired launches", "source": "coverage/perf-runs.json#2026-11-15T06-25-41.604795900Z-ad5239e8"}

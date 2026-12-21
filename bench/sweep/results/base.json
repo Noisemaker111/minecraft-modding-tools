@@ -191,7 +191,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Mod was built with a newer version of Loom (1.7.413), you are using Loom (1.5.391) Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Mod was built with a newer version of Loom (1.7.413), you are using Loom (1.5.391) Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664"
    },
    "seconds": {
     "port": 69.3
@@ -223,7 +223,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Mod was built with a newer version of Loom (1.7.413), you are using Loom (1.5.391) Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Mod was built with a newer version of Loom (1.7.413), you are using Loom (1.5.391) Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664"
    },
    "seconds": {
     "port": 60.9
@@ -424,7 +424,7 @@
    },
    "blocker": {
     "class": "dependency-unavailable",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Forge'. > Could not resolve dependency: net.minecraftforge:forge:1.21.2-52.1.14:userdev Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a8281"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Forge'. > Could not resolve dependency: net.minecraftforge:forge:1.21.2-52.1.14:userdev Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a8281"
    },
    "seconds": {
     "port": 109.5
@@ -457,7 +457,7 @@
    },
    "blocker": {
     "class": "dependency-unavailable",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Forge'. > Could not resolve dependency: net.minecraftforge:forge:1.21.6-52.1.14:userdev Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a8281"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Forge'. > Could not resolve dependency: net.minecraftforge:forge:1.21.6-52.1.14:userdev Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a8281"
    },
    "seconds": {
     "port": 131.9
@@ -490,7 +490,7 @@
    },
    "blocker": {
     "class": "tool-crash",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.lang.IllegalStateException: Minecraft 26.3 requires Java 25 but Gradle is using 21 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.lang.IllegalStateException: Minecraft 26.3 requires Java 25 but Gradle is using 21 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 118.9
@@ -652,7 +652,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Failed to setup Minecraft, java.lang.RuntimeException: Failed to find official mojang mappings for 26.3 Log: C:\\Users\\you\\.t3\\worktrees\\modding-ac"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Failed to setup Minecraft, java.lang.RuntimeException: Failed to find official mojang mappings for 26.3 Log: ~\\.t3\\worktrees\\modding-ac"
    },
    "seconds": {
     "port": 84.2
@@ -1042,7 +1042,7 @@
    },
    "blocker": {
     "class": "access-transformer",
-    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':createMinecraftArtifacts' (registered in build file 'build.gradle'). > Process 'command 'C:\\Users\\you\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with n"
+    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':createMinecraftArtifacts' (registered in build file 'build.gradle'). > Process 'command '~\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with n"
    },
    "seconds": {
     "port": 337.3
@@ -1141,7 +1141,7 @@
    },
    "blocker": {
     "class": "access-transformer",
-    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':createMinecraftArtifacts'. > Process 'command 'C:\\Users\\you\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with non-zero exit value 1 Log: C:\\Users\\you\\."
+    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':createMinecraftArtifacts'. > Process 'command '~\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with non-zero exit value 1 Log: ~\\."
    },
    "seconds": {
     "port": 243.7
@@ -1733,7 +1733,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 32.6
@@ -1766,7 +1766,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 23.4
@@ -1799,7 +1799,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 20.0
@@ -1961,7 +1961,7 @@
    },
    "blocker": {
     "class": "resource-format",
-    "detail": "Fabric manifest depends.minecraft has a complex constraint >=1.21 <=1.21.1 in C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\immediatelyfast-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
+    "detail": "Fabric manifest depends.minecraft has a complex constraint >=1.21 <=1.21.1 in ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\immediatelyfast-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
    },
    "seconds": {
     "port": 8.8
@@ -1994,7 +1994,7 @@
    },
    "blocker": {
     "class": "resource-format",
-    "detail": "Fabric manifest depends.minecraft has a complex constraint >=1.21 <=1.21.1 in C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\immediatelyfast-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
+    "detail": "Fabric manifest depends.minecraft has a complex constraint >=1.21 <=1.21.1 in ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\immediatelyfast-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
    },
    "seconds": {
     "port": 5.1
@@ -2165,7 +2165,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':createMinecraftArtifacts'. > Process 'command 'C:\\Program Files\\Microsoft\\jdk-21.0.13.21-hotspot\\bin\\java.exe'' finished with non-zero exit value 1 Log: C:\\Users\\you\\.t3\\"
+    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':createMinecraftArtifacts'. > Process 'command 'C:\\Program Files\\Microsoft\\jdk-21.0.13.21-hotspot\\bin\\java.exe'' finished with non-zero exit value 1 Log: ~\\.t3\\"
    },
    "seconds": {
     "port": 91.2
@@ -2225,7 +2225,7 @@
    },
    "blocker": {
     "class": "access-transformer",
-    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':createMinecraftArtifacts'. > Process 'command 'C:\\Users\\you\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with non-zero exit value 1 Log: C:\\Users\\you\\."
+    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':createMinecraftArtifacts'. > Process 'command '~\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with non-zero exit value 1 Log: ~\\."
    },
    "seconds": {
     "port": 135.2
@@ -2658,7 +2658,7 @@
    },
    "blocker": {
     "class": "resource-format",
-    "detail": "Fabric manifest depends.minecraft has a complex constraint >=26.3 in C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\krypton-26.3\\src\\main\\resources\\fabric.mod.json; update its owner manually."
+    "detail": "Fabric manifest depends.minecraft has a complex constraint >=26.3 in ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\krypton-26.3\\src\\main\\resources\\fabric.mod.json; update its owner manually."
    },
    "seconds": {
     "port": 6.2
@@ -2954,7 +2954,7 @@
    },
    "blocker": {
     "class": "tool-crash",
-    "detail": "No such file or folder: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\modmenu-1.16.5\\.mmt\\portable\\plan-model.json."
+    "detail": "No such file or folder: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\modmenu-1.16.5\\.mmt\\portable\\plan-model.json."
    },
    "seconds": {
     "port": 10.6
@@ -2986,7 +2986,7 @@
    },
    "blocker": {
     "class": "tool-crash",
-    "detail": "No such file or folder: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\modmenu-1.16.5\\.mmt\\portable\\plan-model.json."
+    "detail": "No such file or folder: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\modmenu-1.16.5\\.mmt\\portable\\plan-model.json."
    },
    "seconds": {
     "port": 9.6
@@ -3450,7 +3450,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred evaluating project ':fabric'. > Plugin with id 'net.fabricmc.fabric-loom-companion' not found. Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.ru"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred evaluating project ':fabric'. > Plugin with id 'net.fabricmc.fabric-loom-companion' not found. Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.ru"
    },
    "seconds": {
     "port": 64.8
@@ -3740,7 +3740,7 @@
    },
    "blocker": {
     "class": "resource-format",
-    "detail": "Fabric manifest depends.minecraft is not one literal string in C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\soundphysics-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
+    "detail": "Fabric manifest depends.minecraft is not one literal string in ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\soundphysics-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
    },
    "seconds": {
     "port": 63.0
@@ -3772,7 +3772,7 @@
    },
    "blocker": {
     "class": "resource-format",
-    "detail": "Fabric manifest depends.minecraft is not one literal string in C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\soundphysics-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
+    "detail": "Fabric manifest depends.minecraft is not one literal string in ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\soundphysics-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
    },
    "seconds": {
     "port": 14.5
@@ -3804,7 +3804,7 @@
    },
    "blocker": {
     "class": "resource-format",
-    "detail": "Fabric manifest depends.minecraft is not one literal string in C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\soundphysics-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
+    "detail": "Fabric manifest depends.minecraft is not one literal string in ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\soundphysics-1.21.1\\fabric\\src\\main\\resources\\fabric.mod.json; update its owner manually."
    },
    "seconds": {
     "port": 29.4
@@ -3990,7 +3990,7 @@
    },
    "blocker": {
     "class": "tool-crash",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.lang.IllegalStateException: Minecraft 26.3 requires Java 25 but Gradle is using 21 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.lang.IllegalStateException: Minecraft 26.3 requires Java 25 but Gradle is using 21 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 109.6
@@ -4309,7 +4309,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':forge'. > Process 'command 'C:\\Users\\you\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with non-zero exit value 1 Log: C:\\Users\\you\\.t3\\wor"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':forge'. > Process 'command '~\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with non-zero exit value 1 Log: ~\\.t3\\wor"
    },
    "seconds": {
     "port": 122.7
@@ -4343,7 +4343,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':forge'. > Process 'command 'C:\\Users\\you\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with non-zero exit value 1 Log: C:\\Users\\you\\.t3\\wor"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':forge'. > Process 'command '~\\.mmt\\jdks\\temurin-25-windows-x64\\bin\\java.exe'' finished with non-zero exit value 1 Log: ~\\.t3\\wor"
    },
    "seconds": {
     "port": 141.1
@@ -4377,7 +4377,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.lang.RuntimeException: Failed to find official mojang mappings for 26.3 Log: C:\\Users\\you\\.t3\\worktrees\\modding-ac"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.lang.RuntimeException: Failed to find official mojang mappings for 26.3 Log: ~\\.t3\\worktrees\\modding-ac"
    },
    "seconds": {
     "port": 119.1

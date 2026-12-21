@@ -33,7 +33,7 @@
   "loaded": 0,
   "verdicts": {},
   "notRun": "Game action failed: java.lang.NoSuchMethodException: net.minecraft.class_7196 [openWorld, start]/2",
-  "receipt": "C:\\Users\\you\\.mmt\\packs\\.runs\\portable\\2026-11-20T18-59-50.014467100Z-60838ab9\\result.json"
+  "receipt": "~\\.mmt\\packs\\.runs\\portable\\2026-11-20T18-59-50.014467100Z-60838ab9\\result.json"
  },
  "loadedOnServerFailedInClient": []
 }

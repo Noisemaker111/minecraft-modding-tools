@@ -25,7 +25,7 @@
   "shoulder-surfing-reloaded--ShoulderSurfing-NeoForge-1.21.3-4.6.3.jar": "client-only: a server start showed it reaches client-only code",
   "smooth-swapping--smoothswapping-0.9.4.3-1.21.4-neoforge.jar": "client-only: a server start showed it reaches client-only code",
   "almanac--Almanac-1.21.1-2-neoforge-1.5.2.jar": "failed: its mixin config almanac.mixins.json is in the failure; a mixin handler of this mod is in the stack",
-  "structory-towers--Structory_Towers_26.2_v1.0.17.jar": "failed: the loader names it: [00:44:49] [main/FATAL] [ne.ne.fm.ModLoader/CORE]: Error during pre-loading phase: File C:\\Users\\you\\.mmt\\packs\\instances\\3d0d1163ac756b18\\mods\\structory-towers--Structory_Towers_26.2_v1.0.17.jar is not a valid mod file; the loader names it: Failure message: File C:\\Users\\you\\.mmt\\packs\\instances\\3d0d1163ac756b18\\mods\\structory-towers--Structory_Towers_26.2_v1.0.17.jar is ",
+  "structory-towers--Structory_Towers_26.2_v1.0.17.jar": "failed: the loader names it: [00:44:49] [main/FATAL] [ne.ne.fm.ModLoader/CORE]: Error during pre-loading phase: File ~\\.mmt\\packs\\instances\\3d0d1163ac756b18\\mods\\structory-towers--Structory_Towers_26.2_v1.0.17.jar is not a valid mod file; the loader names it: Failure message: File ~\\.mmt\\packs\\instances\\3d0d1163ac756b18\\mods\\structory-towers--Structory_Towers_26.2_v1.0.17.jar is ",
   "servercore--servercore-neoforge-1.5.6+1.21.2.jar": "loaded",
   "mcwifipnp--mcwifipnp-1.9.0-1.21.4-neoforge.jar": "loaded",
   "alternate-current--alternate_current-mc1.21.3-1.9.2.jar": "loaded",

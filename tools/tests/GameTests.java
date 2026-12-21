@@ -60,7 +60,7 @@ public final class GameTests {
             !Game.argfilesOk(scratch.resolve("missing-java")),
             "an executable that cannot even be probed is not a saved-launch runner"
         );
-        Path java8 = Path.of("C:/Users/aditya/.gradle/jdks/azul_systems__inc_-8-amd64-windows.2/bin/java.exe");
+        Path java8 = Path.of("C:/Users/aditya/.gradle/jdks/azul_systems__inc_-8-amd64-windows.2/bin/java.exe"); // public-leak: ok
         if (Files.isRegularFile(java8)) check(
             !Game.argfilesOk(java8),
             "the Java 8 every 1.7.10 game records does not expand @ files, so its launches stay with Gradle"

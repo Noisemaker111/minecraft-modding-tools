@@ -31,12 +31,12 @@ public final class CommandTests {
     /** Which tests fast selects (empty-run wording is covered by ProjectSafetyTests.noTests and FastLaneIsolationTest.plain). */
     static void fastLaneChecks() throws Exception {
         String junit =
-            "/home/u/.gradle/caches/modules-2/files-2.1/org.junit.jupiter/junit-jupiter-api/5.13.4/x/junit-jupiter-api-5.13.4.jar";
+            "/home/u/.gradle/caches/modules-2/files-2.1/org.junit.jupiter/junit-jupiter-api/5.13.4/x/junit-jupiter-api-5.13.4.jar"; // public-leak: ok
         check(
             FastLane.gameFree(
                 testModel(
                     junit,
-                    "/home/u/.gradle/caches/modules-2/files-2.1/io.papermc.paper/paper-api/26.3.build.214-stable/x/paper-api-26.3.build.214-stable.jar"
+                    "/home/u/.gradle/caches/modules-2/files-2.1/io.papermc.paper/paper-api/26.3.build.214-stable/x/paper-api-26.3.build.214-stable.jar" // public-leak: ok
                 )
             ),
             "a Paper plugin's test classpath (paper-api, JUnit) is game-free, so fast runs every test"
@@ -46,8 +46,8 @@ public final class CommandTests {
             !FastLane.gameFree(
                 testModel(
                     junit,
-                    "C:\\Users\\u\\.gradle\\caches\\fabric-loom\\minecraftMaven\\net\\minecraft\\minecraft-merged-1.21.6\\minecraft-merged.jar",
-                    "C:\\Users\\u\\.gradle\\caches\\modules-2\\files-2.1\\net.fabricmc\\fabric-loader\\0.16.14\\x\\fabric-loader-0.16.14.jar"
+                    "C:\\Users\\u\\.gradle\\caches\\fabric-loom\\minecraftMaven\\net\\minecraft\\minecraft-merged-1.21.6\\minecraft-merged.jar", // public-leak: ok
+                    "C:\\Users\\u\\.gradle\\caches\\modules-2\\files-2.1\\net.fabricmc\\fabric-loader\\0.16.14\\x\\fabric-loader-0.16.14.jar" // public-leak: ok
                 )
             ),
             "a Fabric test classpath has the game, so fast keeps running only tests tagged pure"
@@ -57,7 +57,7 @@ public final class CommandTests {
                 testModel(
                     junit,
                     "/p/build/neoForge/neoFormJoined/1.21.1/artifacts/neoforge-21.1.77.jar",
-                    "/home/u/.gradle/caches/modules-2/files-2.1/net.neoforged/neoforge/21.1.77/x/neoforge-21.1.77-universal.jar"
+                    "/home/u/.gradle/caches/modules-2/files-2.1/net.neoforged/neoforge/21.1.77/x/neoforge-21.1.77-universal.jar" // public-leak: ok
                 )
             ),
             "a NeoForge test classpath has the game, so fast keeps running only tests tagged pure"
@@ -66,7 +66,7 @@ public final class CommandTests {
             !FastLane.gameFree(
                 testModel(
                     junit,
-                    "/home/u/.gradle/caches/forge_gradle/minecraft_user_repo/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0.jar"
+                    "/home/u/.gradle/caches/forge_gradle/minecraft_user_repo/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0.jar" // public-leak: ok
                 )
             ),
             "a Forge test classpath has the game"
@@ -106,8 +106,8 @@ public final class CommandTests {
                         Json.map(
                             "classpath",
                             List.of(
-                                "/home/u/.gradle/caches/modules-2/files-2.1/net.kyori/adventure-api/4.24.0/x/adventure-api-4.24.0.jar",
-                                "C:\\Users\\u\\.gradle\\caches\\modules-2\\files-2.1\\io.papermc.paper\\paper-api\\26.3.build.214-stable\\x\\paper-api-26.3.build.214-stable.jar"
+                                "/home/u/.gradle/caches/modules-2/files-2.1/net.kyori/adventure-api/4.24.0/x/adventure-api-4.24.0.jar", // public-leak: ok
+                                "C:\\Users\\u\\.gradle\\caches\\modules-2\\files-2.1\\io.papermc.paper\\paper-api\\26.3.build.214-stable\\x\\paper-api-26.3.build.214-stable.jar" // public-leak: ok
                             )
                         )
                     )

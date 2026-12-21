@@ -80,7 +80,7 @@ shown = C.visible_windows([child.pid])
 check(shown == {} if C.WINDOWS else shown is None, f"visible windows of a console process: {shown}")
 
 # the result kept as a source has no local paths
-kept = C.clean({"root": "C:\\Users\\x\\p", "a": {"capture": "C:\\Users\\x\\p\\shot.png"}, "b": "/Users/x/p/log.txt", "n": 3})
+kept = C.clean({"root": "C:\\Users\\x\\p", "a": {"capture": "C:\\Users\\x\\p\\shot.png"}, "b": "/Users/x/p/log.txt", "n": 3})  # public-leak: ok
 check(kept == {"a": {"capture": "shot.png"}, "b": "log.txt", "n": 3}, f"clean() must drop local paths, got {kept}")
 
 print(f"{checks} session cost checks passed")

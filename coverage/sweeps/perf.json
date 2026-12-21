@@ -32,7 +32,7 @@
           "differingSections": {},
           "error": null,
           "seconds": 1048.8,
-          "out": "C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\cyclic\\cumulative-1794774265",
+          "out": "~\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\cyclic\\cumulative-1794774265",
           "unstableFamilies": [
             "checkpoints/*/levels/minecraft:overworld/tickets/*",
             "ticketsDuringRun/minecraft:overworld/*"
@@ -59,7 +59,7 @@
           "differingSections": {},
           "error": null,
           "seconds": 852.0,
-          "out": "C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\pipez\\sorted-connections-1794775314",
+          "out": "~\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\pipez\\sorted-connections-1794775314",
           "unstableFamilies": [
             "checkpoints/*/levels/minecraft:overworld/blockEntities/*#minecraft:barrel",
             "checkpoints/*/levels/minecraft:overworld/inventories/*",
@@ -79,7 +79,7 @@
           "differingSections": {},
           "error": null,
           "seconds": 716.1,
-          "out": "C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\pipez\\sabotage-stale-cache-1794776166",
+          "out": "~\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\pipez\\sabotage-stale-cache-1794776166",
           "unstableFamilies": [
             "checkpoints/*/levels/minecraft:overworld/blockEntities/*#minecraft:barrel",
             "checkpoints/*/levels/minecraft:overworld/inventories/*",
@@ -107,7 +107,7 @@
           "differingSections": {},
           "error": null,
           "seconds": 765.8,
-          "out": "C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\storagenetwork\\cumulative-1794774264",
+          "out": "~\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\storagenetwork\\cumulative-1794774264",
           "unstableFamilies": [
             "checkpoints/*/levels/minecraft:overworld/blockEntities/*#minecraft:barrel",
             "checkpoints/*/levels/minecraft:overworld/inventories/*"
@@ -131,7 +131,7 @@
           },
           "error": null,
           "seconds": 879.6,
-          "out": "C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\storagenetwork\\cumulative-d9e538e_1-1794775030",
+          "out": "~\\.t3\\worktrees\\modding-accelerator\\t3-d64b52ee-e63c2e4173fcc7f8\\.runs\\perf-sweep\\storagenetwork\\cumulative-d9e538e_1-1794775030",
           "unstableFamilies": [
             "checkpoints/*/levels/minecraft:overworld/blockEntities/*#minecraft:barrel",
             "checkpoints/*/levels/minecraft:overworld/inventories/*"

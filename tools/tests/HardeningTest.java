@@ -706,7 +706,7 @@ public final class HardeningTest {
                 "val mr_token: String by project // the Modrinth token"
             ),
             set,
-            Map.of("HOME", "/home/u", "ORG_GRADLE_PROJECT_mr_token", "set")
+            Map.of("HOME", "/home/u", "ORG_GRADLE_PROJECT_mr_token", "set") // public-leak: ok
         );
         require(
             names.containsAll(List.of("env:CURSEFORGE_TOKEN", "prop:modrinthKey", "prop:ossrhToken", "prop:ossrhTokenPassword")),

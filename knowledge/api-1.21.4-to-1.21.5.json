@@ -20,8 +20,8 @@
   },
   "linking": {
     "namespace": "intermediary",
-    "oldMappings": "C:\\Users\\you\\.gradle\\caches\\fabric-loom\\1.21.4\\loom.mappings.1_21_4.layered+hash.40359-v2-neoforge-21.4.161\\mappings.tiny",
-    "newMappings": "C:\\Users\\you\\.gradle\\caches\\fabric-loom\\1.21.5\\loom.mappings.1_21_5.layered+hash.1828359051-v2\\mappings.tiny",
+    "oldMappings": "~\\.gradle\\caches\\fabric-loom\\1.21.4\\loom.mappings.1_21_4.layered+hash.40359-v2-neoforge-21.4.161\\mappings.tiny",
+    "newMappings": "~\\.gradle\\caches\\fabric-loom\\1.21.5\\loom.mappings.1_21_5.layered+hash.1828359051-v2\\mappings.tiny",
     "oldMappingAgreement": 1.000,
     "newMappingAgreement": 1.000,
     "stable": 222,

@@ -7,8 +7,8 @@
 # Prints the client PID and the seconds until MODLABBRIDGE-READY, then returns.
 # Stop it with: .\ask.ps1 quit
 param(
-    [string]$HostDir = 'C:\Users\you\Projects\modding-accelerator\bench\mods\minecolonies',
-    [string]$LaunchFile = 'C:\Users\you\Projects\modding-accelerator\bench\mods\forge-launch.txt',
+    [string]$HostDir = (Join-Path $PSScriptRoot '..\mods\minecolonies'),
+    [string]$LaunchFile = (Join-Path $PSScriptRoot '..\mods\forge-launch.txt'),
     [string]$Jar = (Join-Path $PSScriptRoot 'build\libs\modlabbridge-forge-1.0.0.jar'),
     [int]$Port = 27699,
     [string]$Shots = (Join-Path $PSScriptRoot 'shots'),

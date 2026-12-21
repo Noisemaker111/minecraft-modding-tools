@@ -46,7 +46,7 @@
   "loaded": 0,
   "verdicts": {},
   "notRun": "Game action 'ready' failed: java.io.IOException: Game did not reach the requested state; expected screen=, world=true; current screen=DisconnectedScreen",
-  "receipt": "C:\\Users\\you\\.mmt\\packs\\.runs\\portable\\2026-11-21T03-02-33.499497300Z-9c8acff8\\result.json"
+  "receipt": "~\\.mmt\\packs\\.runs\\portable\\2026-11-21T03-02-33.499497300Z-9c8acff8\\result.json"
  },
  "loadedOnServerFailedInClient": []
 }

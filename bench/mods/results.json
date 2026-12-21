@@ -1,6 +1,6 @@
 {
   "measured": "2026-10-22",
-  "workspace": "C:/Users/you/Projects/modding-accelerator/bench/mods",
+  "workspace": "~/Projects/modding-accelerator/bench/mods",
   "mods": [
     {
       "name": "diorama",

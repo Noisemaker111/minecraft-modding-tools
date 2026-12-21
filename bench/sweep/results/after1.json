@@ -218,7 +218,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Mod was built with a newer version of Loom (1.7.413), you are using Loom (1.5.391) Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Mod was built with a newer version of Loom (1.7.413), you are using Loom (1.5.391) Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664"
    },
    "seconds": {
     "port": 52.9
@@ -250,7 +250,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Mod was built with a newer version of Loom (1.7.413), you are using Loom (1.5.391) Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Mod was built with a newer version of Loom (1.7.413), you are using Loom (1.5.391) Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664"
    },
    "seconds": {
     "port": 70.6
@@ -457,7 +457,7 @@
    },
    "blocker": {
     "class": "dependency-unavailable",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Forge'. > Could not resolve dependency: net.minecraftforge:forge:1.21.2-52.1.14:userdev Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a8281"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Forge'. > Could not resolve dependency: net.minecraftforge:forge:1.21.2-52.1.14:userdev Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a8281"
    },
    "seconds": {
     "port": 101.9
@@ -685,7 +685,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Failed to setup Minecraft, java.lang.RuntimeException: Failed to find official mojang mappings for 26.3 Log: C:\\Users\\you\\.t3\\worktrees\\modding-ac"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Failed to setup Minecraft, java.lang.RuntimeException: Failed to find official mojang mappings for 26.3 Log: ~\\.t3\\worktrees\\modding-ac"
    },
    "seconds": {
     "port": 111.5
@@ -1749,7 +1749,7 @@
    },
    "blocker": {
     "class": "resource-format",
-    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':neoFormTransformSource'. > Failed to execute stage: Default[outputs=[OutputEntry[output=C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\"
+    "detail": "The build failed without compiler errors, so this is not a source migration and no rule can fix it: Execution failed for task ':neoFormTransformSource'. > Failed to execute stage: Default[outputs=[OutputEntry[output=~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\"
    },
    "seconds": {
     "port": 179.8
@@ -3147,7 +3147,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 30.1
@@ -3180,7 +3180,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 19.3
@@ -3213,7 +3213,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':Fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 20.0
@@ -3606,7 +3606,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Failed to setup Minecraft, java.lang.RuntimeException: invalid new source ns official: not in [named] or intermediary Log: C:\\Users\\you\\.t3\\worktr"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':common'. > Failed to setup Minecraft, java.lang.RuntimeException: invalid new source ns official: not in [named] or intermediary Log: ~\\.t3\\worktr"
    },
    "seconds": {
     "port": 81.9
@@ -4471,7 +4471,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred evaluating script. > Could not set unknown property 'classifier' for task ':sourcesJar' of type org.gradle.api.tasks.bundling.Jar. Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelera"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred evaluating script. > Could not set unknown property 'classifier' for task ':sourcesJar' of type org.gradle.api.tasks.bundling.Jar. Log: ~\\.t3\\worktrees\\modding-accelera"
    },
    "seconds": {
     "port": 104.7
@@ -4730,7 +4730,7 @@
    },
    "blocker": {
     "class": "mixin-target-change",
-    "detail": "The annotation processor reported a dead target isInvulnerableTo, but no single-line multi-target mixin declaration contains it; repair it by hand Undo this port with: port --undo \"C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\origins-1.21.1\\.modacc"
+    "detail": "The annotation processor reported a dead target isInvulnerableTo, but no single-line multi-target mixin declaration contains it; repair it by hand Undo this port with: port --undo \"~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\origins-1.21.1\\.modacc"
    },
    "seconds": {
     "port": 195.2
@@ -4763,7 +4763,7 @@
    },
    "blocker": {
     "class": "mixin-target-change",
-    "detail": "The annotation processor reported a dead target isInvulnerableTo, but no single-line multi-target mixin declaration contains it; repair it by hand Undo this port with: port --undo \"C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\origins-1.21.1\\.modacc"
+    "detail": "The annotation processor reported a dead target isInvulnerableTo, but no single-line multi-target mixin declaration contains it; repair it by hand Undo this port with: port --undo \"~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.runs\\sweep\\clones\\origins-1.21.1\\.modacc"
    },
    "seconds": {
     "port": 142.6
@@ -4989,7 +4989,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred evaluating project ':fabric'. > Plugin with id 'net.fabricmc.fabric-loom-companion' not found. Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.ru"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred evaluating project ':fabric'. > Plugin with id 'net.fabricmc.fabric-loom-companion' not found. Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.ru"
    },
    "seconds": {
     "port": 75.2
@@ -5020,7 +5020,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred evaluating project ':fabric'. > Plugin with id 'net.fabricmc.fabric-loom-companion' not found. Log: C:\\Users\\you\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.ru"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred evaluating project ':fabric'. > Plugin with id 'net.fabricmc.fabric-loom-companion' not found. Log: ~\\.t3\\worktrees\\modding-accelerator\\t3-75bc7664-a828190cfac5f0c5\\.ru"
    },
    "seconds": {
     "port": 72.2
@@ -5713,7 +5713,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring root project 'trinkets'. > This version of loom does not support the mixin remap type value. Please update to the latest version of loom. Log: C:\\Users\\you\\.t3\\worktre"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring root project 'trinkets'. > This version of loom does not support the mixin remap type value. Please update to the latest version of loom. Log: ~\\.t3\\worktre"
    },
    "seconds": {
     "port": 199.7
@@ -5898,7 +5898,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 27.3
@@ -5932,7 +5932,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: C:\\Users\\you\\.t3\\worktrees"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.io.UncheckedIOException: Failed to setup mappings: loom:mappings:layered+hash.2198 Log: ~\\.t3\\worktrees"
    },
    "seconds": {
     "port": 32.1
@@ -5966,7 +5966,7 @@
    },
    "blocker": {
     "class": "build-tooling",
-    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.lang.RuntimeException: Failed to find official mojang mappings for 26.3 Log: C:\\Users\\you\\.t3\\worktrees\\modding-ac"
+    "detail": "Could not read this project's build: Gradle stopped while loading it, before any code was compiled. A problem occurred configuring project ':fabric'. > Failed to setup Minecraft, java.lang.RuntimeException: Failed to find official mojang mappings for 26.3 Log: ~\\.t3\\worktrees\\modding-ac"
    },
    "seconds": {
     "port": 219.1

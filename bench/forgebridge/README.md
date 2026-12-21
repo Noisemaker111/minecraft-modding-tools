@@ -68,7 +68,7 @@ bound, because Forge launches with `-Djava.net.preferIPv6Addresses=system`.
 
 - replay of `bench\mods\forge-launch.txt`, CWD = repo root, jar in `<repo>\mods\`
 - 44.5 s and 45.5 s to `MODLABBRIDGE-READY 27699` (two runs)
-- `root` -> `C:\Users\you\Projects\modding-accelerator\bench\mods\minecolonies`, `"mod":"modlabbridge"`
+- `root` -> `<repo>\bench\mods\minecolonies`, `"mod":"modlabbridge"`
 - `screenshot title` -> `shots\title.png`, 854x480, 471,728 bytes, real title screen
 - `screenshot big` with `-Dmodlabbridge.size=1024x640` -> `shots\big.png`, 1024x640, 676,930 bytes
 - `quit` -> `Stopping!` in the log, process gone

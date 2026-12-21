@@ -78,7 +78,7 @@
   "loaded": 0,
   "verdicts": {},
   "notRun": "the loader reported a failed start: [20:09:37] [main/WARN]: Mod resolution failed",
-  "receipt": "C:\\Users\\you\\.mmt\\packs\\.runs\\portable\\2026-11-22T01-09-30.122559300Z-8fe42e7b\\result.json"
+  "receipt": "~\\.mmt\\packs\\.runs\\portable\\2026-11-22T01-09-30.122559300Z-8fe42e7b\\result.json"
  },
  "loadedOnServerFailedInClient": []
 }
