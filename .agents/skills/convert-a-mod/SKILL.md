@@ -56,7 +56,7 @@ most-downloaded mods use is the real list, and it has a short head.
 6. The whole corpus runs in the cloud once, on the PR's final commit: `tools/cloud-run convert -f label=NAME`. Copy
    its `summary/coverage/sweeps/convert.json` into `coverage/sweeps/`; its numbers are the PR's numbers.
 
-Stop and tell Jon when: three pieces in a row each cleared no mod; the clear count rose by 20 and the corpus count
+Stop and report to the thread that sent you when: three pieces in a row each cleared no mod; the clear count rose by 20 and the corpus count
 did not move (then the list has stopped predicting the compiler, and that comes first); a fix needs to name a mod;
 or a piece cannot be written on Fabric's API at all (say which, and why).
 

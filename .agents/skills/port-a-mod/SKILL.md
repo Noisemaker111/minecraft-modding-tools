@@ -132,7 +132,7 @@ the first row above.
    and with main, and no mod that links on main may stop.
    `python bench/port_board.py --changed` builds the pinned source ports your rule crosses.
 
-Stop and tell Jon when: three parts in a row each freed no mod (the list has reached parts that need the game class
+Stop and report to the thread that sent you when: three parts in a row each freed no mod (the list has reached parts that need the game class
 read in both versions; say which); a rule needs to name a mod; or the count of mods with nothing left drops.
 
 ## Rules that don't bend
