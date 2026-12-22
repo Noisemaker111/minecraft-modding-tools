@@ -1,0 +1,47 @@
+{
+  "format": [
+    {
+      "name": "whitespace and conflict markers",
+      "run": "git diff --check {base} {sha}"
+    }
+  ],
+  "tests": [
+    {
+      "name": "offline affected checks",
+      "when": [
+        "tools/**",
+        "bench/**",
+        "knowledge/**",
+        "coverage/**",
+        "fixtures/**",
+        "mmt",
+        "mmt.cmd"
+      ],
+      "run": "bun bench/run-tests.ts --base {base}"
+    },
+    {
+      "name": "desktop app rust tests",
+      "when": [
+        "app/**"
+      ],
+      "cwd": "app",
+      "env": {
+        "CARGO_TARGET_DIR": "{cache}/app-target"
+      },
+      "run": "cargo test --locked"
+    }
+  ],
+  "leak": {
+    "public": true
+  },
+  "after": [
+    {
+      "run": "bun bench/run-tests.ts --all",
+      "okExit": [
+        0
+      ],
+      "maxMinutes": 25
+    }
+  ],
+  "live": "~/Projects/modding-accelerator"
+}
