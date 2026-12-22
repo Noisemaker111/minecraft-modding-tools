@@ -13,7 +13,7 @@ loader's API to the bridge, and every mod that uses that piece is fixed with it.
   1.21.1: **68 use nothing the bridge lacks; 442 classes and members hold the other 82, and the next 20 on its list
   would make it 94.** That list is the work, top first, and that count is the number to move.
 - `python bench/convert_sweep.py table` prints the last full sweep of our own 35 mods: which compile, load and behave
-  like the original, mod by mod. It is the proof at the end of a PR, never what chooses the work.
+  like the original, mod by mod. It is the proof at the end of a goal, never what chooses the work.
 - The list predicts the compiler: every corpus mod it shows with nothing missing compiled after converting (15 of
   15). It says nothing about behaviour; only the game does.
 
@@ -50,11 +50,11 @@ most-downloaded mods use is the real list, and it has a short head.
    the whole bridge in a real project, runs its tests and applies its mixins.
 4. Run step 1 again. The piece must be gone from the list and the clear count must not drop. If neither moved, it is
    not there the way mods use it: fix it or take it out. Commit.
-5. Before the PR ends, prove it in the game on two corpus mods that use what you added plus one that already worked:
+5. Before landing the change through `door`, prove it in the game on two corpus mods that use what you added plus one that already worked:
    `python bench/convert_sweep.py run --only ID,ID,ID --no-back`, then `./mmt game-stop`. A conversion still takes
    about 5 s.
-6. The whole corpus runs in the cloud once, on the PR's final commit: `tools/cloud-run convert -f label=NAME`. Copy
-   its `summary/coverage/sweeps/convert.json` into `coverage/sweeps/`; its numbers are the PR's numbers.
+6. The whole corpus runs in the cloud once, on the goal's final commit: `tools/cloud-run convert -f label=NAME`. Copy
+   its `summary/coverage/sweeps/convert.json` into `coverage/sweeps/`; its numbers are the final numbers.
 
 Stop and report to the thread that sent you when: three pieces in a row each cleared no mod; the clear count rose by 20 and the corpus count
 did not move (then the list has stopped predicting the compiler, and that comes first); a fix needs to name a mod;

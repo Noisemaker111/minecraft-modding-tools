@@ -27,4 +27,4 @@ Capture actual values, types, identities, ordering and failures with a pinned ga
 
 ## Landing
 
-Commits land on `main`; pull requests are for outside contributors or a requested review. The website, roadmap and jar scoreboard live on the `generated` branch, built with `bench/generated.py`, with every claim backed by a check or receipt you can rerun.
+Commits land on `main` through `door` (`door.json`); pull requests are for outside contributors or a requested review. The website, roadmap and jar scoreboard live on the `generated` branch, built with `bench/generated.py`, with every claim backed by a check or receipt you can rerun.
