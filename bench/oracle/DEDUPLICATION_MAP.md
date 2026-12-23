@@ -10,7 +10,7 @@ Over time, duplicate pack scanners, mixin censuses, JAR constant-pool scanners, 
 | --- | --- | --- |
 | `knowledge/*.json`, `coverage/changes/` | Authoritative versioned registries, crafting remainders, NeoForge network contracts, loader metadata rules (`pack-loaders.json`), loader API rules (`loaders.json`), and cross-version change graph | MMT CLI, `mc-hyper`, `mc-client-hyper` |
 | `bench/oracle/run.ts` + `workspace.ts` | Unified oracle CLI router (`mmt dev oracle <cmd>`) + Blood/Java/legacy workspace & binary discovery | MMT, `mc-hyper/tools/mmt-oracle.ts`, `mc-client-hyper/tools/hyper/oracle.ts` |
-| `bench/oracle/blood-compat.ts` | **Primary Blood cross-pack compatibility oracle** (`--all-known`, `--packs`, `--with-java`): static JAR/mixin/AW/AT/CP boundary scan + live `blood-jvm` & `blood-client-runtime` probes vs Java + ranked gap matrix & disjoint parallel batches | `mc-hyper` (Blood server), `mc-client-hyper` (Blood client) |
+| `bench/oracle/blood-compat.ts` | **Primary Blood cross-pack compatibility oracle** (`--all-known`, `--packs`, `--with-java`, `--hotspot-trace`): static JAR/mixin/AW/AT/CP boundary scan + live `blood-jvm` & `blood-client-runtime` probes vs Java + ranked gap matrix & disjoint parallel batches | `mc-hyper` (Blood server), `mc-client-hyper` (Blood client) |
 | `bench/oracle/blood-replay.ts` | **Primary Blood transcript replay**: replays verified MMT `compiled-proof` transcripts (`calls.tsv`, `replay.json`, `classes/`) directly on `blood-jvm` with negative controls | `mc-hyper` (Blood server), `mc-client-hyper` (Blood client) |
 | `bench/oracle/check.ts` | Unified oracle gate (`--offline`, `--blood`, legacy Rust/Horizon default) | CI / `door` / all 3 repos |
 | `bench/oracle/compiled-proof.ts`, `api-demand.ts`, `api-parity.ts`, `api-path.ts`, `api-bench.ts`, `enum-proof.ts`, `registry-proof.ts`, `registry-calls.ts`, `configuration-proof.ts`, `menu-proof.ts`, `stock-reopen.ts`, `neoforge-*.ts`, `channel-proof.ts`, `frozen-proof.ts`, `play-codecs.ts`, `oracle-diff.ts`, `compare.ts`, `verify-inputs.ts`, `layer-check.ts` | Stock Java reference capture, contract verification, ordered packet/event comparison, and legacy Rust/Horizon replays | Shared across all 3 repos |
@@ -61,7 +61,7 @@ Over time, duplicate pack scanners, mixin censuses, JAR constant-pool scanners, 
 
 ### C. Genuine Client-Runtime Scripts (Stay in `mc-client-hyper`)
 
-- `blood-client/` visual/render parity harnesses, `tools/shader_scenes/`, `tools/hyper/windows_play.py`, `tools/hyper/prove-client.ts`, `tools/test_*_parity.py` (client-specific rendering/input/UI checks).
+- Frozen legacy 1.21.1 prototype `blood-client/` visual/render harnesses, `tools/shader_scenes/`, `tools/hyper/windows_play.py`, `tools/hyper/prove-client.ts`, `tools/test_*_parity.py` (client-specific checks; active client runtime work lives in `blood-client-runtime/`).
 
 ## 4. Recommended Thinning Sequence (Non-Breaking)
 

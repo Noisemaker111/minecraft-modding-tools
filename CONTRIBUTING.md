@@ -54,10 +54,9 @@ and every new session started from it. These four steps keep that from happening
 
 1. **Pick a goal and its step.** Take the goal's `doing` step, or its first `next`. A step names its finish line
    before the work starts: one number, the value that ends it, and the result that would prove the method wrong. A
-   step is a line of work (the learner, stand-ins, mixins), not one type of break. A goal is one branch and one PR,
-   however many steps it takes: 247 PRs in 13 days (to 2026-12-08), one per step and often one per type of break,
-   each paid again for review, rebase, CI and sweeps. Every session or agent on the goal pushes to its branch (`git
-   pull --rebase` before each push) and never opens another PR.
+   step is a line of work (the learner, stand-ins, mixins), not one type of break. For external contributors, keep a
+   goal on one branch and one PR (pushing with `git pull --rebase` rather than opening a PR per step); internal
+   work lands directly on `main` through `door`.
 2. **Follow the goal's workflow.** Each kind of work has one written workflow, and it is the current method:
 
    | Work | Workflow | Whole-goal number |
@@ -67,6 +66,7 @@ and every new session started from it. These four steps keep that from happening
    | Convert between loaders | `.agents/skills/convert-a-mod` | most-downloaded mods that use nothing the bridge lacks |
    | Modpacks | `tools/packcheck/CONTRIBUTING.md` | packs that pass as shipped, and with repairs |
    | Make a mod faster | `.agents/skills/optimize-a-mod` | mods told what is slow and how to fix it, and mods fixed with no hand edit (0 today) |
+   | Shared Java-vs-Blood oracle | `bench/oracle/README.md` | cross-pack `blood-compat` coverage & `blood-replay` parity across `mc-hyper` and `mc-client-hyper` |
 
 3. **Choose the work from a list of what real mods use, and only once that list predicts the result.** The list comes
    from a source that names the whole job (what the 150 most-downloaded mods use of the game or of a loader, read
@@ -77,9 +77,10 @@ and every new session started from it. These four steps keep that from happening
    is the unit of work, checked in minutes without porting or converting a mod; the sweep over our own corpus is
    the proof at the end of a PR, never what chooses the work. The third hand fix of the same kind still means stop
    and find what produces them.
-4. **Land it when the goal is proven.** The thread that owns the goal merges its own PR when CI is green. The same PR
-   marks each finished step done in its file (`python bench/record.py step ID done`), records the number, names the
-   next step, and updates the workflow if the method changed, so `main` always holds the current method.
+4. **Land it when the goal is proven.** Land internal commits directly on `main` through `door` (or merge the goal's
+   PR when CI is green for external contributions). Mark each finished step done in its file
+   (`python bench/record.py step ID done`), record the number, name the next step, and update the workflow if the method
+   changed, so `main` always holds the current method.
 
 ## What every change is for: compounding tooling
 
@@ -108,9 +109,7 @@ only helps the mod it was made on is a partial result: say so, and say what woul
 
 ## Making a change
 
-- **One goal, one PR.** Not a PR per step or per type of break along the way. Push every commit of the goal to it,
-  from every session and agent on the goal; the owning thread merges it when it is proven and green. A tool you built
-  along the way belongs in the same PR as the work that needed it.
+- **Landing changes:** External contributors open one PR per goal (push every commit of the goal to it; keep the latest state in the description). Internal repo landings go straight onto `main` through `door` (`door.json`), which runs the affected offline checks automatically.
 - **Title it like a line in the release notes, because it becomes one.** Say what a user can now do, in plain words,
   under about 50 characters: "Diorama builds maps 2-3x faster", "Convert more Fabric mods to NeoForge".
   - No round or batch numbers.

@@ -1,4 +1,6 @@
-# Live NeoForge configuration differential
+# Live NeoForge configuration differential (Legacy Rust & Horizon)
+
+> **Legacy reference only.** This procedure targets the stopped Rust server and frozen Horizon fork using local `.runs/` capture directories. For active Blood-era NeoForge compatibility checks (incl. ATM10), run `./mmt dev oracle blood-compat --all-known` and see [README.md](README.md).
 
 Run from the server trunk with the sibling Horizon and MMT checkouts. Use the verified disposable NeoForge 21.1.268 installation and the copied three-jar slice. The Windows commands below use the local evidence directories.
 

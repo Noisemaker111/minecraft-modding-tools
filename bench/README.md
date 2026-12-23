@@ -69,4 +69,6 @@ What a game session costs:
 
 Performance evidence: [performance.md](performance.md) documents capture validation, per-run distributions and paired comparisons with uncertainty. Run `python3 bench/performance.py --help`. This analyzes supplied captures; it does not collect game telemetry.
 
+Shared Java-vs-Blood compatibility oracle (`blood-compat`, `blood-replay`, `check --blood`): [oracle/README.md](oracle/README.md) and [oracle/DEDUPLICATION_MAP.md](oracle/DEDUPLICATION_MAP.md).
+
 Live JVM/game captures and local scenario reports: [PERFORMANCE.md](../PERFORMANCE.md).

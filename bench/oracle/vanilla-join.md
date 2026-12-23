@@ -1,4 +1,6 @@
-# Vanilla 1.21.1 join and rollback
+# Vanilla 1.21.1 join and rollback (Legacy Rust & Horizon)
+
+> **Legacy reference only.** This procedure builds the stopped Rust `mchyper-server` and Horizon protocol probe. For active pure-Blood Vanilla 1.21.1 verification, see [README.md](README.md) and `mc-hyper/scoreboard.md`.
 
 Use PowerShell 7 on Windows from the server root with the three sibling checkouts, a JDK, a working Rust C/C++ toolchain and the MMT game cache for 1.21.1. The stock test uses a new offline profile on loopback. It opens a Minecraft window and closes it after capture. It does not use a launcher account.
 

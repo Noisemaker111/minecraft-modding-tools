@@ -23,6 +23,7 @@ size: there is no line limit anywhere.
 | A porter test | `tools/tests/JarPort*Test.java` (or `Game*`, `ModNames*`, `SourceAnswers*`) | `bench/run-tests.ts` finds them by name |
 | A scoreboard number or table | the module for it in `bench/portboard/` (`board`, `anyversion`, `gameload`, …) | `bench/exposure.py` holds only the commands |
 | A source checkout developer command | `bench/dev.ts` for routing and short flags, with the work in the tool it calls | `mmt` and `mmt.cmd` dispatch `dev` to Bun before starting Java |
+| A shared Java-vs-Blood compatibility oracle command | its script + `.test.ts` in `bench/oracle/` (registered in `bench/oracle/run.ts`; see [bench/oracle/README.md](bench/oracle/README.md)) | both `mc-hyper` and `mc-client-hyper` delegate to `bench/oracle/run.ts` |
 | An offline check | `bench/test_*.py` or `bench/*.test.ts`, or an entry in `bench/run-tests.ts` | a run picks each test when it or a file it reads changed |
 
 ## The porter: `tools/port`

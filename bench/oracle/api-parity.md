@@ -1,13 +1,15 @@
-# Shared compatibility workflow
+# Legacy Rust & Horizon compatibility workflow
 
-Run the product shortcuts below from the server root. MMT owns the implementation.
+> **Legacy reference only.** Active Blood-era cross-pack compatibility (`mc-hyper/blood-jvm` + `mc-client-hyper/blood-client-runtime`) lives in [README.md](README.md): run `./mmt dev oracle blood-compat --all-known`, `./mmt dev oracle blood-replay <COMPILED_RUN>`, and `./mmt dev oracle check --blood`. The commands below exercise the stopped Rust server (`mchyper-server`) and frozen Horizon fork (`crates/`) for historical reference only.
+
+Run the legacy product shortcuts below from the server root. MMT owns the implementation.
 
 Start with `bun tools/api-demand.ts JAR_OR_DIRECTORY ...` using JDK 25, Cargo and Bun.
 Supply compiled artifacts in the same runtime namespace. Directory inputs
 select top-level jars. Pass nested or remapped dependencies explicitly.
 Never mix client and server definitions in one run. No game process starts.
 
-For loader-specific constructor failures see [the server guide](../../../mc-hyper/docs/api-parity.md).
+For loader-specific constructor failures see `mc-hyper/docs/api-parity.md` (sibling repo).
 
 ## Direct registration
 

@@ -41,6 +41,14 @@ Windows and partly on Linux, not on macOS.
 | Pack sweep | 24 packs, 1.16.5 to 26.3 | 21 pass as shipped, 24 with repairs | `coverage/sweeps/pack.json` |
 | Accepted speedups, exact gates | 4 mods | Cyclic 15.7×, Simple Storage Network 5–6×, Diorama 1.6–2.2×, Pipez 1.2–1.3× | `coverage/perf-runs.json` |
 
+## Shared Blood oracle hub
+
+The table above tracks MMT's own porting, conversion, pack repair, and profiling tools. MMT also serves as the single
+shared version/loader knowledge base and Java-vs-Blood reference oracle hub for both `mc-hyper` (`blood-jvm`) and
+`mc-client-hyper` (`blood-client-runtime`). Live Blood runtime compatibility is measured directly by
+`./mmt dev oracle blood-compat --all-known` and tracked in each runtime's scoreboard — see
+[bench/oracle/README.md](bench/oracle/README.md) and [bench/oracle/DEDUPLICATION_MAP.md](bench/oracle/DEDUPLICATION_MAP.md).
+
 ## Who it is for
 
 - People who have a compiled mod `.jar` (Fabric 1.14.4+ or NeoForge 1.20.5+) to port to another Minecraft version, or mod/plugin authors working from source. Converting between loaders still needs source.
