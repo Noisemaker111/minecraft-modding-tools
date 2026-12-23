@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { workspace } from "./workspace.ts";
+import { contracts } from "./evidence.ts";
+import { bloodTargets, workspace } from "./workspace.ts";
 
-// One reference, three executors. Keep the transcript and pass the exact
-// directory to Horizon instead of guessing from the latest run on disk.
+// One reference, shared across runtimes.
+// - `--offline`: MMT oracle unit tests only (no sibling checkouts or JDK required).
+// - `--blood`: Blood-era check targeting mc-hyper/blood-jvm + mc-client-hyper/blood-client-runtime.
+// - default: legacy Rust/Horizon lock + compiled-proof + dispatch-proof + layer-check.
 function run(command: string[], capture = false) {
   const p = Bun.spawnSync(command, {
     cwd: workspace.mmt, stdout: capture ? "pipe" : "inherit", stderr: "inherit", windowsHide: true,
@@ -13,12 +16,25 @@ function run(command: string[], capture = false) {
   if (!p.success) process.exit(p.exitCode ?? 1);
   return text;
 }
-if (Bun.argv.length > 3 || (Bun.argv[2] && Bun.argv[2] !== "--offline")) {
-  throw Error("Usage: mmt dev oracle check [--offline]");
+
+const mode = Bun.argv[2];
+if (Bun.argv.length > 3 || (mode && mode !== "--offline" && mode !== "--blood")) {
+  throw Error("Usage: mmt dev oracle check [--offline | --blood]");
 }
 const bun = process.execPath;
 run([bun, "test", "./bench/oracle"]);
-if (Bun.argv[2] !== "--offline") {
+
+if (mode === "--blood") {
+  const pins = contracts(workspace.mmt);
+  console.log("MMT version contracts pinned:", Object.keys(pins).join(", "));
+  const targets = bloodTargets();
+  if (targets.bloodClientRuntimeBin) {
+    run([targets.bloodClientRuntimeBin, "verify-boundary"]);
+  } else {
+    console.log("Blood client runtime binary not found locally; skipping verify-boundary (pass MC_CLIENT_BLOOD_RUNTIME to enable)");
+  }
+  run([bun, join(import.meta.dir, "blood-compat.ts"), "--all-known"]);
+} else if (mode !== "--offline") {
   const layerSources = [workspace.server, workspace.client].map(root => {
     const lock = Bun.TOML.parse(readFileSync(join(root, "Cargo.lock"), "utf8")) as {
       package?: { name: string; source?: string }[];
@@ -30,7 +46,7 @@ if (Bun.argv[2] !== "--offline") {
     return layers[0].source;
   });
   if (layerSources[0] !== layerSources[1]) {
-    throw Error(`Server and Horizon pin different versions of mmt-layer:\n${layerSources.join("\n")}`);
+    throw Error(`Server and Client pin different versions of mmt-layer:\n${layerSources.join("\n")}`);
   }
   run([bun, join(workspace.client, "tools/hyper/sync-dispatch.ts"), "--check", workspace.server]);
   run(["cargo", "test", "--manifest-path", "crates/mmt-layer/Cargo.toml"]);

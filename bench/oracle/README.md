@@ -1,8 +1,28 @@
-# Shared Minecraft comparisons
+# Shared Minecraft Oracle & Blood Tooling Hub
 
-MMT owns reference generation, input checks, scenarios, ordered comparisons and replay controls. MC Hyper and Horizon own the runtime hooks, socket transport, process lifecycle, desktop interaction and protected reference files. Keep the existing product commands as small entry points. Add shared checks and their documentation here.
+MMT (`modding-accelerator`) is the **single shared home** for Minecraft version/loader knowledge (`knowledge/*.json`), mod-loader tooling, pack/plugin checks, Java reference generation, ordered comparisons, and cross-pack Blood compatibility oracles serving **both** `mc-hyper` (pure-Blood server) and `mc-client-hyper` (pure-Blood client). Both Blood products share one Blood JVM / Mixin / AOT core and own only runtime execution hooks, native window/socket/filesystem boundaries, and protected reference files.
 
-## Generating versioned bindings
+Keep product commands (`mc-hyper/tools/mmt-oracle.ts`, `mc-client-hyper/tools/hyper/oracle.ts`) as tiny entrypoints delegating straight here. Never duplicate pack scanners, mixin censuses, or reference oracles inside sibling repos — see [DEDUPLICATION_MAP.md](DEDUPLICATION_MAP.md) for the exact cross-repo inventory.
+
+## Blood-Era Oracle Workflows (Active Primary Stack)
+
+Use a source checkout with Bun (`./mmt dev oracle ...` on Linux/macOS or `mmt.cmd dev oracle ...` on Windows). Set sibling checkouts via `MC_HYPER_ROOT` (default `../mc-hyper`) and `MC_CLIENT_HYPER_ROOT` / `HORIZON_ROOT` (default `../mc-client-hyper`), and optional Blood binary paths via `MC_HYPER_BLOOD_JVM` and `MC_CLIENT_BLOOD_RUNTIME` (or `--server-bin` / `--client-bin`).
+
+```sh
+./mmt dev oracle check --offline                        # MMT oracle unit tests only (no sibling checkouts or JDK)
+./mmt dev oracle check --blood                          # Unit tests + contract pins + Blood boundary + cross-pack compat
+./mmt dev oracle blood-compat --all-known               # Real Java vs blood-jvm + blood-client-runtime across local packs
+./mmt dev oracle blood-compat --all-known --hotspot-trace --trace-seconds 8 --out .runs/blood-compat.json
+./mmt dev oracle blood-replay /abs/path/to/compiled-run # Replay an MMT Java compiled-proof transcript on blood-jvm
+```
+
+- **`blood-compat`** reuses MMT's `knowledge/pack-loaders.json` metadata rules and `evidence.ts` contract hashes, extracts exact implemented JVM/JDK/LWJGL/Loader symbols straight from `mc-hyper/blood-jvm/` and `mc-client-hyper/blood-client-runtime/` (`blood-symbols.ts`), scans packs (Vanilla, NeoForge/ATM10, Forge, Fabric, Quilt, Paper/Spigot) including nested Jar-in-Jar, mixin configs, access wideners/transformers, and exact JVMS §4 `Methodref` call surfaces. With `--hotspot-trace`, it also runs a brief read-only real-OpenJDK boot trace (`parity/BootTraceAgent.java` in a disposable `/tmp` scratch copy) to capture the exact ordered runtime-reachable JDK/reflection/NIO/LWJGL/loader methods hit during boot and diffs them directly against both Blood runtimes. Outputs:
+  1. **Pack Compatibility & Blood Coverage Matrix** (`Pack | Loader | MC | JARs | Mixins | StaticCov | HotSpotTrace | BloodServer | BloodClient | FirstBlocker`)
+  2. **Ranked Gap Matrix** (live Blood blockers -> missing HotSpot-traced boot methods -> top static missing methods ranked by packs & JARs impacted)
+  3. **6–8 Parallelizable Subsystem Batches** (disjoint subsystem lanes mapped to owning Blood modules so workers can fix whole subsystems in parallel without colliding).
+- **`blood-replay`** takes any MMT `compiled-proof` transcript directory (`calls.tsv`, `replay.json`, `classes/*.class`), verifies contract hashes and classfile digests, packs the exact verified `.class` files, replays static rows through `blood-jvm run-jar` (optionally with `--aot-cache`), and verifies negative controls (`wrong-return`, `wrong-exception`) fail closed.
+
+## Generating versioned bindings (Stock Java Reference)
 
 Start with the exact owner, member and descriptor reached by independent callers. Read the selected class and check the actual producer of the value. The loader may transform the class or select a nested dependency. Record that choice, the side, ordered inputs and hashes. Only compare bytecode in the same namespace. A filename, package, field spelling or registry path alone cannot establish identity, side or behavior.
 
@@ -18,29 +38,34 @@ The server patch comparison currently covers NeoForge 21.1.233 on 1.21.1. The se
 
 ## Run a comparison
 
-Use a source checkout with Bun. Run `./mmt dev oracle --help` on Linux or `mmt.cmd dev oracle --help` on Windows. The offline suite needs only MMT. For engine tests, put the server and Horizon fork beside this checkout under `mc-hyper` and `mc-client-hyper`, or set `MC_HYPER_ROOT` and `HORIZON_ROOT`. From a product checkout, set `MMT_ROOT` if the sibling is not named `modding-accelerator`. Choose the fork with the Horizon integration crates. Java comparisons require JDK 25, Cargo and the target's build prerequisites.
+Use a source checkout with Bun. Run `./mmt dev oracle --help` on Linux or `mmt.cmd dev oracle --help` on Windows. The offline suite needs only MMT. For live Blood or legacy Rust/Horizon checks, put sibling checkouts beside MMT under `mc-hyper` and `mc-client-hyper`, or set `MC_HYPER_ROOT` and `MC_CLIENT_HYPER_ROOT` (legacy alias `HORIZON_ROOT`). From a product checkout, set `MMT_ROOT` if the sibling is not named `modding-accelerator`. Java comparisons require JDK 25 (or `MCHYPER_JDK` for pinned JDK 21 jmods); legacy Rust comparisons also require Cargo.
 
 ```sh
 ./mmt dev oracle check --offline
-./mmt dev oracle check
-./mmt dev oracle dispatch-proof /absolute/path/to/compiled-run
-./mmt dev oracle compare /absolute/path/to/stock.json /absolute/path/to/rust.json
+./mmt dev oracle check --blood
+./mmt dev oracle blood-compat --all-known
+./mmt dev oracle blood-replay /absolute/path/to/compiled-run
+./mmt dev oracle compare /absolute/path/to/stock.json /absolute/path/to/candidate.json
 ```
 
-`check` checks the products' locked MMT dependency and the Horizon dispatch mirror, then runs the MMT layer tests. It generates one Java transcript, runs both server executors and passes that exact directory to Horizon. It checks wrong values, exceptions, state and missing providers. The registry probes use the local MMT library and verify that changing each contract on a disposable copy changes both runtime fingerprints. Restoring the files must restore the original result. Stock gameplay and pack compatibility require separate runs. Use trusted inputs only.
+`check --blood` runs MMT's oracle unit suite, pins the versioned MMT contracts, runs `blood-client-runtime verify-boundary` when available, and runs `blood-compat --all-known`. Legacy `check` (no flags) remains available to verify the archived Rust/Horizon `mmt-layer` Cargo lock pins, `compiled-proof`, `dispatch-proof`, and `layer-check`. Use trusted inputs and disposable copies only.
 
-From MC Hyper use `bun tools/mmt-oracle.ts COMMAND`. From Horizon use `bun tools/hyper/oracle.ts COMMAND`. Existing script names also work. The detailed guides use paths relative to the server checkout. Commands from MMT should use absolute input paths. Keep game files and run outputs outside Git. Use disposable copies only.
+From MC Hyper use `bun tools/mmt-oracle.ts COMMAND`. From MC Client Hyper use `bun tools/hyper/oracle.ts COMMAND`. Existing script names also work. Commands from MMT should use absolute input paths. Keep game files and run outputs outside Git.
 
 | Goal | Commands | Details |
 | --- | --- | --- |
+| Cross-pack Blood vs Java compatibility & parallel batches | `blood-compat --all-known`, `blood-compat --packs ...` | Scans Vanilla/NeoForge/Forge/Fabric/Quilt/Paper packs, drives `blood-jvm` + `blood-client-runtime` vs Java, prints ranked gap matrix & disjoint batches |
+| Replay Java compiled transcripts on Blood JVM | `blood-replay COMPILED_RUN [--aot-cache DIR]` | Replays `calls.tsv` + verified `.class` hashes on `blood-jvm` with negative controls |
+| Run Blood-era or offline oracle check | `check --blood`, `check --offline` | Unit suite, contract pins, Blood boundary & cross-pack check |
 | Rank compiled calls and find a path | `api-demand`, `api-path`, `api-bench` | [Shared API workflow](api-parity.md) |
-| Compare original Java and Rust behavior | `api-parity`, `compiled-proof`, `dispatch-proof`, `registry-calls` | [Registration and inventory](api-parity.md) |
+| Compare original Java and legacy Rust/Horizon behavior | `api-parity`, `compiled-proof`, `dispatch-proof`, `registry-calls` | [Registration and inventory](api-parity.md) |
 | Exercise stock configuration, crafting and restart | `registry-proof`, `configuration-proof`, `menu-proof`, `stock-reopen` | [Live login and recovery](vanilla-join.md) |
 | Check NeoForge channel negotiation and messages | `neoforge-reference`, `neoforge-wire`, `neoforge-replay`, `channel-proof`, `frozen-proof`, `play-codecs` | [Protocol and controls](neoforge-live.md) |
-| Compare Horizon capabilities | `oracle-diff --all --json` | Registry, model, channel and shim membership. A channel list does not establish packet order or effects. |
+| Compare frozen client golden capabilities | `oracle-diff --all --json` | Registry, model, channel and shim membership. A channel list does not establish packet order or effects. |
 | Validate recorded inputs | `verify-inputs RECEIPT.json` | Validate the three 1.21.1 knowledge files against this checkout. |
 | Check mod state on Java | `mmt fingerprint`, `mmt fingerprint-diff`, `mmt pack-check --fingerprint` | [World checkpoints and restart](../../FINGERPRINT.md) |
 | Reproduce an optimization experiment | `mmt perf`, `mmt perf-optimize` | [Measurement rules](../../PERFORMANCE.md) |
+| Cross-repo script deduplication plan | [DEDUPLICATION_MAP.md](DEDUPLICATION_MAP.md) | Maps every oracle/scanner across `modding-accelerator`, `mc-hyper`, and `mc-client-hyper` |
 
 ## Evidence and failures
 
