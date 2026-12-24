@@ -1,0 +1,13 @@
+Package {
+    name: "lwjgl"
+    version: "0.1.0"
+    entry: "lwjgl.main"
+    ffi: Ffi {
+        symbols: ["mmt_*"]
+        linux: Link {
+            c_sources: ["c/mmt_lwjgl.c"]
+            c_flags: ["-std=c11", "-O2"]
+            libs: ["dl"]
+        }
+    }
+}

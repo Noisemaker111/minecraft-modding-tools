@@ -1,0 +1,210 @@
+/// `resolve <lib.so>...` resolves every binding against the real libraries. `smoke <png> <lib.so>...` drives real
+/// STB, GLFW + OpenGL and OpenAL through the generated table; SmokeRef.java prints the same lines on HotSpot.
+namespace lwjgl
+
+pub enum BindingError {
+    Missing { key: str }
+    Failed { key: str }
+}
+
+priv fn line(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = "$s\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(out).view_of())?
+}
+
+priv fn invoke(key: str, args: [u64]) -> u64 needs { LwjglNative } fails { BindingError } {
+    let id = LwjglNative.find(std.bytes.of_str(key).view_of())
+    if id == 0u32 {
+        fail .Missing { key: key.clone() }
+    }
+    let r = LwjglNative.call(id, 0u64, args)
+    if LwjglNative.failed() != 0i32 {
+        fail .Failed { key: key.clone() }
+    }
+    r
+}
+
+priv fn cstr(address: u64) -> str needs { LwjglNative } {
+    let buf: Vec<u8> = Vec.with_capacity(512u64)
+    for _ in 0u64..512u64 {
+        buf.push(0u8)
+    }
+    let n = LwjglNative.cstring(address, mut buf.items.slice_mut(0u64, 512u64))
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0u64..n {
+        out.push_byte(buf.view_of()[i])
+    }
+    out.to_str() catch { std.Malformed { .. } => "?" }
+}
+
+priv fn c_string(s: str) -> u64 needs { LwjglNative } {
+    let bytes = std.bytes.of_str(s)
+    let p = LwjglNative.alloc(bytes.len() + 1u64)
+    LwjglNative.write(p, bytes.view_of())
+    p
+}
+
+priv fn fnv(data: [u8]) -> u64 {
+    let h = 0xcbf29ce484222325u64
+    for i in 0u64..data.len() {
+        h = std.u64.wrapping_mul(h ^ data[i].to_u64(), 0x100000001b3u64)
+    }
+    h
+}
+
+priv fn load_libraries(args: [str], from: u64) -> u64 needs { LwjglNative } {
+    let loaded = 0u64
+    for i in from..args.len() {
+        if LwjglNative.add_library(std.bytes.of_str(args[i]).view_of()) == 0i32 {
+            loaded += 1u64
+        }
+    }
+    loaded
+}
+
+priv fn resolve_all() needs { LwjglNative, std.sys.Stdio } fails { std.sys.IoError } {
+    let total = LwjglNative.count()
+    let named = 0u64
+    let found = 0u64
+    let dyncalls = 0u64
+    let env = 0u64
+    let buf: Vec<u8> = Vec.with_capacity(1024u64)
+    for _ in 0u64..1024u64 {
+        buf.push(0u8)
+    }
+    for id in 1u32..=total {
+        let kind = LwjglNative.kind(id)
+        if kind == 4u32 {
+            dyncalls += 1u64
+        } else if kind == 5u32 {
+            env += 1u64
+        } else {
+            named += 1u64
+            if LwjglNative.resolve(id) != 0u64 {
+                found += 1u64
+            } else {
+                let n = LwjglNative.key(id, mut buf.items.slice_mut(0u64, 1024u64))
+                let out = std.bytes.Bytes.with_capacity(n)
+                for i in 0u64..n {
+                    out.push_byte(buf.view_of()[i])
+                }
+                let key = out.to_str() catch { std.Malformed { .. } => "?" }
+                line("UNRESOLVED $kind $key")?
+            }
+        }
+    }
+    line("RESOLVE total=$total named=$named resolved=$found dyncall_shapes=$dyncalls needs_env=$env")?
+}
+
+priv fn smoke_stb(png: str) needs { LwjglNative, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BindingError } {
+    // STB allocates through function pointers LWJGL hands it first, as LibSTB's static initializer does.
+    let allocator: Vec<u64> = []
+    for symbol in ["malloc", "calloc", "realloc", "free", "aligned_alloc", "free"] {
+        allocator.push(LwjglNative.proc(std.bytes.of_str(symbol).view_of()))
+    }
+    let _ = invoke("org/lwjgl/stb/LibSTB.setupMalloc(JJJJJJ)V", allocator.view_of())?
+    let data = std.sys.Fs.read(png)?
+    let size = data.len()
+    let input = LwjglNative.alloc(size)
+    LwjglNative.write(input, data.view_of())
+    let x = LwjglNative.alloc(4u64)
+    let y = LwjglNative.alloc(4u64)
+    let comp = LwjglNative.alloc(4u64)
+    let pixels = invoke("org/lwjgl/stb/STBImage.nstbi_load_from_memory(JIJJJI)J", [input, size, x, y, comp, 4u64])?
+    let w = LwjglNative.peek32(x)
+    let h = LwjglNative.peek32(y)
+    let n = w.to_u64() * h.to_u64() * 4u64
+    let rgba: Vec<u8> = Vec.with_capacity(n)
+    for _ in 0u64..n {
+        rgba.push(0u8)
+    }
+    LwjglNative.read(pixels, mut rgba.items.slice_mut(0u64, n))
+    let channels = LwjglNative.peek32(comp)
+    let hash = fnv(rgba.view_of())
+    line("STB width=$w height=$h comp=$channels rgba_fnv=$hash")?
+    let _ = invoke("org/lwjgl/stb/STBImage.nstbi_image_free(J)V", [pixels])?
+    LwjglNative.free(input)
+    LwjglNative.free(x)
+    LwjglNative.free(y)
+    LwjglNative.free(comp)
+}
+
+priv fn smoke_gl() needs { LwjglNative, std.sys.Stdio } fails { std.sys.IoError, BindingError } {
+    let ok = invoke("org/lwjgl/glfw/GLFW.glfwInit()Z", [])?
+    line("GLFW init=$ok")?
+    // GLFW_VISIBLE=false, context 3.3 core.
+    let _ = invoke("org/lwjgl/glfw/GLFW.glfwWindowHint(II)V", [0x20004u64, 0u64])?
+    let _ = invoke("org/lwjgl/glfw/GLFW.glfwWindowHint(II)V", [0x22002u64, 3u64])?
+    let _ = invoke("org/lwjgl/glfw/GLFW.glfwWindowHint(II)V", [0x22003u64, 3u64])?
+    let _ = invoke("org/lwjgl/glfw/GLFW.glfwWindowHint(II)V", [0x22008u64, 0x32001u64])?
+    let title = c_string("mmt")
+    let window = invoke("org/lwjgl/glfw/GLFW.nglfwCreateWindow(IIJJJ)J", [64u64, 64u64, title, 0u64, 0u64])?
+    let _ = invoke("org/lwjgl/glfw/GLFW.glfwMakeContextCurrent(J)V", [window])?
+    // 0.25, 0.5, 0.75, 1.0 as float bits.
+    let _ = invoke("org/lwjgl/opengl/GL11C.glClearColor(FFFF)V", [0x3e800000u64, 0x3f000000u64, 0x3f400000u64, 0x3f800000u64])?
+    let _ = invoke("org/lwjgl/opengl/GL11C.glClear(I)V", [0x4000u64])?
+    let pixel = LwjglNative.alloc(4u64)
+    let _ = invoke("org/lwjgl/opengl/GL11C.nglReadPixels(IIIIIIJ)V", [0u64, 0u64, 1u64, 1u64, 0x1908u64, 0x1401u64, pixel])?
+    let rgba = LwjglNative.peek32(pixel)
+    let version = cstr(invoke("org/lwjgl/opengl/GL11C.nglGetString(I)J", [0x1f02u64])?)
+    let renderer = cstr(invoke("org/lwjgl/opengl/GL11C.nglGetString(I)J", [0x1f01u64])?)
+    let names = LwjglNative.alloc(16u64)
+    let _ = invoke("org/lwjgl/opengl/GL15C.nglGenBuffers(IJ)V", [4u64, names])?
+    let last = LwjglNative.peek32(names + 12u64)
+    let err = invoke("org/lwjgl/opengl/GL11C.glGetError()I", [])?
+    line("GL clear_rgba=$rgba buffer4=$last error=$err version=\"$version\" renderer=\"$renderer\"")?
+    let _ = invoke("org/lwjgl/glfw/GLFW.glfwDestroyWindow(J)V", [window])?
+    let _ = invoke("org/lwjgl/glfw/GLFW.glfwTerminate()V", [])?
+}
+
+priv fn smoke_al() needs { LwjglNative, std.sys.Stdio } fails { std.sys.IoError, BindingError } {
+    let device = invoke("org/lwjgl/openal/ALC10.nalcOpenDevice(J)J", [0u64])?
+    let context = invoke("org/lwjgl/openal/ALC10.nalcCreateContext(JJ)J", [device, 0u64])?
+    let current = invoke("org/lwjgl/openal/ALC10.alcMakeContextCurrent(J)Z", [context])?
+    let ids = LwjglNative.alloc(8u64)
+    let _ = invoke("org/lwjgl/openal/AL10.nalGenSources(IJ)V", [2u64, ids])?
+    let err = invoke("org/lwjgl/openal/AL10.alGetError()I", [])?
+    let distinct = LwjglNative.peek32(ids) != LwjglNative.peek32(ids + 4u64)
+    let _ = invoke("org/lwjgl/openal/ALC10.alcMakeContextCurrent(J)Z", [0u64])?
+    let _ = invoke("org/lwjgl/openal/ALC10.alcDestroyContext(J)V", [context])?
+    let closed = invoke("org/lwjgl/openal/ALC10.alcCloseDevice(J)Z", [device])?
+    line("AL current=$current two_sources=$distinct error=$err closed=$closed")?
+}
+
+priv fn run(args: [str]) -> u8 needs { LwjglNative, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, BindingError } {
+    if args.len() >= 1u64 && args[0u64] == "resolve" {
+        let loaded = load_libraries(args, 1u64)
+        line("LIBRARIES loaded=$loaded")?
+        resolve_all()?
+        return 0u8
+    }
+    if args.len() >= 2u64 && args[0u64] == "smoke" {
+        let loaded = load_libraries(args, 2u64)
+        line("LIBRARIES loaded=$loaded")?
+        smoke_stb(args[1u64])?
+        smoke_al()?
+        smoke_gl()?
+        return 0u8
+    }
+    line("usage: lwjgl resolve <lib.so>... | smoke <png> <lib.so>...")?
+    2u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, LwjglNative } {
+        let args = std.os.args()
+        try {
+            run(args.view_of())?
+        } catch {
+            std.sys.IoError { .. } => 1u8
+            BindingError.Missing { key } => {
+                std.sys.Stdio.eprintln("no binding: $key")
+                3u8
+            }
+            BindingError.Failed { key } => {
+                std.sys.Stdio.eprintln("call failed: $key")
+                4u8
+            }
+        }
+    }
+}

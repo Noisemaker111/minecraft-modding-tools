@@ -91,6 +91,7 @@ MMT is the one place both sides get their Minecraft knowledge from, so a game or
 
 - **What changed between versions, and what a pack needs:** the versioned game data and loader rules (`knowledge/*.json`, `coverage/changes/`) and the pack checks (`pack-check`, `start-check`, `mixin-check`).
 - **Does Blood behave like Java?** The [oracle suite](bench/oracle/README.md) runs the same inputs through real Java and through the Blood runtimes and compares the results.
+- **What is left to build, and where did it go wrong?** From a source checkout on Linux, `./mmt gen-bindings` lists every native and graphics or sound call a real client makes and generates the Blood bindings for them, and `./mmt diff-trace` names the first point where Blood behaves differently from Java ([how](bench/oracle/README.md#native-boundary-census-and-divergence-finder)).
 
 From a source checkout, `./mmt dev oracle --help` (`mmt.cmd` on Windows) lists the checks. They need the MC Hyper checkouts beside this one, and the server repository is not public yet. The porting table above is about MMT's own porting and pack tools, not about what Blood can run.
 

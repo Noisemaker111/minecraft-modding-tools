@@ -2,6 +2,14 @@
 # POSIX launcher: dispatch repo dev commands, otherwise hand off to the Java CLI.
 set -eu
 mmt_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case "${1:-}" in
+    gen-bindings|diff-trace)
+        if [ ! -f "$mmt_dir/bench/oracle/run.ts" ] || ! command -v bun >/dev/null 2>&1; then
+            echo "mmt $1 needs a source checkout of Minecraft Modding Tools and Bun (https://bun.sh)." >&2
+            exit 2
+        fi
+        exec bun "$mmt_dir/bench/oracle/run.ts" "$@" ;;
+esac
 if [ "${1:-}" = dev ]; then
     if [ ! -f "$mmt_dir/bench/dev.ts" ]; then
         echo "mmt dev is source-checkout-only. Run it from the Minecraft Modding Tools repository." >&2

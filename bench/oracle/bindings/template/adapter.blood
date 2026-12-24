@@ -1,0 +1,44 @@
+/// Drop-in for blood-client-runtime: any LWJGL native or JNI invoker the hand-written boundary does not answer goes
+/// to the generated table (lwjgl.blood + c/mmt_lwjgl.c). Addresses passed through must be real memory
+/// (`LwjglNative.alloc`), not offsets into an emulated heap.
+namespace client_runtime
+
+/// @derived org/lwjgl native methods: one slot per Java argument, floats and doubles as bits
+pub fn try_dispatch_generated(owner: str, name: str, desc: str, args: [JvmVal]) -> Option<Option<JvmVal>> needs { LwjglNative } {
+    if !owner.starts_with("org/lwjgl/") {
+        return .None
+    }
+    let key = "$owner.$name$desc"
+    let id = LwjglNative.find(std.bytes.of_str(key).view_of())
+    if id == 0u32 {
+        return .None
+    }
+    let slots: Vec<u64> = Vec.with_capacity(args.len())
+    for i in 0u64..args.len() {
+        match args[i] {
+            .Int { v } => slots.push(v.to_i64().to_u64())
+            .Long { v } => slots.push(v.to_u64())
+            .Float { bits } => slots.push(bits.to_u64())
+            .Double { bits } => slots.push(bits)
+            // Array overloads need the array's off-heap copy, which belongs to the heap that owns it.
+            .Ref { .. } => return .None
+        }
+    }
+    let r = LwjglNative.call(id, 0u64, slots.view_of())
+    if LwjglNative.failed() != 0i32 {
+        return .None
+    }
+    if desc.ends_with(")V") {
+        return .Some(.None)
+    }
+    if desc.ends_with(")J") {
+        return .Some(.Some(.Long { v: r.to_i64() }))
+    }
+    if desc.ends_with(")F") {
+        return .Some(.Some(.Float { bits: r.to_u32() }))
+    }
+    if desc.ends_with(")D") {
+        return .Some(.Some(.Double { bits: r }))
+    }
+    .Some(.Some(.Int { v: r.to_i32() }))
+}

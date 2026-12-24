@@ -2,6 +2,8 @@
 rem Windows launcher for mmt: dispatches repo dev commands, then hands other commands to Java.
 setlocal
 if "%~1"=="dev" goto dev
+if "%~1"=="gen-bindings" goto oracle
+if "%~1"=="diff-trace" goto oracle
 set "_MMT_JAVA="
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\javac.exe" set "_MMT_JAVA=%JAVA_HOME%\bin\java.exe"
 if exist "%~dp0mmt.jar" if not defined _MMT_JAVA if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" set "_MMT_JAVA=%JAVA_HOME%\bin\java.exe"
@@ -53,6 +55,15 @@ if errorlevel 1 (
 )
 bun "%~dp0bench\dev.ts" %*
 exit /b %errorlevel%
+:oracle
+if not exist "%~dp0bench\oracle\run.ts" goto oracle_missing
+where bun >nul 2>nul
+if errorlevel 1 goto oracle_missing
+bun "%~dp0bench\oracle\run.ts" %*
+exit /b %errorlevel%
+:oracle_missing
+echo mmt %1 needs a source checkout of Minecraft Modding Tools and Bun ^(https://bun.sh^). 1>&2
+exit /b 2
 :checkjava
 rem The first line of java -version reads like: openjdk version "21.0.2" ... or java version "1.8.0_392" ...
 set "_MMT_JV="

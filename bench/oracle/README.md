@@ -22,6 +22,39 @@ Use a source checkout with Bun (`./mmt dev oracle ...` on Linux/macOS or `mmt.cm
   3. **6–8 Parallelizable Subsystem Batches** (disjoint subsystem lanes mapped to owning Blood modules so workers can fix whole subsystems in parallel without colliding).
 - **`blood-replay`** takes any MMT `compiled-proof` transcript directory (`calls.tsv`, `replay.json`, `classes/*.class`), verifies contract hashes and classfile digests, packs the exact verified `.class` files, replays static rows through `blood-jvm run-jar` (optionally with `--aot-cache`), and verifies negative controls (`wrong-return`, `wrong-exception`) fail closed.
 
+## Native boundary census and divergence finder
+
+Two commands for building the Blood runtimes a subsystem at a time. Both run from a source checkout with Bun, a JDK 24 or newer for the tools, and Blood; game files come from `~/.mmt` (downloaded from Mojang and hash-checked when missing). They are proven on Linux x86-64 only.
+
+### `mmt gen-bindings`: what the client needs, and the LWJGL bindings
+
+```sh
+./mmt gen-bindings --version 1.21.1 --version 26.3     # census, generate, compile and compare with HotSpot
+./mmt gen-bindings --pack /abs/pack --no-boot --no-verify   # add a modpack's platform calls, static only
+```
+
+It walks the bytecode of the client jar, its libraries and the JDK from `Main.main`, then boots that client hidden under Xvfb and records which of those boundary methods really ran and in what order. Each version gets `.runs/gen-bindings/VERSION/`: `report.md` (the boundary by subsystem: hit and not named in `blood-client-runtime` first, then everything reachable the run did not exercise), `census.json`, a Blood package with C thunks for every LWJGL binding read from LWJGL's own classes, and one adapter file for the runtime. Verification builds the package, resolves the symbols in the real libraries, compares a few STB, OpenAL, GLFW and GL calls with HotSpot and type-checks the adapter inside `blood-client-runtime` (`MC_CLIENT_HYPER_ROOT`).
+
+What it does not show:
+
+- The adapter type-checks; the runtime does not use it yet. Its off-heap memory is emulated, so bindings that take pointers need real memory first.
+- Only the listed smoke calls are executed. A version without GLFW (26.3 uses SDL3) gets no GL or window call checked.
+- Array overloads and bindings that need a JNI environment are generated but not callable.
+- "Not named in Blood" is a search of the runtime's sources, not a behaviour test.
+- Call counts for JDK intrinsics stop once HotSpot compiles them. `--pack` is static and applies no loader transforms.
+
+### `mmt diff-trace`: where Blood first differs from HotSpot
+
+```sh
+./mmt diff-trace --jar /abs/repro.jar --call a.b.Class.method                # client runtime, static no-argument method
+./mmt diff-trace --runtime server --jar /abs/repro.jar --call a.b.Class.method
+./mmt diff-trace --main net.minecraft.client.main.Main                        # client runtime only
+```
+
+It rewrites the game's and `--jar` classes to report each call's result, entry and caught exception, runs the same bytes on HotSpot and on Blood, and prints the first difference. When that is a call into a class that was not rewritten, it rewrites that class too and runs again (`--depth`, default 12); `--into` names classes or packages to include from the start. The runtime is built from the sibling checkout once per source change (`MC_CLIENT_BLOOD_RUNTIME` or `MC_HYPER_BLOOD_JVM` overrides it; its sources need the `java/lang/MmtTrace` hook). Exit 1 means a difference, 0 none, 2 an error; `.runs/diff-trace` keeps the traces and `divergence.txt`.
+
+The first run of a target takes tens of seconds while it rewrites and records HotSpot; a repeat takes a few seconds. It traces the main thread only, does not report field reads directly, and on the server runtime needs `--call` and has no JDK class library behind it.
+
 ## Generating versioned bindings (Stock Java Reference)
 
 Start with the exact owner, member and descriptor reached by independent callers. Read the selected class and check the actual producer of the value. The loader may transform the class or select a nested dependency. Record that choice, the side, ordered inputs and hashes. Only compare bytecode in the same namespace. A filename, package, field spelling or registry path alone cannot establish identity, side or behavior.
@@ -54,6 +87,8 @@ From MC Hyper use `bun tools/mmt-oracle.ts COMMAND`. From MC Client Hyper use `b
 
 | Goal | Commands | Details |
 | --- | --- | --- |
+| Find every native and LWJGL call a client needs | `mmt gen-bindings` | [Census and generated bindings](#native-boundary-census-and-divergence-finder) |
+| Find where Blood first differs from Java | `mmt diff-trace` | [Divergence finder](#native-boundary-census-and-divergence-finder) |
 | Cross-pack Blood vs Java compatibility & parallel batches | `blood-compat --all-known`, `blood-compat --packs ...` | Scans Vanilla/NeoForge/Forge/Fabric/Quilt/Paper packs, drives `blood-jvm` + `blood-client-runtime` vs Java, prints ranked gap matrix & disjoint batches |
 | Replay Java compiled transcripts on Blood JVM | `blood-replay COMPILED_RUN [--aot-cache DIR]` | Replays `calls.tsv` + verified `.class` hashes on `blood-jvm` with negative controls |
 | Run Blood-era or offline oracle check | `check --blood`, `check --offline` | Unit suite, contract pins, Blood boundary & cross-pack check |

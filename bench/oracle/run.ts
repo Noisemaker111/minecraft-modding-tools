@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { workspace } from "./workspace.ts";
 
 const commands = [
-  "blood-compat", "blood-replay",
+  "gen-bindings", "diff-trace", "blood-compat", "blood-replay",
   "api-demand", "api-path", "api-bench", "api-parity", "compiled-proof", "dispatch-proof", "enum-proof",
   "registry-proof", "registry-calls", "configuration-proof", "menu-proof", "stock-reopen",
   "neoforge-reference", "neoforge-wire", "neoforge-replay", "channel-proof", "frozen-proof",
