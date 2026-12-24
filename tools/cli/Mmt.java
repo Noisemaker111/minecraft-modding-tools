@@ -1200,7 +1200,7 @@ public final class Mmt {
             "--memory 6G sets the server's heap. A start is judged by its log: --timeout SECONDS (default 600) stops one whose log stops growing,\n" +
             "and a ceiling of 30 minutes plus 8 s per mod past 100 stops one that never finishes. How to add a loader, input, check or\n" +
             "repair: tools/packcheck/CONTRIBUTING.md.";
-            default -> "mmt: build, test and port a Minecraft mod. --root is the mod's Gradle checkout (the folder with gradlew).\n" +
+            default -> "mmt <command> --root MOD: build, test and port a Minecraft mod. MOD is its Gradle checkout (the folder with gradlew).\n" +
             "\n" +
             "Everyday:\n" +
             "  mmt compile --root ~/mods/my-mod               # compile + resource/metadata checks\n" +
