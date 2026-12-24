@@ -37,7 +37,7 @@ It walks the bytecode of the client jar, its libraries and the JDK from `Main.ma
 
 What it does not show:
 
-- The adapter type-checks; the runtime does not use it yet. Its off-heap memory is emulated, so bindings that take pointers need real memory first.
+- The per-version adapter only type-checks. The runtime uses a different output: `--emit-runtime MC_CLIENT_HYPER/blood-client-runtime` writes the table of LWJGL's native methods for all given versions as `c/mmt_lwjgl.c` and `lwjgl_native.blood`, and `--check` fails when those checked-in files are stale.
 - Only the listed smoke calls are executed. A version without GLFW (26.3 uses SDL3) gets no GL or window call checked.
 - Array overloads and bindings that need a JNI environment are generated but not callable.
 - "Not named in Blood" is a search of the runtime's sources, not a behaviour test.

@@ -1,16 +1,31 @@
 /* The fixed part of the generated LWJGL bindings: lookup, symbol resolution, the call, and real off-heap memory.
  * gen-bindings splices its thunks and table in at the marker. */
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
-#include <dlfcn.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#define mmt_dlopen(name) ((void *)LoadLibraryA(name))
+#define mmt_dlsym(handle, name) ((void *)GetProcAddress((HMODULE)(handle), name))
+/* Windows has no process-wide lookup: libraries have to be added. */
+#define mmt_dlsym_any(name) ((void *)0)
+#define MMT_GL_PROC "wglGetProcAddress"
+#else
+#include <dlfcn.h>
+#define mmt_dlopen(name) dlopen(name, RTLD_NOW | RTLD_GLOBAL)
+#define mmt_dlsym(handle, name) dlsym(handle, name)
+#define mmt_dlsym_any(name) dlsym(RTLD_DEFAULT, name)
+#define MMT_GL_PROC "glXGetProcAddressARB"
+#endif
 
 typedef struct {
     const char *key, *symbol;
     uint16_t shape;
-    uint8_t kind; /* 1 gl, 2 jni, 3 fnptr, 4 dyncall, 5 needs a real JNIEnv */
+    uint8_t kind; /* 1 gl, 2 jni, 3 fnptr, 4 dyncall, 5 needs a real JNIEnv, 6 needs one for its arrays only */
     uint64_t pointers;
 } Binding;
 
@@ -18,6 +33,9 @@ static inline float mmt_float(uint64_t v) { float f; uint32_t u = (uint32_t)v; m
 static inline double mmt_double(uint64_t v) { double d; memcpy(&d, &v, 8); return d; }
 static inline uint64_t mmt_float_bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 static inline uint64_t mmt_double_bits(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
+
+/* The JNIEnv JNI thunks receive. Null until a runtime that implements the array functions installs one. */
+void *mmt_env;
 
 /* @generated-tables */
 
@@ -62,22 +80,29 @@ int32_t mmt_add_library(const uint8_t *path, size_t len) {
     if (len >= sizeof name || library_count >= 64) return -1;
     memcpy(name, path, len);
     name[len] = 0;
-    void *handle = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
+    void *handle = mmt_dlopen(name);
     if (!handle) return -1;
     libraries[library_count++] = handle;
     return 0;
 }
 
-static void *find_symbol(const char *name) {
+/* The added libraries, then anything already loaded into the process (LWJGL dlopens libGL itself). */
+static void *loaded_symbol(const char *name) {
     for (unsigned i = 0; i < library_count; i++) {
-        void *p = dlsym(libraries[i], name);
+        void *p = mmt_dlsym(libraries[i], name);
         if (p) return p;
     }
+    return mmt_dlsym_any(name);
+}
+
+static void *find_symbol(const char *name) {
+    void *p = loaded_symbol(name);
+    if (p) return p;
     if (name[0] == 'g' && name[1] == 'l' && name[2] != 'f') {
         /* GL entry points the library does not export come from the driver, once a context is current. */
-        static void *(*proc)(const unsigned char *);
-        for (unsigned i = 0; !proc && i < library_count; i++) *(void **)&proc = dlsym(libraries[i], "glXGetProcAddressARB");
-        if (proc) return proc((const unsigned char *)name);
+        static void *(*proc)(const char *);
+        if (!proc) *(void **)&proc = loaded_symbol(MMT_GL_PROC);
+        if (proc) return proc(name);
     }
     return 0;
 }
@@ -104,7 +129,7 @@ int32_t mmt_failed(void) { return failed; }
 uint64_t mmt_call(uint32_t id, uint64_t fn, const uint64_t *args, size_t n) {
     const Binding *b = at(id);
     failed = 1;
-    if (!b || b->kind == 5) return 0;
+    if (!b || b->kind == 5 || (b->kind == 6 && !mmt_env)) return 0;
     if (b->kind == 4) {
         if (n != (size_t)arity[b->shape] + 1) return 0;
         fn = args[n - 1];

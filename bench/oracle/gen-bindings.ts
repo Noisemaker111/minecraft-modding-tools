@@ -11,9 +11,9 @@
  *   adapter/      one file that binds it into blood-client-runtime
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { extractBloodRuntimeSymbols } from "./blood-symbols.ts";
-import { bindingKey, emitPackage, needsEnv, type Binding } from "./bindings/codegen.ts";
+import { bindingKey, emitPackage, runtimeFiles, needsEnv, type Binding } from "./bindings/codegen.ts";
 import { verifyPackage, type Verification } from "./bindings/verify.ts";
 import { runGame } from "./hidden-game.ts";
 import { findJdk, mcInputs, minecraftMarkers, type McInputs } from "./mc-inputs.ts";
@@ -220,6 +220,9 @@ export async function main(argv: string[]): Promise<number> {
   let booting = true;
   let verifying = true;
   let loopSeconds = 45;
+  let emitRuntime: string | null = null;
+  let checkRuntime = false;
+  const every: Census["lwjgl"] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--version") versions.push(argv[++i]);
@@ -227,9 +230,11 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--out") out = resolve(argv[++i]);
     else if (a === "--no-boot") booting = false;
     else if (a === "--no-verify") verifying = false;
+    else if (a === "--emit-runtime") emitRuntime = resolve(argv[++i]);
+    else if (a === "--check") checkRuntime = true;
     else if (a === "--loop-seconds") loopSeconds = Number(argv[++i]);
     else {
-      console.error("usage: mmt gen-bindings [--version V]... [--pack DIR] [--out DIR] [--no-boot] [--no-verify] [--loop-seconds N]");
+      console.error("usage: mmt gen-bindings [--version V]... [--pack DIR] [--out DIR] [--no-boot] [--no-verify] [--loop-seconds N] [--emit-runtime DIR [--check]]");
       return 2;
     }
   }
@@ -249,6 +254,10 @@ export async function main(argv: string[]): Promise<number> {
     );
     if (run.exitCode !== 0) throw new Error(`census of ${version} failed`);
     const census = JSON.parse(readFileSync(censusPath, "utf8")) as Census;
+    if (emitRuntime) {
+      every.push(...census.lwjgl);
+      continue;
+    }
     const extra: string[] = [];
     if (mods.length) extra.push(`Pack: ${mods.length} jars from ${pack}; ${[...census.natives, ...census.lwjgl].filter((r) => r.byMods).length} boundary methods only mods reach (loader transforms are not applied).`);
 
@@ -286,6 +295,20 @@ export async function main(argv: string[]): Promise<number> {
     console.log(summary);
     for (const line of verification?.lines ?? []) console.log(line);
     console.log(`report: ${join(dir, "report.md")}`);
+  }
+  if (emitRuntime) {
+    for (const [name, content] of runtimeFiles(every)) {
+      const path = join(emitRuntime, name);
+      if (existsSync(path) && readFileSync(path, "utf8") === content) continue;
+      if (checkRuntime) {
+        console.error(`stale: ${path} (run mmt gen-bindings --emit-runtime without --check)`);
+        failed++;
+        continue;
+      }
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, content);
+      console.log(`wrote ${path}`);
+    }
   }
   return failed ? 1 : 0;
 }

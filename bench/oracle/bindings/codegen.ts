@@ -28,6 +28,11 @@ export function needsEnv(b: Binding): boolean {
   return /[L\[]/.test(b.desc) || b.owner.startsWith("org/lwjgl/system/jni/") || b.owner === "org/lwjgl/system/ThreadLocalUtil";
 }
 
+/** A `needsEnv` export whose only use for the env is to reach primitive arrays. */
+export function arraysOnly(b: Binding): boolean {
+  return needsEnv(b) && !b.desc.includes("L") && !b.owner.startsWith("org/lwjgl/system/jni/") && b.owner !== "org/lwjgl/system/ThreadLocalUtil";
+}
+
 /** Descriptor types as one letter each; arrays and objects are pointers (`P`). */
 export function parseDesc(desc: string): { params: string[]; ret: string } {
   const params: string[] = [];
@@ -60,7 +65,7 @@ export function thunk(shape: string): string {
   const { params, ret } = parseDesc(jni ? shape.slice(1) : shape);
   const types = [...(jni ? ["void *", "void *"] : []), ...params.map((p) => C[p])];
   const values = [
-    ...(jni ? ["0", "0"] : []),
+    ...(jni ? ["mmt_env", "0"] : []),
     ...params.map((p, i) =>
       p === "F" ? `mmt_float(a[${i}])` : p === "D" ? `mmt_double(a[${i}])` : p === "P" ? `(void *)(uintptr_t)a[${i}]` : `(${C[p]})a[${i}]`),
   ];
@@ -83,6 +88,7 @@ export function shapeOf(b: Binding): string {
 
 const KINDS = { gl: 1, jni: 2, fnptr: 3, dyncall: 4 } as const;
 const NEEDS_ENV = 5;
+const NEEDS_ARRAY_ENV = 6;
 
 function cString(s: string): string {
   return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -94,7 +100,7 @@ export function emitC(bindings: Binding[]): { source: string; shapes: number } {
   const index = new Map(shapes.map((s, i) => [s, i]));
   const arity = shapes.map((s) => parseDesc(s.startsWith("N") ? s.slice(1) : s).params.length);
   const rows = sorted.map((b) => {
-    const kind = needsEnv(b) ? NEEDS_ENV : KINDS[b.kind];
+    const kind = arraysOnly(b) ? NEEDS_ARRAY_ENV : needsEnv(b) ? NEEDS_ENV : KINDS[b.kind];
     return `  {${cString(bindingKey(b))}, ${cString(b.symbol)}, ${index.get(shapeOf(b))}, ${kind}, ${b.pointers}ULL},`;
   });
   const runtime = readFileSync(join(import.meta.dir, "lwjgl_runtime.c"), "utf8");
@@ -134,4 +140,23 @@ export function emitPackage(out: string, bindings: Binding[]): { shapes: number;
   writeFileSync(join(out, "..", "adapter", "generated_lwjgl.blood"), service + dispatch);
   files.push("../adapter/generated_lwjgl.blood");
   return { shapes, files };
+}
+
+/**
+ * The files blood-client-runtime checks in: the table of every ACC_NATIVE LWJGL method (the Java wrappers around a
+ * function pointer run as bytecode) and its service declaration. Returns path under the runtime to content.
+ */
+export function runtimeFiles(bindings: Binding[]): Map<string, string> {
+  const natives = new Map<string, Binding>();
+  for (const b of bindings) {
+    if (b.kind === "fnptr") continue;
+    const seen = natives.get(bindingKey(b));
+    if (seen && (seen.kind !== b.kind || seen.symbol !== b.symbol || seen.cdesc !== b.cdesc))
+      throw new Error(`${bindingKey(b)} binds differently between the requested versions`);
+    natives.set(bindingKey(b), b);
+  }
+  const service = readFileSync(join(import.meta.dir, "template", "lwjgl.blood"), "utf8")
+    .replace("`mmt gen-bindings`; the table is in c/mmt_lwjgl.c.", "`mmt gen-bindings --emit-runtime`; do not edit. The table is in c/mmt_lwjgl.c.")
+    .replace("namespace lwjgl\n", "namespace client_runtime\n");
+  return new Map([["c/mmt_lwjgl.c", emitC([...natives.values()]).source], ["lwjgl_native.blood", service]]);
 }
