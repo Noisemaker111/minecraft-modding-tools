@@ -18,8 +18,14 @@ function run(command: string[], capture = false) {
 }
 
 const mode = Bun.argv[2];
+const USAGE = "Usage: mmt dev oracle check [--offline | --blood]\n  --offline  checks that need no game files or network\n  --blood    Java-vs-Blood oracle checks";
+if (mode === "--help" || mode === "-h") {
+  console.log(USAGE);
+  process.exit(0);
+}
 if (Bun.argv.length > 3 || (mode && mode !== "--offline" && mode !== "--blood")) {
-  throw Error("Usage: mmt dev oracle check [--offline | --blood]");
+  console.error(USAGE);
+  process.exit(2);
 }
 const bun = process.execPath;
 run([bun, "test", "./bench/oracle"]);

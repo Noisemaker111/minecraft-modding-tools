@@ -361,6 +361,11 @@ public final class Mmt {
         if (args.length > 0 && args[0].equals("why")) {
             System.exit(Why.run(Arrays.copyOfRange(args, 1, args.length), System.in, System.out));
         }
+        // Bare mmt, --help and -h used to run or describe `fast`, the default command of a --root-only line.
+        if (args.length == 0 || args[0].equals("--help") || args[0].equals("-h")) {
+            System.out.println(help());
+            return;
+        }
         int exit = 2;
         Options options = null;
         Report report = null;
@@ -809,14 +814,11 @@ public final class Mmt {
                 nearest = known;
             }
         }
-        return (
-            "Unknown command " +
-            command +
-            "." +
-            (nearest != null && best <= 2 ? " Did you mean " + nearest + "?" : "") +
-            "\n" +
-            help()
+        String said = "Unknown command " + command + ".";
+        if (nearest != null && best <= 2) return (
+            said + " Did you mean " + nearest + "? Try: mmt " + nearest + " --root MOD_FOLDER (mmt help " + nearest + " explains it)."
         );
+        return said + "\n" + help();
     }
 
     private static final java.util.regex.Pattern NO_PROJECT = java.util.regex.Pattern.compile(
@@ -1198,32 +1200,22 @@ public final class Mmt {
             "--memory 6G sets the server's heap. A start is judged by its log: --timeout SECONDS (default 600) stops one whose log stops growing,\n" +
             "and a ceiling of 30 minutes plus 8 s per mod past 100 stops one that never finishes. How to add a loader, input, check or\n" +
             "repair: tools/packcheck/CONTRIBUTING.md.";
-            default -> "mmt <command> --root SOURCE [--project :module] [--json]\n" +
-            "  support                what works today        discover, doctor   what kind of build this is\n" +
-            "  setup                  evaluate the build      compile            compile + resource/metadata checks\n" +
-            "  fast, test             logic tests, no game    mixin-check        Mixin applies the mixins, no game\n" +
-            "  data-check             what the game loads for the mod (items, recipes, errors), no game\n" +
-            "  port                   move to another version explain            explain compiler errors\n" +
-            "  port-plan              every place the mod touches game code, and what a target version did to it\n" +
-            "  convert                move to another loader (Fabric <-> NeoForge), with undo\n" +
-            "  dependencies           target dependencies     ui-check, world-check, mp-check   real game checks\n" +
-            "  eval, reload           talk to the running game          game-status, game-stop\n" +
-            "  plugin-check           Paper/Bukkit plugin on a fake Paper server (MockBukkit), no real server\n" +
-            "  server-check           plugin on a real Paper server with a bot player and a scenario\n" +
-            "  start-check            mod jars on a release with no world or window: the loader, Mixin and the game's start-up code decide\n" +
-            "  pack-check             a modpack on its real Forge/NeoForge/Fabric/Quilt server: crashes, conflicts, worlds that will not reopen\n" +
-            "  preferences            show or change your game window and sound choices\n" +
-            "  perf, perf-report      where a mod's CPU, memory, I/O and frame/tick time go\n" +
-            "  perf-diff              compare two captures    perf-template      scenario files for perf --scenario\n" +
-            "  game-test              run the mod's own game tests hidden and muted, and read whether they passed\n" +
-            "  perf-toggle            pre-screen a candidate's switches in the running game, same JVM, before perf-optimize\n" +
-            "  perf-optimize          accept or reject a candidate change with equivalence gates and measured speedup\n" +
-            "  fingerprint            what a mod does in a seeded frozen world, recorded the same way for every mod\n" +
-            "  fingerprint-diff       compare two fingerprints, or decide the generic gate on recorded launches\n" +
-            "  why                    the first real error of a failed log, folder or GitHub run, and where it came from\n" +
-            "  package, self-test     build or test mmt itself (package --jar BUILT puts that mmt.jar in the ZIP unbuilt)\n" +
-            "Run mmt help COMMAND for one command (port, convert, fast, compile, mixin-check, data-check, explain, ui-check, eval, reload ...).\n" +
-            "--root is the mod's Gradle source checkout (the folder with gradlew); a multi-version build needs --project, e.g. --project :1.21.6.";
+            default -> "mmt: build, test and port a Minecraft mod. --root is the mod's Gradle checkout (the folder with gradlew).\n" +
+            "\n" +
+            "Everyday:\n" +
+            "  mmt compile --root ~/mods/my-mod               # compile + resource/metadata checks\n" +
+            "  mmt fast --root ~/mods/my-mod                  # logic tests, no game\n" +
+            "  mmt port --root ~/mods/my-mod --from 1.21.5 --to 1.21.6 --fix --json\n" +
+            "  mmt why build.log                              # the first real error of a log, folder or GitHub run\n" +
+            "  mmt dev test                                   # changing mmt itself (source checkout): checks what changed\n" +
+            "\n" +
+            "All commands (mmt help COMMAND explains one; --project :1.21.6 picks a module of a multi-version build):\n" +
+            "  build:    support discover doctor setup compile fast test mixin-check data-check explain\n" +
+            "  port:     port port-plan convert dependencies\n" +
+            "  game:     ui-check world-check mp-check eval reload game-status game-stop game-test preferences\n" +
+            "  packs:    plugin-check server-check start-check pack-check\n" +
+            "  speed:    perf perf-report perf-diff perf-template perf-toggle perf-optimize fingerprint fingerprint-diff\n" +
+            "  mmt:      why package self-test";
         };
     }
 

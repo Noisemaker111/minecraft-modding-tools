@@ -16,7 +16,8 @@ if (!name || ["--help", "-h", "help"].includes(name)) {
   process.exit(0);
 }
 if (!commands.includes(name)) {
-  console.error("Unknown Minecraft comparison", name);
+  const near = commands.find((c) => c.startsWith(name) || c.includes(name) || name.includes(c));
+  console.error(`Unknown Minecraft comparison ${name}.${near ? ` Did you mean mmt dev oracle ${near}?` : ""} Everyday: mmt dev oracle check --offline, mmt dev oracle blood-compat --all-known (mmt dev oracle --help lists all)`);
   process.exit(2);
 }
 const result = Bun.spawnSync([process.execPath, join(import.meta.dir, name + ".ts"), ...args], {

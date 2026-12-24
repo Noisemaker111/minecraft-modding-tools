@@ -88,7 +88,7 @@ public final class Bootstrap {
                             );
                         }
                         List<String> options = new ArrayList<>(
-                            List.of("--release", "17", "-encoding", "UTF-8", "-d", tmp.toString())
+                            List.of("--release", "17", "-encoding", "UTF-8", "-nowarn", "-Xlint:-preview", "-XDsuppressNotes", "-d", tmp.toString())
                         );
                         files.forEach(p -> options.add(p.toString()));
                         if (compiler.run(null, System.err, System.err, options.toArray(String[]::new)) != 0) {

@@ -210,6 +210,11 @@ public final class CommandTests {
             if (!listed && !Mmt.INTERNAL.contains(command)) unlisted.add(command);
         }
         check(unlisted.isEmpty(), "help lists every command mmt runs; missing: " + unlisted);
+        check(Mmt.help().lines().count() <= 25, "help fits one screen");
+        for (String line : Mmt.help().lines().filter(l -> l.startsWith("  mmt ")).toList()) {
+            String word = line.strip().split(" ")[1];
+            check(word.equals("dev") || Mmt.COMMANDS.contains(word), "help's example is a real command: " + line);
+        }
         FingerprintDiffTest.run();
         check(true, "fingerprint-diff compares packets and events as ordered sequences, tags as sets");
         String restartTimes = ServerCheck.text(
