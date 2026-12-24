@@ -53,7 +53,7 @@ What it does not show:
 
 It rewrites the game's and `--jar` classes to report each call's result, entry and caught exception, runs the same bytes on HotSpot and on Blood, and prints the first difference. When that is a call into a class that was not rewritten, it rewrites that class too and runs again (`--depth`, default 12); `--into` names classes or packages to include from the start. The runtime is built from the sibling checkout once per source change (`MC_CLIENT_BLOOD_RUNTIME` or `MC_HYPER_BLOOD_JVM` overrides it; its sources need the `java/lang/MmtTrace` hook). Exit 1 means a difference, 0 none, 2 an error; `.runs/diff-trace` keeps the traces and `divergence.txt`.
 
-The first run of a target takes tens of seconds while it rewrites and records HotSpot; a repeat takes a few seconds. It traces the main thread only, does not report field reads directly, and on the server runtime needs `--call` and has no JDK class library behind it.
+The client runtime gets the same JDK home as HotSpot (`probe --jdk`) and reads its `lib/modules`, so JDKs without `.jmod` files work. The first run of a target takes tens of seconds while it rewrites and records HotSpot; a repeat takes a few seconds. It traces the main thread only, does not report field reads directly, and on the server runtime needs `--call` and has no JDK class library behind it.
 
 ## Generating versioned bindings (Stock Java Reference)
 

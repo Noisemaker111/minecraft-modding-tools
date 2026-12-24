@@ -1180,7 +1180,6 @@ function runBloodClientProbe(
     "--client-dir",
     clientDir,
     ...(pack.path !== clientDir && existsSync(join(pack.path, "mods")) ? ["--pack", pack.path] : []),
-    ...(targets.jmodsDir ? ["--jmods", targets.jmodsDir] : []),
     "--max-steps",
     String(maxSteps),
   ];

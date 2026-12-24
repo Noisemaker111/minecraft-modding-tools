@@ -17,7 +17,7 @@ import { findBlood } from "./bindings/verify.ts";
 import { compare, describe, parseSites, type Comparison, type Site } from "./difftrace/compare.ts";
 import { runGame } from "./hidden-game.ts";
 import { cacheRoot, findJdk, mcInputs, type McInputs } from "./mc-inputs.ts";
-import { findJmods, workspace } from "./workspace.ts";
+import { workspace } from "./workspace.ts";
 
 const here = join(import.meta.dir, "difftrace");
 const SINK = "java/lang/MmtTrace";
@@ -262,9 +262,8 @@ async function runBlood(o: Options, inputs: McInputs, p: Prepared, binary: strin
     for (const lib of inputs.libraries) place(at(lib), join(clientDir, "libraries", relative(join(cacheRoot(), "client", "libraries"), lib)));
     extra.forEach((jar, i) => place(at(jar), join(clientDir, "mods", `${i}-${basename(jar)}`)));
     if (jdk) place(jdk, join(clientDir, "mods", "jdk-rewritten.jar"));
-    const jmods = existsSync(join(inputs.javaHome, "jmods")) ? join(inputs.javaHome, "jmods") : findJmods();
     argv = [binary, "probe", "--client-dir", clientDir, "--jar", at(inputs.clientJar), "--main-class", main,
-      ...(jmods ? ["--jmods", jmods] : []), "--max-steps", String(steps)];
+      "--jdk", inputs.javaHome, "--max-steps", String(steps)];
   } else {
     // blood-jvm loads one jar: everything on the classpath, earlier entries winning.
     const one = join(o.out, "merged", `${p.key}.jar`);
