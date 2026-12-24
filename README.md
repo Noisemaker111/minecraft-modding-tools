@@ -19,6 +19,18 @@ MMT is also the shared Minecraft knowledge base and Java comparison suite for [M
   <a href="https://github.com/Noisemaker111/minecraft-modding-tools/issues">Issues</a>
 </p>
 
+## This repository and its siblings
+
+This is **Minecraft Modding Tools**, [Noisemaker111/minecraft-modding-tools](https://github.com/Noisemaker111/minecraft-modding-tools). Some local checkouts still use the folder name `modding-accelerator`. A repository of that old name on GitHub leads to an archived private backup: do not use it.
+
+| Repository | What it is | Can you use it? |
+| --- | --- | --- |
+| **minecraft-modding-tools** (this one, `main`) | Desktop app and `mmt` command line for mod authors and pack owners | Yes: the downloads below |
+| [mc-client-hyper](https://github.com/Noisemaker111/mc-client-hyper) | Client that runs the real `client.jar` without a JVM | No: it does not reach a window |
+| [mc-hyper](https://github.com/Noisemaker111/mc-hyper) | Server without a JVM, private for now | No: headless tests only |
+
+Live status and gaps for this tool are tracked in **[SCOPE.md](SCOPE.md)**: what works for a user (passed in a real game), what only loads, and what is not built.
+
 ## Download
 
 - **Windows:** Download **[`mmt-desktop.exe`](https://github.com/Noisemaker111/minecraft-modding-tools/releases/latest/download/mmt-desktop.exe)** and double-click it. No ZIP to extract and no Java install needed (it downloads a verified Java runtime once if your PC doesn't have one).
