@@ -4,7 +4,7 @@
 
 Minecraft Modding Tools (MMT) helps authors port mods, switch loaders and test what actually happens in game. Pack maintainers can diagnose a broken installation, check a proposed repair and find what makes a pack slow.
 
-MMT also serves as the shared Minecraft knowledge base, mod-loader tooling hub, and Java-vs-Blood reference oracle for [MC Hyper & MC Client Hyper](#mmt-in-mc-hyper). A change in how Minecraft or a mod loader registers blocks, parses metadata, or transforms mixins affects porting, the Blood server (`mc-hyper`), and the Blood client (`mc-client-hyper`). Recording and verifying it once in MMT keeps all three aligned.
+MMT is also the shared Minecraft knowledge base and Java comparison suite for [MC Hyper](#mmt-in-mc-hyper), a server and client being written in Blood.
 
 <p align="center">
   <a href="https://github.com/Noisemaker111/minecraft-modding-tools/releases/latest/download/mmt-desktop.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download_for_Windows-.exe-5d9c3f?style=for-the-badge"></a>
@@ -85,19 +85,14 @@ Run `mmt help` for every command and `mmt help <command>` for options.
 
 ## MMT in MC Hyper
 
-MC Hyper (`mc-hyper`, pure-Blood server) and MC Client Hyper (`mc-client-hyper`, pure-Blood client) share ONE pure-Blood JVM / Mixin / AOT runtime core to run unmodified Java Edition packs across Vanilla, NeoForge, Forge, Fabric, Quilt, and Paper/Spigot with zero JVM. **MMT (`modding-accelerator`) is the single shared hub for Minecraft version/loader knowledge, mod-loader tooling, pack/plugin checks, and Java-vs-Blood reference oracles serving both projects** — sibling repos keep only tiny entrypoints pointing here instead of duplicating scanners or oracles.
+MC Hyper is a Minecraft server and client being written in [Blood](https://github.com/anomalyco/blood) to run real game and mod JARs without a JVM. **It is early work: neither side can run a modpack you could play yet.** The client's progress is public in [mc-client-hyper](https://github.com/Noisemaker111/mc-client-hyper).
 
-**What changed & what a pack needs?** MMT owns the versioned game data, loader rules (`knowledge/*.json`, `coverage/changes/`), pack discovery/repair (`pack-check`, `start-check`, `mixin-check`), and contract fingerprints (`crates/mmt-layer` for legacy reference consumers and `bench/oracle/evidence.ts` for Blood oracle receipts). Recording each game or loader rule once prevents drift between server and client.
+MMT is the one place both sides get their Minecraft knowledge from, so a game or loader rule is recorded once:
 
-**How does Blood compare to stock Java?** The [shared oracle suite](bench/oracle/README.md) runs real Java references and compares them directly against both Blood runtimes (`mc-hyper/blood-jvm` and `mc-client-hyper/blood-client-runtime`):
+- **What changed between versions, and what a pack needs:** the versioned game data and loader rules (`knowledge/*.json`, `coverage/changes/`) and the pack checks (`pack-check`, `start-check`, `mixin-check`).
+- **Does Blood behave like Java?** The [oracle suite](bench/oracle/README.md) runs the same inputs through real Java and through the Blood runtimes and compares the results.
 
-- **`mmt dev oracle blood-compat --all-known`** — Cross-pack compatibility oracle across Vanilla, NeoForge (ATM10), Forge, Fabric, Quilt, and Paper/Spigot. Reuses `knowledge/pack-loaders.json`, scans JARs/mixins/external boundaries, drives stock Java checks alongside `blood-jvm` and `blood-client-runtime`, and prints one ranked gap matrix plus disjoint parallelizable subsystem batches.
-- **`mmt dev oracle blood-replay <COMPILED_RUN>`** — Replays the exact same Java reference compiled-proof transcript (`calls.tsv` + `replay.json` + verified `.class` digests) against `blood-jvm` with negative controls so Blood server and client share one oracle without writing per-repo harnesses.
-- **`mmt dev oracle check --blood`** (and `--offline`) — Verifies MMT oracle unit tests, version contract hashes, Blood client native boundary checks, and cross-pack compatibility.
-
-Legacy Rust server (`mc-hyper/crates/`) and Horizon fork (`mc-client-hyper/crates/`) replay paths (`compiled-proof`, `dispatch-proof`, `oracle-diff`, `registry-proof`) remain preserved in `bench/oracle/` for reference comparisons. The porting support table above describes MMT's porting/pack tools; live Blood gameplay compatibility is tracked by `blood-compat` and each runtime's scoreboard.
-
-From a source checkout, run `./mmt dev oracle --help` (or `mmt.cmd dev oracle --help` on Windows). See [bench/oracle/README.md](bench/oracle/README.md) for Blood + Java oracle workflows and [bench/oracle/DEDUPLICATION_MAP.md](bench/oracle/DEDUPLICATION_MAP.md) for the cross-repo tooling consolidation map.
+From a source checkout, `./mmt dev oracle --help` (`mmt.cmd` on Windows) lists the checks. They need the MC Hyper checkouts beside this one, and the server repository is not public yet. The porting table above is about MMT's own porting and pack tools, not about what Blood can run.
 
 ## More
 
