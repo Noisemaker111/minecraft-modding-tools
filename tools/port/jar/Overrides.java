@@ -188,6 +188,9 @@ final class Overrides {
             if (!port.a.classes.containsKey(iface) || port.a.method(iface, name, sam) == null || Exposure.declaring(port.b, port.cls(iface), 'm', name, port.desc(sam)) != null) {
                 continue;
             }
+            if (port.links.splitOutSignature(iface, name, sam) != null) {
+                continue; // the call site takes the new interface type over the same method (LambdaSites.splitOut)
+            }
             String[] moved = port.route.method(iface, name, sam);
             GameDiff.Cls holder = Exposure.declaring(port.b, port.cls(iface), 'm', moved[1], moved[2]);
             String[] back = null;

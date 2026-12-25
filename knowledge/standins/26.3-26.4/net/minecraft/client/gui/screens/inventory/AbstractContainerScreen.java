@@ -16,6 +16,9 @@ import net.minecraft.world.inventory.Slot;
  * 26.3's slotClicked(slot, slotId, button, input) sent the click for slot.index, or slotId where slot is null. 26.4's
  * takes the slot's widget and does the same, so the screen's own override still sees it. A slot with no widget gets what
  * 26.3's base method did: the click for its index goes to the server.
+ *
+ * 26.3 kept the hovered slot in a field, set each frame to getHoveredSlot at the mouse. 26.4 has no field and asks its
+ * widgets for the mouse's place when it needs the slot; reading the old field does the same here.
  */
 public final class AbstractContainerScreen {
 
@@ -38,6 +41,11 @@ public final class AbstractContainerScreen {
     public static Slot getHoveredSlot(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen self, double x, double y) {
         SlotWidget widget = widget(self, null, x, y);
         return widget == null ? null : widget.slot();
+    }
+
+    public static Slot hoveredSlot(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen self) {
+        Minecraft minecraft = Minecraft.getInstance();
+        return getHoveredSlot(self, minecraft.mouseHandler.getScaledXPos(minecraft.getWindow()), minecraft.mouseHandler.getScaledYPos(minecraft.getWindow()));
     }
 
     public static void slotClicked(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen self, Slot slot, int slotId, int button, ContainerInput input) {

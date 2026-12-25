@@ -755,7 +755,10 @@ final class Sites extends MethodVisitor {
                 }
             }
         }
-        Object[] mapped = args;
+        Object[] mapped = lambdaSites().splitOut(name, desc, bsm, args);
+        if (mapped != args) {
+            touch();
+        }
         for (int i = 0; i < args.length; i++) {
             Object o = args[i];
             if (o instanceof Handle h) {

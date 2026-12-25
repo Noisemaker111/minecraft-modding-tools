@@ -1,10 +1,10 @@
 {
- "about": "mmt port --jar on the published 26.3 builds of ten popular mods (Modrinth, 2026-12-25) moved to 26.4.1, then mmt start-check: the real loader, mixins and start code, with no world or window. 'started' is not 'works in game'. unlinkedBefore is the first sweep, before the 26.3-26.4 stand-ins. A second pass re-pointed hooks at renamed parameters and began checking hooks in anonymous classes and constructors, which lists 7 breaks the first pass missed. A third pass followed overrides 26.4 dropped from a class to the change above it, re-declared @WrapOperation hooks whose call lost arguments, and added stand-ins for the registrations 26.4 moved into client registries. A fourth pass answered @Invoker accessors of removed methods with stand-ins (Mouse Tweaks' two inventory methods) and let a mixin follow a method whose body moved into a lambda. A fifth pass moved a @WrapMethod of a method that is gone to the one call its result now goes into (Jade's creative tooltips).",
+ "about": "mmt port --jar on the published 26.3 builds of ten popular mods (Modrinth, 2026-12-25) moved to 26.4.1, then mmt start-check: the real loader, mixins and start code, with no world or window. 'started' is not 'works in game'. unlinkedBefore is the first sweep, before the 26.3-26.4 stand-ins. A second pass re-pointed hooks at renamed parameters and began checking hooks in anonymous classes and constructors, which lists 7 breaks the first pass missed. A third pass followed overrides 26.4 dropped from a class to the change above it, re-declared @WrapOperation hooks whose call lost arguments, and added stand-ins for the registrations 26.4 moved into client registries. A fourth pass answered @Invoker accessors of removed methods with stand-ins (Mouse Tweaks' two inventory methods) and let a mixin follow a method whose body moved into a lambda. A fifth pass moved a @WrapMethod of a method that is gone to the one call its result now goes into (Jade's creative tooltips). A sixth pass handled classes 26.4 split (half of CycleButton moved into a new AbstractCycleButton: lambdas and builder calls follow it), handed GUI elements' pipelines over as the new type, and answered reads of the dropped hoveredSlot field.",
  "date": "2026-12-25",
  "to": "26.4.1",
  "unlinkedBefore": 299,
- "unlinked": 227,
- "fullyLinked": 8,
+ "unlinked": 209,
+ "fullyLinked": 10,
  "summary": {
   "fabric": {
    "server started": 5,
@@ -133,7 +133,7 @@
    "loader": "fabric",
    "builtOn": "26.3",
    "unlinkedBefore": 20,
-   "unlinked": 11,
+   "unlinked": 3,
    "server": "started",
    "client": "started"
   },
@@ -142,7 +142,7 @@
    "loader": "neoforge",
    "builtOn": "26.3",
    "unlinkedBefore": 23,
-   "unlinked": 14,
+   "unlinked": 6,
    "server": "started",
    "client": "started"
   },
@@ -169,7 +169,7 @@
    "loader": "fabric",
    "builtOn": "26.3",
    "unlinkedBefore": 3,
-   "unlinked": 1,
+   "unlinked": 0,
    "server": "client-only",
    "client": "started"
   },
@@ -178,7 +178,7 @@
    "loader": "neoforge",
    "builtOn": "26.3",
    "unlinkedBefore": 3,
-   "unlinked": 1,
+   "unlinked": 0,
    "server": "started",
    "client": "started"
   },

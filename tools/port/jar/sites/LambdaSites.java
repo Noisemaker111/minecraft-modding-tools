@@ -10,22 +10,23 @@ final class LambdaSites {
         this.sites = sites;
     }
 
-    /**
-     * A lambda made in a moved body that captures an old parameter worked out from a new one (b -> b.render(pose, ...)):
-     * its body, a method of the class, moves with that parameter as the new type as a helper does (Mod.twins), and once it
-     * has, the lambda captures the new parameter and is made from the moved body.
-     */
-    /** A lambda for an interface method whose parameters changed type, made for its moved body (JarPort.lambdas). */
-    boolean callback(String name, String desc, Handle bsm, Object[] args) {
-        if (!bsm.getOwner().equals("java/lang/invoke/LambdaMetafactory") || args.length < 3 || !(args[0] instanceof Type sam)
-            || !(args[1] instanceof Handle impl) || !sites.mod.classes.containsKey(impl.getOwner())) {
-            return false;
+    /** The interface a metafactory call makes, when the new release no longer declares its method with that signature; else null. */
+    String changed(String name, String desc, Handle bsm, Object[] args) {
+        if (!bsm.getOwner().equals("java/lang/invoke/LambdaMetafactory") || args.length < 3 || !(args[0] instanceof Type sam)) {
+            return null;
         }
         String iface = Type.getReturnType(desc).getInternalName();
-        if (!sites.port.a.classes.containsKey(iface) || sites.port.a.method(iface, name, sam.getDescriptor()) == null
-            || Exposure.declaring(sites.port.b, sites.port.cls(iface), 'm', name, sites.port.desc(sam.getDescriptor())) != null) {
+        return !sites.port.a.classes.containsKey(iface) || sites.port.a.method(iface, name, sam.getDescriptor()) == null
+            || Exposure.declaring(sites.port.b, sites.port.cls(iface), 'm', name, sites.port.desc(sam.getDescriptor())) != null ? null : iface;
+    }
+
+    /** A lambda for an interface method whose parameters changed type, made for its moved body (JarPort.lambdas). */
+    boolean callback(String name, String desc, Handle bsm, Object[] args) {
+        String iface = changed(name, desc, bsm, args);
+        if (iface == null || !(args[1] instanceof Handle impl) || !sites.mod.classes.containsKey(impl.getOwner())) {
             return false;
         }
+        Type sam = (Type) args[0];
         String[] now = sites.port.route.method(iface, name, sam.getDescriptor());
         Overrides.Reference ref = sites.mod.references.getOrDefault(sites.mod.self, List.of()).stream()
             .filter(r -> r.impl().equals(impl) && r.iface().equals(iface) && r.sam().equals(sam.getDescriptor())).findFirst().orElse(null);
@@ -53,6 +54,27 @@ final class LambdaSites {
         return true;
     }
 
+    /**
+     * The metafactory's arguments, its interface method given the types split out above the ones it took. The type the
+     * lambda is made for stays the old one, so the metafactory casts to it and the mod's method is called as before.
+     */
+    Object[] splitOut(String name, String desc, Handle bsm, Object[] args) {
+        String iface = changed(name, desc, bsm, args);
+        String now = iface == null ? null : sites.port.links.splitOutSignature(iface, name, ((Type) args[0]).getDescriptor());
+        if (now == null) {
+            return args;
+        }
+        Object[] made = args.clone();
+        made[0] = Type.getMethodType(sites.port.oldDesc(now));
+        sites.mod.change("lambda kept for an interface method that now takes a class split out above");
+        return made;
+    }
+
+    /**
+     * A lambda made in a moved body that captures an old parameter worked out from a new one (b -> b.render(pose, ...)):
+     * its body, a method of the class, moves with that parameter as the new type as a helper does (Mod.twins), and once it
+     * has, the lambda captures the new parameter and is made from the moved body.
+     */
     boolean capturing(String name, String desc, Handle bsm, Object[] args) {
         if (!bsm.getOwner().equals("java/lang/invoke/LambdaMetafactory") || args.length < 3 || !(args[1] instanceof Handle impl)
             || !impl.getOwner().equals(sites.mod.self) || impl.getTag() != Opcodes.H_INVOKESTATIC && impl.getTag() != Opcodes.H_INVOKESPECIAL

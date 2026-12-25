@@ -43,6 +43,9 @@ final class MovedCalls {
         if (old == null || old.special()) {
             return false;
         }
+        if (!old.isStatic() && pulledUp(declOwner, name, desc)) {
+            return true;
+        }
         String newDesc = sites.port.desc(desc);
         String[] to = forwardedTo(old, newDesc);
         if (to == null && old.isStatic()) {
@@ -56,6 +59,42 @@ final class MovedCalls {
         int op = old.isStatic() ? Opcodes.INVOKESTATIC : itf ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL;
         sites.emitMethodInsn(op, sites.port.inverse.getOrDefault(to[0], to[0]), to[1], sites.port.oldDesc(newDesc), itf);
         return true;
+    }
+
+    /**
+     * A method moved into a class the new release split out above its owner, whose result is now typed by that class too
+     * (26.4's withTooltip on a CycleButton builder gives back an AbstractCycleButton builder). The call is made with the
+     * new signature on the same owner and its result cast to what the mod's code holds it as.
+     */
+    boolean pulledUp(String declOwner, String name, String desc) {
+        String owner = sites.port.cls(declOwner), newDesc = sites.port.desc(desc);
+        Type wanted = Type.getReturnType(newDesc);
+        String args = newDesc.substring(0, newDesc.indexOf(')') + 1);
+        if (Exposure.declaring(sites.port.b, owner, 'm', name, newDesc) != null) {
+            return false;
+        }
+        for (GameDiff.Cls c = sites.port.b.classes.get(owner); c != null && c.sup != null; c = sites.port.b.classes.get(c.sup)) {
+            if (!sites.port.links.splitOut(Type.getObjectType(owner), Type.getObjectType(c.sup))) {
+                continue;
+            }
+            GameDiff.Cls up = sites.port.b.classes.get(c.sup);
+            for (Map.Entry<String, GameDiff.Meth> e : up.methods.entrySet()) {
+                if (!e.getKey().startsWith(name + args) || e.getValue().isStatic()) {
+                    continue;
+                }
+                String found = e.getKey().substring(name.length());
+                if (!sites.port.links.splitOut(wanted, Type.getReturnType(found)) || !sites.port.links.linksNew(sites.mod, sites.callers, owner, 'm', name, found)) {
+                    continue;
+                }
+                sites.emitMethodInsn(Opcodes.INVOKEVIRTUAL, sites.port.inverse.getOrDefault(owner, owner), name, sites.port.oldDesc(found), false);
+                if (!wanted.equals(Type.getReturnType(found))) {
+                    String cast = wanted.getInternalName();
+                    sites.emitTypeInsn(Opcodes.CHECKCAST, sites.port.inverse.getOrDefault(cast, cast));
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -617,6 +617,50 @@ final class Linking {
         return Exposure.assignable(port.b, value.getClassName(), wanted.getClassName());
     }
 
+    /**
+     * Whether now is had, or a superclass the new release split out above it (26.4 moved half of CycleButton into a new
+     * AbstractCycleButton). Code that named had then still fits: the value the game passes or gives back is the same
+     * object, and a cast to had holds for it.
+     */
+    boolean splitOut(Type had, Type now) {
+        if (had.equals(now)) {
+            return true;
+        }
+        if (had.getSort() != Type.OBJECT || now.getSort() != Type.OBJECT || !usable(had, now)) {
+            return false;
+        }
+        String name = now.getInternalName();
+        return port.b.classes.containsKey(name) && !port.a.classes.containsKey(port.inverse.getOrDefault(name, name));
+    }
+
+    /**
+     * The signature iface's method has now where it only takes types split out above the ones it took, so a lambda's
+     * method still fits it; else null.
+     */
+    String splitOutSignature(String iface, String name, String sam) {
+        GameDiff.Cls now = port.b.classes.get(port.cls(iface));
+        if (now == null) {
+            return null;
+        }
+        Type was = Type.getMethodType(port.desc(sam));
+        Type[] before = was.getArgumentTypes();
+        for (String key : now.methods.keySet()) {
+            if (!key.startsWith(name + "(") || key.substring(name.length()).equals(was.getDescriptor())) {
+                continue;
+            }
+            Type found = Type.getMethodType(key.substring(name.length()));
+            Type[] after = found.getArgumentTypes();
+            boolean fits = after.length == before.length && found.getReturnType().equals(was.getReturnType());
+            for (int i = 0; fits && i < before.length; i++) {
+                fits = splitOut(before[i], after[i]);
+            }
+            if (fits) {
+                return found.getDescriptor();
+            }
+        }
+        return null;
+    }
+
     /** Whether c is target or extends or implements it, through one release's classes and libraries. */
     static boolean isA(GameDiff.Snap s, String c, String target) {
         Deque<String> queue = new ArrayDeque<>(List.of(c));
