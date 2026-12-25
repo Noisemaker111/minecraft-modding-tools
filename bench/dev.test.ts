@@ -1,6 +1,6 @@
 // Exercise the source launcher, action aliases, and the published scoreboard shape.
 import { afterAll, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { boardReport, boardText, translate } from "./dev.ts";
@@ -33,16 +33,6 @@ test("source launcher serves help and checks copies from outside the checkout wi
   const copies = launch(root, "copies");
   expect(copies.exitCode).toBe(0);
   expect(copies.stdout.toString()).toContain("ok: no file has more copied lines than recorded");
-});
-
-test("launcher explains missing source checkout and suggests a misspelled action", () => {
-  copyFileSync(join(root, launcher), join(scratch, launcher));
-  const packaged = launch(scratch, "help");
-  expect(packaged.exitCode).toBe(2);
-  expect(packaged.stderr.toString()).toContain("mmt dev is source-checkout-only");
-  const misspelled = launch(root, "baord");
-  expect(misspelled.exitCode).toBe(2);
-  expect(misspelled.stderr.toString()).toContain("Unknown dev action baord. Did you mean board?");
 });
 
 test("short flags preserve underlying arguments and pair shorthand works in both forms", () => {

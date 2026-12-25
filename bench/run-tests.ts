@@ -46,7 +46,7 @@ const SEP = WINDOWS ? ";" : ":";
 const JAR = "build/distributions/mmt.jar";
 const ZIP = "build/distributions/mmt-portable.zip";
 const FIXTURE = "fixtures/prism-lab"; // Prism Lab, the demo mod the mod-project checks run on
-/** A JVM that lives seconds goes without HotSpot's optimizing compiler (Runtimes.QUICK; bench/test_quick_jvm.py). */
+/** A JVM that lives seconds goes without HotSpot's optimizing compiler (Runtimes.QUICK). */
 export const QUICK = "-XX:TieredStopAtLevel=1";
 const PORT = "tools/port";
 const PORT_WITH = ["tools/cli/Json.java", "tools/cli/Route.java", "tools/cli/Versions.java"];

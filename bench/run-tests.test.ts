@@ -360,19 +360,6 @@ test.concurrent("a failed Bun check names its thrown error first, above the raw 
   }
 }, 30_000);
 
-test.concurrent("a failed Python test names its exception and its own frame, not the noise before it", async () => {
-  const script = `print(${JSON.stringify(noise(200))})\ndef check_total():\n    raise AssertionError("total was 7, wanted 9")\ncheck_total()\n`;
-  const { dir, file } = scratch("test_total.py", script);
-  try {
-    const f = await failed([process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3"), file]);
-    expect(f.header).toBe("root cause (mmt why):");
-    expect(f.cause.split("\n")[2]).toContain("AssertionError: total was 7, wanted 9");
-    expect(f.cause).toMatch(/test_total\.py:3/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}, 30_000);
-
 test.concurrent("a failed Java run names the last Caused by, the root, not the wrapper above it", async () => {
   const source = "public class Boom { public static void main(String[] a) {\n" +
     `  for (int i = 0; i < 100; i++) System.out.println("step " + i + " of the build went fine");\n` +

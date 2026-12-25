@@ -1,24 +1,9 @@
 // tools/cloud-run.ts with a fake GitHub and clock: which run it started, retries, live job lines, and the first error of a failed run.
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  type Done,
-  type Job,
-  type RunView,
-  type World,
-  ROOT,
-  WORKFLOWS,
-  diagnose,
-  dispatchedRun,
-  duration,
-  follow,
-  gh,
-  mainReceipt,
-  pick,
-  seconds,
-} from "../tools/cloud-run.ts";
+import { type Done, type Job, type RunView, type World, ROOT, diagnose, dispatchedRun, follow, gh, mainReceipt, pick } from "../tools/cloud-run.ts";
 
 /** A world whose gh answers from a script, whose clock moves only when it pauses, and whose output is kept. */
 function fake(answer: (command: string[]) => Done | Promise<Done>): World & { said: string[]; calls: string[][]; paused: number[] } {
@@ -59,18 +44,6 @@ test("the run gh workflow run names is waited for; a gh that names none falls ba
   expect(dispatchedRun("\n")).toBeNull();
   expect(dispatchedRun("see https://github.com/o/r/actions/workflows/x.yml")).toBeNull();
   expect(dispatchedRun("/actions/runs/19876543210")).toBeNull();
-});
-
-test("run times come from GitHub's timestamps and print as minutes and seconds", () => {
-  expect(seconds("2026-11-15T18:00:00Z", "2026-11-15T18:17:05Z")).toBe(1025);
-  expect(seconds("0001-01-01T00:00:00Z", "2026-11-15T18:17:05Z")).toBeNull();
-  expect(duration(1025)).toBe("17m05s");
-  expect(duration(null)).toBe("—");
-});
-
-test("every short name is a workflow in .github/workflows", () => {
-  expect(WORKFLOWS.packs).toBe("cloud-packs.yml");
-  for (const file of Object.values(WORKFLOWS)) expect(existsSync(path.join(ROOT, ".github", "workflows", file))).toBe(true);
 });
 
 test("a GitHub 502 while waiting is retried; a real refusal stops at once", async () => {

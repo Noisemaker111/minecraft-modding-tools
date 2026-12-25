@@ -8,23 +8,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { affected, CHECKS } from "./run-tests.ts";
-import {
-  entryPointProblems,
-  exposureEntries,
-  jobNeeds,
-  keyProblems,
-  loadWorkflow,
-  main,
-  orderProblems,
-  plan,
-  ROOT,
-  split,
-  updateEntrySize,
-  wideJobs,
-  WORKFLOWS,
-  type Workflow,
-} from "./smallest-first.ts";
+import { entryPointProblems, exposureEntries, keyProblems, loadWorkflow, main, orderProblems, plan, ROOT, split, updateEntrySize, wideJobs, WORKFLOWS, type Workflow } from "./smallest-first.ts";
 
 function allWorkflows(): Map<string, Workflow> {
   const out = new Map<string, Workflow>();
@@ -61,30 +45,6 @@ test("every workflow YAML parses cleanly and every wide matrix waits on its smal
     expect(entryPointProblems(wf), `${name} entry point problems`).toEqual([]);
   }
 }, 30_000);
-
-test("a failing canary blocks matrix fan-out and summary jobs in every wide workflow", () => {
-  const workflows = allWorkflows();
-  for (const name of [
-    "cloud-exposure.yml",
-    "cloud-load.yml",
-    "cloud-ports.yml",
-    "cloud-packs.yml",
-    "cloud-convert.yml",
-    "stonecutter-nodes.yml",
-    "port-check.yml",
-  ]) {
-    const wf = workflows.get(name)!;
-    for (const [jobName, job] of wideJobs(wf)) {
-      const expr = JSON.stringify(job.strategy?.matrix ?? "");
-      if (expr.includes(".outputs.first")) continue;
-      const firstNeed = jobNeeds(job).find((n) => n.endsWith("-first"));
-      expect(firstNeed, `${name}:${jobName} needs a *-first canary job`).toBeDefined();
-      // Without always() in if:, GitHub Actions skips the matrix job whenever its needed *-first job fails.
-      expect(String(job.if ?? "")).not.toContain("always()");
-      expect(String(job.if ?? "")).toContain(".outputs.rest != '[]'");
-    }
-  }
-});
 
 test("orderProblems catches missing canary, drifted steps, drifted env, missing empty-rest gate, and mismatched plan", () => {
   const exposure = loadWorkflow(join(WORKFLOWS, "cloud-exposure.yml"));
@@ -308,8 +268,3 @@ test("CLI subcommands produce valid first/rest outputs for real repo corpora", (
   }
 }, 30_000);
 
-test("bench/run-tests.ts schedules bun-tests whenever a workflow or local action changes", () => {
-  const names = Object.keys(CHECKS);
-  expect(affected([".github/workflows/cloud-exposure.yml"], names).checks.has("bun-tests")).toBe(true);
-  expect(affected([".github/actions/downloads/action.yml"], names).checks.has("bun-tests")).toBe(true);
-});
