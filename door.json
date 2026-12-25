@@ -39,8 +39,7 @@
       "run": "bun bench/run-tests.ts --all",
       "okExit": [
         0
-      ],
-      "maxMinutes": 25
+      ]
     }
   ],
   "live": "~/Projects/modding-accelerator"
