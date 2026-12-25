@@ -167,6 +167,10 @@ final class MixinMembers {
             if (moved[2].equals(mapped) && Exposure.declaring(port.b, port.cls(t), 'm', moved[1], moved[2]) != null) {
                 mod.accessorTargets.put(key, moved[1]);
                 mod.change("mixin invoker renamed");
+            } else if (!port.standIn.reaches(t, name, m.desc).isEmpty()) {
+                // The mod's calls of the invoker become calls of the old method, which the stand-in answers (Sites).
+                mod.invokers.put(key, new String[] { t, name, m.desc });
+                mod.change("mixin invoker of a gone method answered by a stand-in");
             } else {
                 mod.unlinked.add("mixin invoker target gone: " + Exposure.dotted(t) + "." + name + m.desc + " (in " + Exposure.dotted(mixin) + ")");
             }

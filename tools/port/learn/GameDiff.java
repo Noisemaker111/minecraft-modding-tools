@@ -328,6 +328,7 @@ public final class GameDiff {
         }
 
         final Map<String, Meth> methods = new LinkedHashMap<>(); // name + desc
+        final Map<String, Meth> lambdas = new java.util.concurrent.ConcurrentHashMap<>(); // lambda bodies a mixin target moved into
         final Map<String, Fld> fields = new LinkedHashMap<>(); // name
         final List<Cls> children = new ArrayList<>();
         String id;
@@ -429,7 +430,11 @@ public final class GameDiff {
 
         Meth method(String owner, String name, String desc) {
             Cls c = classes.get(owner);
-            return c == null ? null : c.methods.get(name + desc);
+            if (c == null) {
+                return null;
+            }
+            Meth m = c.methods.get(name + desc);
+            return m != null ? m : c.lambdas.get(name + desc);
         }
 
         Fld field(String owner, String name) {

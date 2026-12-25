@@ -245,6 +245,12 @@ final class Sites extends MethodVisitor {
 
     @Override
     public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
+        String[] invoked = opcode == Opcodes.INVOKEINTERFACE && !mod.invokers.isEmpty() ? mod.invokers.get(owner + "." + name + desc) : null;
+        if (invoked != null) {
+            touch();
+            invoke(invoked);
+            return;
+        }
         fresh = false;
         callsSeen++;
         String hookCall = opcode == Opcodes.INVOKESPECIAL && !mod.superHook.isEmpty() && mod.superHook.containsKey(mod.self + "." + name + desc) && gameDeclared(owner, name, desc)
@@ -775,6 +781,26 @@ final class Sites extends MethodVisitor {
             return;
         }
         super.visitLdcInsn(value);
+    }
+
+    /**
+     * A call of an @Invoker whose method a stand-in answers (MixinMembers.accessor), written as the call of that method
+     * the old release had, {target, name, desc}: the receiver, under the arguments, is cast to the target.
+     */
+    private void invoke(String[] method) {
+        Type[] args = Type.getArgumentTypes(method[2]);
+        int[] slots = new int[args.length];
+        nextLocal();
+        for (int i = args.length - 1; i >= 0; i--) {
+            slots[i] = nextLocal;
+            nextLocal += args[i].getSize();
+            super.visitVarInsn(args[i].getOpcode(Opcodes.ISTORE), slots[i]);
+        }
+        visitTypeInsn(Opcodes.CHECKCAST, method[0]);
+        for (int i = 0; i < args.length; i++) {
+            super.visitVarInsn(args[i].getOpcode(Opcodes.ILOAD), slots[i]);
+        }
+        visitMethodInsn(Opcodes.INVOKEVIRTUAL, method[0], method[1], method[2], false);
     }
 
     @Override

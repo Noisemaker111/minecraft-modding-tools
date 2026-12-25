@@ -159,6 +159,7 @@ public final class JarPort {
         Map<String, String> retargets = new HashMap<>(); // class.handler+desc + " " + annotation string -> what is written instead
         Map<String, String[]> points = new HashMap<>(); // class.handler+desc + " " + an @At's value, target and ordinal -> those written instead
         Map<String, Map<String, String>> localNames = new HashMap<>(); // class.handler+desc -> a local's old name -> its new one
+        Map<String, String[]> invokers = new HashMap<>(); // accessor.method+desc of an @Invoker a stand-in answers -> {target, name, desc} (old names)
         Map<String, String> movedMixins = new HashMap<>(); // mixin class -> the game class it now targets (StoodInMixins), new names
         Map<String, MixinRetargets.Adapter> adapters = new HashMap<>(); // class.handler+desc -> the handler re-declared for its target's new parameters
         Set<String> staticized = new HashSet<>(); // class.handler+desc of handlers made static, as their targets now are
@@ -2953,6 +2954,7 @@ public final class JarPort {
         mod.retargets.putAll(firstMod.retargets);
         mod.points.putAll(firstMod.points);
         mod.localNames.putAll(firstMod.localNames);
+        mod.invokers.putAll(firstMod.invokers);
         mod.movedMixins.putAll(firstMod.movedMixins);
         mod.adapters.putAll(firstMod.adapters);
         mod.staticized.addAll(firstMod.staticized);
@@ -4189,6 +4191,12 @@ public final class JarPort {
                     types(mod, desc, where);
                 }
                 String key = self[0] + "." + name + desc;
+                if (mod.invokers.containsKey(key)) {
+                    if (touched != null) {
+                        touched[0] = true;
+                    }
+                    return null; // nothing to invoke: its callers call the stand-in
+                }
                 String[] renamed = mod.renamedDecl.isEmpty() ? null : mod.renamedDecl.get(key);
                 String newName = name, newDesc = desc;
                 if (renamed != null) {

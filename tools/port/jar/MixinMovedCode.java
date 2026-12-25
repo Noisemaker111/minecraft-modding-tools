@@ -53,7 +53,9 @@ final class MixinMovedCode {
      * Where the code of a method the update dropped from its class (old names) went: the one method of the new class whose
      * instructions are mostly the old method's (alike) and were not before, as when an update renames a method and changes
      * its parameters at once. Where several read alike, the one that shares four in five of its instructions while no
-     * other does. Null when none, or no clear one, reads alike, or the old body is too short to tell one apart.
+     * other does. Null when none, or no clear one, reads alike, or the old body is too short to tell one apart. A lambda's
+     * body counts, as mixins name those too (26.4 moved getTooltipFromContainerItem into the creative screen's constructor's
+     * lambda$new$4); the snapshot leaves compiler-made methods out, so the one found is added to the class's lambdas.
      */
     GameDiff.Meth codeMoved(String owner, String name, String desc) {
         return movedCode.computeIfAbsent(owner + "." + name + desc, k -> {
@@ -67,7 +69,11 @@ final class MixinMovedCode {
             }
             GameDiff.Meth found = null;
             double best = 0, next = 0;
-            for (GameDiff.Meth m : now.methods.values()) {
+            for (var e : after.entrySet()) {
+                GameDiff.Meth m = now.methods.containsKey(e.getKey()) ? now.methods.get(e.getKey()) : lambda(newCode, now, e.getKey());
+                if (m == null) {
+                    continue;
+                }
                 // A method the class kept counts when it took the dropped one's code in (1.21.2 put _blitToScreen's code
                 // into the kept blitToScreen and the new blitAndBlendToScreen): then two read alike and neither is followed.
                 String body = after.get(m.name + m.desc), had = before.get(m.name + m.desc);
@@ -85,8 +91,30 @@ final class MixinMovedCode {
             }
             // Several read alike: only a clear winner took the code (1.21.2's setShaderTexture(int, ResourceLocation) is
             // _setShaderTexture's body plus one call; setShaderTexture(int, int) shares half of it).
-            return next > 0 && (best < 0.8 || next >= 0.8) ? Optional.empty() : Optional.ofNullable(found);
+            if (next > 0 && (best < 0.8 || next >= 0.8) || found == null) {
+                return Optional.empty();
+            }
+            if (!now.methods.containsKey(found.name + found.desc)) {
+                now.lambdas.put(found.name + found.desc, found);
+            }
+            return Optional.of(found);
         }).orElse(null);
+    }
+
+    /** The lambda body of the class that signature (name + desc) names, or null when it names none. */
+    GameDiff.Meth lambda(GameCode code, GameDiff.Cls c, String signature) {
+        GameDiff.RawCls raw = signature.startsWith("lambda$") ? code.declared(code.toJar.getOrDefault(c.name, c.name)) : null;
+        if (raw == null) {
+            return null;
+        }
+        for (GameDiff.RawMeth m : raw.methods.values()) {
+            String name = code.names == null ? m.name : code.names.method(raw.name, m.name, m.desc);
+            String desc = code.names == null ? m.desc : code.names.desc(m.desc);
+            if (signature.equals(name + desc)) {
+                return new GameDiff.Meth(c, name, desc, m.flags);
+            }
+        }
+        return null;
     }
 
     /**
