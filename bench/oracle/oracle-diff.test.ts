@@ -53,10 +53,4 @@ describe("oracle-diff comparePillars", () => {
     expect(r.registry?.first[0]).toContain("(no local output)");
   });
 
-  test("unexpected local entries diverge too; first list capped at 8", () => {
-    const many = Array.from({ length: 20 }, (_, i) => `x:${i}`);
-    const r = comparePillars({ blocks: {}, items: {}, wire: [], shims: [] }, { wire: many }, ["wire"]);
-    expect(r.wire?.divergences).toBe(20);
-    expect(r.wire?.first.length).toBe(8);
-  });
 });

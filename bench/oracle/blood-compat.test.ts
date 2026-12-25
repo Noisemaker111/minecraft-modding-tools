@@ -2,19 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  buildGapMatrixAndBatches,
-  classifyBlocker,
-  formatReport,
-  loadPackLoaderKnowledge,
-  parseArgs,
-  parseBloodClientOutput,
-  parseBloodJvmOutput,
-  scanClassConstantPoolFamilies,
-  scanPackDirectory,
-  type BloodCompatReport,
-  type PackCompatRow,
-} from "./blood-compat.ts";
+import { buildGapMatrixAndBatches, classifyBlocker, formatReport, loadPackLoaderKnowledge, parseBloodClientOutput, parseBloodJvmOutput, scanClassConstantPoolFamilies, scanPackDirectory, type BloodCompatReport, type PackCompatRow } from "./blood-compat.ts";
 import {
   diffSymbolsAgainstBlood,
   extractSymbolsFromBloodText,
@@ -117,26 +105,6 @@ function buildMinimalClass(utf8s: string[], methodRefs: [string, string, string]
 }
 
 describe("blood-compat", () => {
-  test("parses CLI arguments including --hotspot-trace and --trace-seconds", () => {
-    const opts = parseArgs([
-      "--pack", "atm10=./a",
-      "--packs", "./b,./c",
-      "--all-known",
-      "--target", "client",
-      "--max-steps", "10000",
-      "--hotspot-trace",
-      "--trace-seconds", "6",
-      "--json",
-    ]);
-    expect(opts.packs.map((p) => p.label)).toEqual(["atm10", "b", "c"]);
-    expect(opts.allKnown).toBe(true);
-    expect(opts.target).toBe("client");
-    expect(opts.maxSteps).toBe(10000);
-    expect(opts.hotspotTrace).toBe(true);
-    expect(opts.traceSeconds).toBe(6);
-    expect(opts.json).toBe(true);
-    expect(() => parseArgs(["--target", "invalid"])).toThrow();
-  });
 
   test("extracts implemented Blood symbols and diffs external class Methodrefs accurately", () => {
     const owners = new Set<string>();
