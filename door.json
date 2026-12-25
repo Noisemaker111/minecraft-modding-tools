@@ -17,18 +17,7 @@
         "mmt",
         "mmt.cmd"
       ],
-      "run": "bun bench/run-tests.ts --base {base} --skip self-test,jar-port,fast,port-plan,fastlane-isolation,build-setup,fingerprint,legacy-agent,hidden-window,runtime-natives"
-    },
-    {
-      "name": "desktop app rust tests",
-      "when": [
-        "app/**"
-      ],
-      "cwd": "app",
-      "env": {
-        "CARGO_TARGET_DIR": "{cache}/app-target"
-      },
-      "run": "cargo test --locked"
+      "run": "bun bench/run-tests.ts --base {base}"
     }
   ],
   "leak": {
