@@ -58,6 +58,8 @@ client: the title screen, a world, the inventory and every creative tab), since 
 failed start drops the mod its log names and starts again. It reports each mod's server and client verdicts side by
 side, and any mod that loaded on the server and failed in the client.
 
+start-check --type TEXT starts only the mods the last jars run found TEXT unlinked or uncalled in: one fix's mods.
+
 start-check is the answer with no game: the same ported jars, in the same pack load would start, go through mmt
 start-check (the loader's own launch in one cold JVM a side, ended where the game would open its world or window), and
 each mod ends failed (with the loader's, Mixin's or the game's own reason), a clash (its mixins apply without the other
@@ -178,6 +180,8 @@ def main():
         if name == "start-check":
             j.add_argument("--against", type=Path, help="a game proof of the same update (a load receipt): print how the verdicts agree")
             j.add_argument("--every", action="store_true", help="start the mods with references left unlinked too, not only those that link")
+            j.add_argument("--type", dest="kind", help="start only the mods whose last jars run left something unlinked or uncalled that holds this text "
+                           "(one fix's mods, in place of all of them); implies --every")
     cp = sub.add_parser("check-plan", help="what a pull request's port check runs, as JSON {jobs, why} (port-check.yml's matrix)")
     cp.add_argument("--changed", type=Path, required=True, help="a file listing the files the pull request changed, one a line")
     cp.add_argument("--body", type=Path, help="a file with the pull request's description")
@@ -250,7 +254,8 @@ def main():
     elif a.command == "load":
         gameload.load(a.loader, a.frm, a.to, a.save, [m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, a.out)
     elif a.command == "start-check":
-        summary = gameload.load(a.loader, a.frm, a.to, False, [m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, a.out, game=False, every=a.every)
+        summary = gameload.load(a.loader, a.frm, a.to, False, [m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, a.out, game=False,
+                                every=a.every or bool(a.kind), kind=a.kind)
         if a.against:
             print("\n".join(startcheck.agreement_lines(startcheck.agreement_of(json.loads(a.against.read_text(encoding="utf-8")), summary))))
     elif a.command == "load-plan":

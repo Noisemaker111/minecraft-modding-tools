@@ -449,7 +449,7 @@ def proof_report(work, mods):
     return whole
 
 
-def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck.run, every=False):
+def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck.run, every=False, kind=None):
     """The mods the jar scoreboard says link, ported as jars and started on a real server of the new release with the library
     mods they need (choose), then in a real client of it (client_starts), with both verdicts side by side. mods: only these
     (Modrinth slugs), with the libraries they need.
@@ -462,7 +462,8 @@ def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck
     with no world and no window what the loader, Mixin and the game's own start-up code decide. A jar it fails is not
     started and carries its reason; the starts hold only what it passed. game False ends there: the answer of start-check
     alone, each mod failed, passed (the checks that ran, never "loaded") or left out, and no game is started. every: the
-    mods with references left unlinked are started too, so the census says which of them a player could not even start."""
+    mods with references left unlinked are started too, so the census says which of them a player could not even start.
+    kind: only the mods whose row holds this text in something unlinked or uncalled."""
     STARTS.clear()
     FAILED_LOGS.clear()
     ISOLATED.clear()
@@ -471,7 +472,13 @@ def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck
     report = proof_report(work, mods)
     if not report.is_file():
         board.jars(loader, frm, [to])
-    linked = [m["mod"] for m in json.loads(report.read_text(encoding="utf-8"))["mods"] if "error" not in m and (every or not m["unlinked"])]
+    rows = json.loads(report.read_text(encoding="utf-8"))["mods"]
+    if kind:
+        mods = sorted({m["mod"].split("--", 1)[0] for m in rows if any(kind in str(x) for x in (m.get("unlinked") or []) + (m.get("silent") or []))})
+        if not mods:
+            raise SystemExit(f"--type {kind}: the last jars run left nothing unlinked or uncalled that holds it")
+        print(f"--type {kind}: {len(mods)} mods: {', '.join(mods)}")
+    linked = [m["mod"] for m in rows if "error" not in m and (every or not m["unlinked"])]
     skipped = {}
     if mods:
         linked, skipped = only_mods(linked, json.loads((settings.PINS / f"{loader}-{frm}.json").read_text(encoding="utf-8"))["mods"], mods)

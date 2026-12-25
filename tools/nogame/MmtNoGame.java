@@ -86,6 +86,8 @@ public final class MmtNoGame implements ClassFileTransformer, Runnable {
     static String side = "server";
     /** Asked for with "SIDE,mixins": the check ends once the mixins are read, for a start that is only asked whether they apply. */
     static boolean mixinsOnly;
+    /** Asked for with "SIDE,mixins,survey": Mixin goes on past what it refuses, so one start names every jar it would. */
+    static boolean survey;
     static final String MIXINS_STOP = "the mixins were read";
     /** The loader that defined the game's entry class: the one the mixin targets are loaded through. */
     static volatile ClassLoader game;
@@ -95,6 +97,7 @@ public final class MmtNoGame implements ClassFileTransformer, Runnable {
         List<String> asked = Arrays.asList(String.valueOf(arguments).split(","));
         side = asked.contains("client") ? "client" : "server";
         mixinsOnly = asked.contains("mixins");
+        survey = asked.contains("survey");
         MmtNoGame agent = new MmtNoGame();
         if (side.equals("client")) {
             System.getProperties().put(KEY, agent);
@@ -205,6 +208,7 @@ public final class MmtNoGame implements ClassFileTransformer, Runnable {
         int refused;
         // Mixin's error handler is a class of Mixin's own loader: a system property is all this agent shares with it.
         System.setProperty("mmt.mixincheck.asTheGame", "true");
+        if (survey) System.setProperty("mmt.mixincheck.survey", "true");
         try {
             refused = MmtMixinCheck.check(game, side.toUpperCase(Locale.ROOT), START, entry);
         } catch (ClassNotFoundException noMixin) {

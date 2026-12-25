@@ -535,7 +535,8 @@ final class PackChecks {
             if (reports.isEmpty() && !FAILED_AFTER_START.matcher(after).find()) return List.of();
             log = after;
         }
-        String all = plain(log + "\n" + String.join("\n", reports));
+        // A crash report's own detail that could not be read ("~~ERROR~~ NoSuchMethodError: ...") is no part of the failure.
+        String all = REPORT_DETAIL_ERROR.matcher(plain(log + "\n" + String.join("\n", reports))).replaceAll("");
         String failing = String.join("\n", failureLines(all));
         Map<String, Object> runtime = runtime(failing, scan);
         if (Boolean.TRUE.equals(runtime == null ? null : runtime.get("runtime"))) return List.of(runtime);
@@ -547,6 +548,9 @@ final class PackChecks {
             Matcher m = named.matcher(all);
             while (m.find()) blameNamed(found, scan, m, "the loader names it: " + line(all, m.start()));
         }
+        // Java's module layer refuses two jars that ship one package, and names both modules.
+        Matcher split = SPLIT_PACKAGE.matcher(all);
+        while (split.find()) for (int i = 1; i <= 2; i++) blame(found, scan, split.group(i), null, "the loader names it: " + line(all, split.start()));
         String missing = missingClientClass(failing, clientClass);
         if (missing != null) {
             // Only the mod the failure shows reaching the class: named by the loader in the failure, else its code in the stack.
@@ -612,8 +616,19 @@ final class PackChecks {
                 inCause = false;
             }
         }
+        // With nothing else, a mod whose lambda the failure's own message names ("Unsupported predicate: a.b.C$$Lambda/...").
+        if (found.isEmpty()) for (Matcher lambda = LAMBDA_NAMED.matcher(failing); lambda.find();) {
+            String jar = owner(scan, lambda.group(1));
+            if (jar != null) blame(found, scan, null, jar, "the failure names its lambda: " + line(failing, lambda.start()));
+        }
         return new ArrayList<>(found.values());
     }
+
+    static final Pattern LAMBDA_NAMED = Pattern.compile("((?:[a-z_]\\w*\\.){2,}[A-Z][\\w$]*?)\\$\\$Lambda");
+
+    static final Pattern REPORT_DETAIL_ERROR = Pattern.compile("(?m)^.*~~ERROR~~.*$");
+
+    static final Pattern SPLIT_PACKAGE = Pattern.compile("ResolutionException: Modules? ([\\w$]+) (?:and |contains package [\\w.$]+, module )([\\w$]+) exports? package");
 
     /** Log4j's wrapper round lines a program printed to stderr, kept by Forge: "[time] [thread/INFO] [STDERR/]: [Class:method:line]: ". */
     static final Pattern STDERR = Pattern.compile("\\[\\d{2}:\\d{2}:\\d{2}\\] \\[[^\\]]*\\] \\[STDERR/?\\]: (?:\\[[^\\]]*:\\d+\\]: )?");
@@ -659,7 +674,8 @@ final class PackChecks {
 
     static final Pattern MISSING_MEMBER = Pattern.compile(
         "(NoSuchMethodError|NoSuchFieldError|IllegalAccessError|AbstractMethodError|NoClassDefFoundError|ClassNotFoundException):? '?" +
-        "(?:[\\w$.\\[\\]]+ )?((?:sun|jdk\\.internal|com\\.sun|java|javax)\\.[\\w$.]+(?:<init>|<clinit>)?(?:\\([^)]*\\)\\S*)?)"
+        // Never the return type before another owner's member ('java.lang.String oshi.util.FileUtil.getFileName(...)').
+        "(?:[\\w$.\\[\\]]+ )?((?:sun|jdk\\.internal|com\\.sun|java|javax)\\.[\\w$.]+(?:<init>|<clinit>)?(?:\\([^)]*\\)\\S*)?)(?![\\w$.]| [\\w$])"
     );
 
     /**

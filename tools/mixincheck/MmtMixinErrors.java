@@ -28,7 +28,7 @@ public final class MmtMixinErrors implements IMixinErrorHandler {
      * Going on left later classes in a state no game reaches: a mixin that applies alone failed after two others had.
      */
     static ErrorAction answer(ErrorAction action) {
-        return Boolean.getBoolean("mmt.mixincheck.asTheGame") ? action : ErrorAction.WARN;
+        return Boolean.getBoolean("mmt.mixincheck.asTheGame") && !Boolean.getBoolean("mmt.mixincheck.survey") ? action : ErrorAction.WARN;
     }
     static synchronized void report(String phase, String target, IMixinConfig config, Throwable th, IMixinInfo mixin, ErrorAction action) {
         StringBuilder line = new StringBuilder("{\"event\":\"error\"");

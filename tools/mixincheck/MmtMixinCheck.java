@@ -230,7 +230,7 @@ public final class MmtMixinCheck {
             );
             // Answering as the game (start-check), the first class that fails is where the game stops: what Mixin does
             // to the classes after it is no part of any start.
-            if (unloadable > 0 && asTheGame) break;
+            if (unloadable > 0 && asTheGame && !Boolean.getBoolean("mmt.mixincheck.survey")) break;
         }
         // Every mixin of the mod's configs, and whether Mixin finished applying it: Mixin records that
         // on the mixin's own ClassInfo once it has merged it into a target.

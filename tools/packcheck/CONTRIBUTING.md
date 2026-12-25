@@ -20,6 +20,11 @@ first start writes into a new folder, made once per installed loader and linked 
 turns off a window the loader opens itself) and `refusedInLog` (what its resolver logs when it refuses jars and its
 client still goes on to the window to show them). Its tests: `StartCheckTest` and `bench/test_start_check.py`.
 
+A game stops at the first mixin Mixin refuses, so a pack of 8 jars or more whose start stops on one gets one survey
+start in which Mixin goes on past it and names the rest together; jars refused on a class they share are started again.
+The starts that do not depend on each other (those again, and each refused jar alone) run side by side on half the
+cores. `bench/exposure.py start-check --type TEXT` starts only the mods one fix touches.
+
 Start-check is the proof for a mod, ported or not; a game start is not part of anyone's loop (Jon, 2026-11-25: "Anyone
 creating any modding content … shouldn't need to launch the game to test anything. We need our suite to be what we
 need."). Its target is under 10 s, reached by making the work smaller, never by a cache, a daemon or a game kept

@@ -273,7 +273,12 @@ final class Sites extends MethodVisitor {
             ? mod.invokers.get(owner + "." + name + desc) : null;
         if (invoked != null) {
             touch();
-            if (opcode == Opcodes.INVOKESTATIC) {
+            if (!invoked[2].startsWith("(")) {
+                if (opcode == Opcodes.INVOKEINTERFACE) {
+                    visitTypeInsn(Opcodes.CHECKCAST, invoked[0]);
+                }
+                visitFieldInsn(opcode == Opcodes.INVOKESTATIC ? Opcodes.GETSTATIC : Opcodes.GETFIELD, invoked[0], invoked[1], invoked[2]);
+            } else if (opcode == Opcodes.INVOKESTATIC) {
                 visitMethodInsn(opcode, invoked[0], invoked[1], invoked[2], false);
             } else {
                 invoke(invoked);

@@ -160,7 +160,7 @@ public final class JarPort {
         Map<String, String> retargets = new HashMap<>(); // class.handler+desc + " " + annotation string -> what is written instead
         Map<String, String[]> points = new HashMap<>(); // class.handler+desc + " " + an @At's value, target and ordinal -> those written instead
         Map<String, Map<String, String>> localNames = new HashMap<>(); // class.handler+desc -> a local's old name -> its new one
-        Map<String, String[]> invokers = new HashMap<>(); // accessor.method+desc of an @Invoker a stand-in answers -> {target, name, desc} (old names)
+        Map<String, String[]> invokers = new HashMap<>(); // accessor.method+desc of an @Invoker or @Accessor a stand-in answers -> {target, name, desc} (old names)
         Map<String, String> movedMixins = new HashMap<>(); // mixin class -> the game class it now targets (StoodInMixins), new names
         Map<String, MixinRetargets.Adapter> adapters = new HashMap<>(); // class.handler+desc -> the handler re-declared for its target's new parameters
         Set<String> staticized = new HashSet<>(); // class.handler+desc of handlers made static, as their targets now are
@@ -251,6 +251,8 @@ public final class JarPort {
                 this.raised = base.raised;
                 this.shadowTargets = base.shadowTargets;
                 this.accessorTargets = base.accessorTargets;
+                this.invokers = base.invokers;
+                this.localNames = base.localNames;
                 this.widened = new LayeredSet<>(base.widened);
                 this.refused = base.refused;
                 this.retargets = base.retargets;
@@ -3682,6 +3684,8 @@ public final class JarPort {
         view.raised.forEach((k, v) -> target.raised.computeIfAbsent(k, x -> new TreeMap<>()).putAll(v));
         target.shadowTargets.putAll(view.shadowTargets);
         target.accessorTargets.putAll(view.accessorTargets);
+        target.invokers.putAll(view.invokers);
+        view.localNames.forEach((k, v) -> target.localNames.computeIfAbsent(k, x -> new HashMap<>()).putAll(v));
         target.retargets.putAll(view.retargets);
         target.points.putAll(view.points);
         target.movedMixins.putAll(view.movedMixins);

@@ -145,7 +145,12 @@ final class MixinMembers {
                     }
                     String[] moved = port.route.field(decl.name, n);
                     GameDiff.Cls now = Exposure.declaring(port.b, port.cls(t), 'f', moved[1], null);
-                    if (now == null || fieldDesc != null && !now.fields.get(moved[1]).desc.equals(port.desc(fieldDesc))) {
+                    String was = decl.fields.get(n).desc;
+                    if (args.length == 0 && !port.standIn.reaches(t, n, "()" + was).isEmpty()) {
+                        // The mod's calls of the getter become reads of the old field, which the stand-in answers (Sites).
+                        mod.invokers.put(key, new String[] { t, n, was });
+                        mod.change("mixin accessor of a gone field answered by a stand-in");
+                    } else if (now == null || fieldDesc != null && !now.fields.get(moved[1]).desc.equals(port.desc(fieldDesc))) {
                         mod.unlinked.add("mixin accessor target gone: " + Exposure.dotted(t) + "." + n + " (in " + Exposure.dotted(mixin) + ")");
                     } else if (!moved[1].equals(n)) {
                         mod.accessorTargets.put(key, moved[1]);

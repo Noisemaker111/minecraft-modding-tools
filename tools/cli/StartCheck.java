@@ -445,7 +445,7 @@ final class StartCheck {
      */
     static Launch rounds(PackCheck owner, PackCheck.Pack pack, Side side, Path first, Path install, Starter starter, Holding holding, Unnamed unnamed) throws Exception {
         Launch last = null;
-        boolean emptied = false;
+        boolean emptied = false, surveyed = false;
         // Every round that does not end the side takes at least one jar out, so the rounds end.
         for (int round = 1;; round++) {
             List<PackCheck.Mod> mods = holding.mods();
@@ -462,10 +462,82 @@ final class StartCheck {
             Json.object(side.runs.get(side.runs.size() - 1)).put("failed", new ArrayList<>(blamed.keySet()));
             if (blamed.isEmpty() && !unnamed.goOn(last, mods)) break;
             side.failed.putAll(blamed);
+            // The game stops at the first mixin Mixin refuses: once that is what stops it, one start that goes on past each
+            // names the rest together, where a round each would take a start per jar.
+            if (!surveyed && !side.byMixin.isEmpty() && holding.mods().size() >= SURVEY_FROM) {
+                surveyed = true;
+                survey(owner, pack, side, first, install, starter, holding);
+            }
         }
         last = again(owner, pack, side, first, install, starter, holding, last);
         alone(owner, pack, side, first, install, starter);
         return last;
+    }
+
+    /** With fewer jars than this a round each costs no more than a survey. */
+    static final int SURVEY_FROM = 8;
+
+    /**
+     * One start in which Mixin goes on past what it refuses, asked only about the mixins: the jars it names are failed.
+     * A class one refused mixin left half made can trip another jar's, so jars refused on a class they share are unsure,
+     * and started again like any jar only near a failure.
+     */
+    static void survey(PackCheck owner, PackCheck.Pack pack, Side side, Path first, Path install, Starter starter, Holding holding) throws Exception {
+        List<PackCheck.Mod> mods = holding.mods();
+        String name = side.name + "-survey";
+        Path instance = instance(owner, pack, mods, name, side.name, first, install);
+        Launch launch = launch(owner, starter.command(instance, side.name + ",mixins,survey"), instance, name);
+        tidy(instance);
+        Set<String> present = new LinkedHashSet<>();
+        for (PackCheck.Mod mod : mods) present.add(mod.file());
+        Map<String, String> refused = refusedByMixin(owner, launch, present);
+        side.runs.add(Json.map("survey", mods.size(), "seconds", launch.seconds(), "log", launch.logFile().toString(), "failed", new ArrayList<>(refused.keySet())));
+        Map<String, Set<String>> classes = new TreeMap<>();
+        for (String jar : refused.keySet()) {
+            for (var event : launch.events()) {
+                Object target = event.get("target");
+                if (target != null && refusedByMixin(owner, new Launch("", List.of(event), launch.logFile(), 0, 0, false), Set.of(jar)).containsKey(jar))
+                    classes.computeIfAbsent(jar, k -> new LinkedHashSet<>()).add(String.valueOf(target).replace('/', '.'));
+            }
+        }
+        for (var one : classes.entrySet()) {
+            if (classes.entrySet().stream().anyMatch(other -> !other.getKey().equals(one.getKey()) && other.getValue().stream().anyMatch(one.getValue()::contains)))
+                side.unsure.add(one.getKey());
+        }
+        side.byMixin.addAll(refused.keySet());
+        side.failed.putAll(refused);
+    }
+
+    /** Starts that do not depend on each other run side by side, on half the machine's cores (each is a JVM of its own). */
+    static final ExecutorService STARTS = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors() / 2), task -> {
+        Thread thread = new Thread(task, "start-check");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    /** Each of these jar lists started, side by side; the launches in the order given. */
+    static List<Launch> together(PackCheck owner, PackCheck.Pack pack, Side side, Path first, Path install, Starter starter,
+        List<List<PackCheck.Mod>> packs, String name, String asked) throws Exception {
+        List<Future<Launch>> started = new ArrayList<>();
+        for (int i = 0; i < packs.size(); i++) {
+            List<PackCheck.Mod> mods = packs.get(i);
+            String run = side.name + "-" + name + "-" + (i + 1);
+            started.add(STARTS.submit(() -> {
+                Path instance = instance(owner, pack, mods, run, side.name, first, install);
+                Launch launch = launch(owner, starter.command(instance, asked), instance, run);
+                tidy(instance);
+                return launch;
+            }));
+        }
+        List<Launch> done = new ArrayList<>();
+        for (Future<Launch> one : started) {
+            try {
+                done.add(one.get());
+            } catch (ExecutionException failed) {
+                throw failed.getCause() instanceof Exception e ? e : failed;
+            }
+        }
+        return done;
     }
 
     /** The jars a side holds now: every jar of the pack it runs, less the ones failed so far. */
@@ -482,24 +554,49 @@ final class StartCheck {
             unresolved(side);
             return last;
         }
-        int run = 0;
+        Map<String, String> waiting = new LinkedHashMap<>();
+        List<List<PackCheck.Mod>> packs = new ArrayList<>();
         for (String jar : new ArrayList<>(side.unsure)) {
             String why = side.failed.remove(jar);
             if (why == null) continue;
-            List<PackCheck.Mod> mods = holding.mods();
-            String name = side.name + "-again-" + ++run;
-            Path instance = instance(owner, pack, mods, name, side.name, first, install);
-            Launch launch = launch(owner, starter.command(instance, side.name), instance, name);
-            tidy(instance);
-            Set<String> present = new LinkedHashSet<>();
-            for (PackCheck.Mod mod : mods) present.add(mod.file());
-            boolean starts = started(owner, side, launch) && refusedByMixin(owner, launch, present).isEmpty();
-            side.runs.add(Json.map("again", jar, "jars", mods.size(), "seconds", launch.seconds(), "log", launch.logFile().toString(),
-                "ended", launch.stop() == null ? "by itself" : launch.stop().get("reason"), "starts", starts));
-            if (starts) last = launch;
-            else side.failed.put(jar, why);
+            packs.add(holding.mods());
+            side.failed.put(jar, why);
+            waiting.put(jar, why);
+        }
+        if (waiting.isEmpty()) return last;
+        List<Launch> launches = together(owner, pack, side, first, install, starter, packs, "again", side.name);
+        Map<String, Launch> passed = new LinkedHashMap<>();
+        int at = 0;
+        for (String jar : waiting.keySet()) {
+            boolean starts = startedAgain(owner, side, jar, launches.get(at), packs.get(at));
+            if (starts) passed.put(jar, launches.get(at));
+            at++;
+        }
+        passed.keySet().forEach(side.failed::remove);
+        if (passed.size() < 2) return passed.isEmpty() ? last : passed.values().iterator().next();
+        // Each started beside the rest, not beside each other: one start of them all, else they are added one by one.
+        List<PackCheck.Mod> mods = holding.mods();
+        Launch all = together(owner, pack, side, first, install, starter, List.of(mods), "together", side.name).get(0);
+        if (startedAgain(owner, side, String.join(", ", passed.keySet()), all, mods)) return all;
+        for (String jar : passed.keySet()) side.failed.put(jar, waiting.get(jar));
+        for (String jar : passed.keySet()) {
+            side.failed.remove(jar);
+            mods = holding.mods();
+            Launch one = together(owner, pack, side, first, install, starter, List.of(mods), "onto-" + side.runs.size(), side.name).get(0);
+            if (startedAgain(owner, side, jar, one, mods)) last = one;
+            else side.failed.put(jar, waiting.get(jar));
         }
         return last;
+    }
+
+    /** Whether a jar's start beside others ran to the side's end with Mixin refusing nothing, kept in the receipt. */
+    static boolean startedAgain(PackCheck owner, Side side, String jar, Launch launch, List<PackCheck.Mod> mods) {
+        Set<String> present = new LinkedHashSet<>();
+        for (PackCheck.Mod mod : mods) present.add(mod.file());
+        boolean starts = started(owner, side, launch) && refusedByMixin(owner, launch, present).isEmpty();
+        side.runs.add(Json.map("again", jar, "jars", mods.size(), "seconds", launch.seconds(), "log", launch.logFile().toString(),
+            "ended", launch.stop() == null ? "by itself" : launch.stop().get("reason"), "starts", starts));
+        return starts;
     }
 
     /**
@@ -715,18 +812,22 @@ final class StartCheck {
      * call), which fails on any release, ported or not. It moves from failed to clash, with what Mixin said.
      */
     static void alone(PackCheck owner, PackCheck.Pack pack, Side side, Path first, Path install, Starter starter) throws Exception {
-        int run = 0;
-        for (String jar : new ArrayList<>(side.byMixin)) {
+        List<String> jars = new ArrayList<>();
+        List<List<PackCheck.Mod>> packs = new ArrayList<>();
+        for (String jar : side.byMixin) {
             List<PackCheck.Mod> mods = side.failed.containsKey(jar) ? withRequired(owner, pack, side, jar) : null;
             if (mods == null || mods.size() == pack.mods().size()) continue;
-            String name = side.name + "-alone-" + ++run;
-            Path instance = instance(owner, pack, mods, name, side.name, first, install);
-            Launch launch = launch(owner, starter.command(instance, side.name + ",mixins"), instance, name);
-            tidy(instance);
+            jars.add(jar);
+            packs.add(mods);
+        }
+        List<Launch> launches = together(owner, pack, side, first, install, starter, packs, "alone", side.name + ",mixins");
+        for (int i = 0; i < jars.size(); i++) {
+            String jar = jars.get(i);
+            Launch launch = launches.get(i);
             Set<String> present = new LinkedHashSet<>();
-            for (PackCheck.Mod mod : mods) present.add(mod.file());
+            for (PackCheck.Mod mod : packs.get(i)) present.add(mod.file());
             boolean applied = mixinsApplied(owner, launch, jar, present);
-            side.runs.add(Json.map("alone", jar, "jars", mods.size(), "seconds", launch.seconds(), "log", launch.logFile().toString(),
+            side.runs.add(Json.map("alone", jar, "jars", packs.get(i).size(), "seconds", launch.seconds(), "log", launch.logFile().toString(),
                 "ended", launch.stop() == null ? "by itself" : launch.stop().get("reason"), "mixinsApply", applied));
             if (applied) side.clash.put(jar, side.failed.remove(jar));
         }
@@ -854,7 +955,9 @@ final class StartCheck {
             }
         }
         double seconds = (System.nanoTime() - began) / 1e9;
-        owner.report.stages.add(Json.map("name", name, "seconds", seconds, "log", log.toString()));
+        synchronized (owner.report.stages) {
+            owner.report.stages.add(Json.map("name", name, "seconds", seconds, "log", log.toString()));
+        }
         List<Map<String, Object>> read = new ArrayList<>();
         if (Files.isRegularFile(events)) for (String line : Files.readAllLines(events, StandardCharsets.UTF_8)) if (line.startsWith("{")) read.add(Json.object(Json.parse(line)));
         // Mods log in the system code page as well as UTF-8; a strict read would fail on the first such byte.
