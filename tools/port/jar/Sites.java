@@ -146,6 +146,21 @@ final class Sites extends MethodVisitor {
     }
 
     @Override
+    public AnnotationVisitor visitParameterAnnotation(int parameter, String desc, boolean visible) {
+        AnnotationVisitor av = super.visitParameterAnnotation(parameter, desc, visible);
+        if (av == null || !mod.localNames.containsKey(key) || !desc.equals(MixinRetargets.SUGAR + "Local;")) {
+            return av;
+        }
+        return new AnnotationVisitor(Opcodes.ASM9, av) {
+            @Override
+            public AnnotationVisitor visitArray(String n) {
+                AnnotationVisitor inner = super.visitArray(n);
+                return "name".equals(n) ? port.mixinMembers.localNames(mod, inner, key) : inner;
+            }
+        };
+    }
+
+    @Override
     public void visitMaxs(int maxStack, int maxLocals) {
         super.visitMaxs(maxStack + 4 + extraStack, nextLocal < 0 ? maxLocals : Math.max(maxLocals, nextLocal));
     }

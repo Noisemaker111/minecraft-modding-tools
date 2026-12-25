@@ -269,6 +269,9 @@ final class MixinMembers {
             @Override
             public AnnotationVisitor visitArray(String name) {
                 AnnotationVisitor inner = super.visitArray(name);
+                if ("name".equals(name) && handler != null && mod.localNames.containsKey(handler)) {
+                    return localNames(mod, inner, handler);
+                }
                 if (name == null || !MEMBER_KEYS.contains(name)) {
                     return mixinStrings(mod, targets, inner, handler);
                 }
@@ -288,6 +291,20 @@ final class MixinMembers {
             @Override
             public AnnotationVisitor visitAnnotation(String name, String desc) {
                 return at(mod, targets, super.visitAnnotation(name, desc), desc, handler);
+            }
+        };
+    }
+
+    /** A "name" array of locals (MixinPoints.localsByName): a renamed one is asked for by its new name. */
+    AnnotationVisitor localNames(JarPort.Mod mod, AnnotationVisitor names, String handler) {
+        return names == null ? null : new AnnotationVisitor(Opcodes.ASM9, names) {
+            @Override
+            public void visit(String n, Object value) {
+                String next = mod.localNames.get(handler).get(value);
+                if (next != null) {
+                    mod.change("mixin local asked for by its new name");
+                }
+                super.visit(n, next != null ? next : value);
             }
         };
     }

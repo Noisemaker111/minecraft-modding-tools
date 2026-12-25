@@ -584,6 +584,22 @@ final class GameCode {
         return found[0];
     }
 
+    /**
+     * A method's named locals, parameters included: name -> {slot, type in this release's names}, the first declaration
+     * of a name winning. Empty when the jar keeps no local variable table (an obfuscated release); null when the method
+     * is not in the jar.
+     */
+    Map<String, String[]> localNames(String owner, String name, String desc) {
+        Map<String, String[]> out = new LinkedHashMap<>();
+        boolean seen = read(owner, name, desc, ClassReader.SKIP_FRAMES, (access, first) -> new MethodVisitor(Opcodes.ASM9) {
+            @Override
+            public void visitLocalVariable(String ln, String ld, String signature, Label start, Label end, int slot) {
+                out.putIfAbsent(ln, new String[] { String.valueOf(slot), names.desc(ld) });
+            }
+        });
+        return seen ? out : null;
+    }
+
     Set<Integer> localStores(String owner, String name, String desc) {
         Set<Integer> out = new HashSet<>();
         boolean seen = read(owner, name, desc, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES, (access, first) -> new MethodVisitor(Opcodes.ASM9) {

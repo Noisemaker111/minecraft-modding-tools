@@ -158,6 +158,7 @@ public final class JarPort {
         final Map<String, MixinRetargets.Injector> injectors; // mixin class.handler+desc -> its @Inject, @Redirect...
         Map<String, String> retargets = new HashMap<>(); // class.handler+desc + " " + annotation string -> what is written instead
         Map<String, String[]> points = new HashMap<>(); // class.handler+desc + " " + an @At's value, target and ordinal -> those written instead
+        Map<String, Map<String, String>> localNames = new HashMap<>(); // class.handler+desc -> a local's old name -> its new one
         Map<String, String> movedMixins = new HashMap<>(); // mixin class -> the game class it now targets (StoodInMixins), new names
         Map<String, MixinRetargets.Adapter> adapters = new HashMap<>(); // class.handler+desc -> the handler re-declared for its target's new parameters
         Set<String> staticized = new HashSet<>(); // class.handler+desc of handlers made static, as their targets now are
@@ -2906,6 +2907,7 @@ public final class JarPort {
         mod.injectors.putAll(firstMod.injectors);
         mod.retargets.putAll(firstMod.retargets);
         mod.points.putAll(firstMod.points);
+        mod.localNames.putAll(firstMod.localNames);
         mod.movedMixins.putAll(firstMod.movedMixins);
         mod.adapters.putAll(firstMod.adapters);
         mod.staticized.addAll(firstMod.staticized);
@@ -3732,6 +3734,7 @@ public final class JarPort {
                 }
                 if (inj != null) {
                     mixinPoints.pointsGone(mod, rc.name, key, targets, inj, m.desc);
+                    mixinPoints.localsByName(mod, rc.name, key, targets, inj, m);
                 }
             }
             return;

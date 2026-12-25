@@ -655,38 +655,32 @@ final class MixinRetargets {
         Arrays.fill(ordinals, -1);
         boolean[] indexed = new boolean[params.length];
         String[] generic = new String[1];
-        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
-            @Override
-            public MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
-                if (!name.equals(handler.name) || !desc.equals(handler.desc)) {
-                    return null;
-                }
-                generic[0] = signature;
-                return new MethodVisitor(Opcodes.ASM9) {
-                    @Override
-                    public AnnotationVisitor visitParameterAnnotation(int parameter, String d, boolean visible) {
-                        if (parameter < sugar.length && d.startsWith(SUGAR)) {
-                            sugar[parameter] = d;
-                        }
-                        return new AnnotationVisitor(Opcodes.ASM9) {
-                            @Override
-                            public void visit(String n, Object value) {
-                                if (parameter < sugar.length && n.equals("argsOnly")) {
-                                    argsOnly[parameter] = Boolean.TRUE.equals(value);
-                                } else if (parameter < sugar.length && (n.equals("ordinal") || n.equals("index"))) {
-                                    picked[parameter] = true;
-                                    if (n.equals("index")) {
-                                        indexed[parameter] = true;
-                                    } else if (value instanceof Integer o) {
-                                        ordinals[parameter] = o;
-                                    }
+        visitHandler(bytes, handler, ClassReader.SKIP_CODE, signature -> {
+            generic[0] = signature;
+            return new MethodVisitor(Opcodes.ASM9) {
+                @Override
+                public AnnotationVisitor visitParameterAnnotation(int parameter, String d, boolean visible) {
+                    if (parameter < sugar.length && d.startsWith(SUGAR)) {
+                        sugar[parameter] = d;
+                    }
+                    return new AnnotationVisitor(Opcodes.ASM9) {
+                        @Override
+                        public void visit(String n, Object value) {
+                            if (parameter < sugar.length && n.equals("argsOnly")) {
+                                argsOnly[parameter] = Boolean.TRUE.equals(value);
+                            } else if (parameter < sugar.length && (n.equals("ordinal") || n.equals("index"))) {
+                                picked[parameter] = true;
+                                if (n.equals("index")) {
+                                    indexed[parameter] = true;
+                                } else if (value instanceof Integer o) {
+                                    ordinals[parameter] = o;
                                 }
                             }
-                        };
-                    }
-                };
-            }
-        }, ClassReader.SKIP_CODE);
+                        }
+                    };
+                }
+            };
+        });
         List<Type> was = Arrays.stream(Type.getArgumentTypes(port.desc(before.desc))).toList(), now = Arrays.asList(Type.getArgumentTypes(after.desc));
         GameCode code = port.code(port.b);
         Set<Integer> stores = code == null ? null : code.localStores(into.owner(), into.name(), into.desc());

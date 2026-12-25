@@ -53,7 +53,7 @@ Everything runs locally on your machine with no AI or cloud calls, using officia
 | **Name a known fix for it** | 14 patterns | 14 patterns | — | — | — |
 | **Fix lag automatically** | Planned | Planned | — | — | — |
 
-**Minecraft 26.4.1 (compiled jars):** ten popular 26.3 mods were moved with `port --jar` and started in the real game. NeoForge: 9 of 10 start on a server, 6 of 10 on a client. Fabric: 5 of 7 server mods start, 3 of 10 on a client. 4 of the 20 jars have nothing left unlinked; the port lists what is left in the others. Starting is not playing: no world or window was opened. Per-mod results are in [`coverage/sweeps/jar.json`](coverage/sweeps/jar.json). Source porting and loader switching have not been run on 26.4 yet.
+**Minecraft 26.4.1 (compiled jars):** ten popular 26.3 mods were moved with `port --jar` and started in the real game. NeoForge: 9 of 10 start on a server, 6 of 10 on a client. Fabric: 5 of 7 server mods start, 4 of 10 on a client. 4 of the 20 jars have nothing left unlinked; the port lists what is left in the others, and re-points a mixin that asks for a parameter the game renamed. A missing line in that list is a bug: run `mmt start-check` before trusting a port. Starting is not playing: no world or window was opened. Per-mod results are in [`coverage/sweeps/jar.json`](coverage/sweeps/jar.json). Source porting and loader switching have not been run on 26.4 yet.
 
 ## What you can do today
 

@@ -87,7 +87,13 @@ final class MixinPoints {
             return;
         }
         for (String text : inj.methods()) {
-            List<List<GameDiff.Meth>> into = mod.retargets.containsKey(key + " " + text) ? null : selected(targets, text);
+            if (mod.retargets.containsKey(key + " " + text)) {
+                continue;
+            }
+            List<List<GameDiff.Meth>> into = selected(targets, text);
+            if (into == null) {
+                into = fromClass(targets, text);
+            }
             if (into == null) {
                 continue;
             }
@@ -205,6 +211,185 @@ final class MixinPoints {
             best = Math.max(best, n);
         }
         return best;
+    }
+
+    /**
+     * {old release's, new release's} method that "method" names where the snapshot cannot say: an anonymous class's (which
+     * the snapshot leaves out, and mixins target by name) or a constructor named without its owner. Read from the one
+     * target class itself; null unless exactly one method matches on each side.
+     */
+    List<List<GameDiff.Meth>> fromClass(List<String> targets, String text) {
+        Matcher m = MixinMembers.MEMBER.matcher(MixinMembers.normalizeSelector(text));
+        if (targets.size() != 1 || !m.matches() || m.group(1) != null || m.group(4) != null) {
+            return null;
+        }
+        String name = m.group(2), desc = m.group(3), target = targets.get(0);
+        GameDiff.Meth before = only(port.a, target, name, desc);
+        GameDiff.Meth now = only(port.b, port.cls(target), name, desc == null ? null : port.desc(desc));
+        return before == null || now == null ? null : List.of(List.of(before), List.of(now));
+    }
+
+    GameDiff.Meth only(GameDiff.Snap snap, String owner, String name, String desc) {
+        GameCode code = port.code(snap);
+        GameDiff.RawCls rc = code == null ? null : code.declared(code.toJar.getOrDefault(owner, owner));
+        if (rc == null) {
+            return null;
+        }
+        GameDiff.Meth found = null;
+        for (GameDiff.RawMeth rm : rc.methods.values()) {
+            String n = code.names == null || rm.name.startsWith("<") ? rm.name : code.names.method(rc.name, rm.name, rm.desc);
+            String d = code.names == null ? rm.desc : code.names.desc(rm.desc);
+            if (n.equals(name) && (desc == null || d.equals(desc))) {
+                if (found != null) {
+                    return null;
+                }
+                found = new GameDiff.Meth(new GameDiff.Cls(owner, rc.flags, null, List.of(), false), n, d, rm.flags);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Locals a handler asks for by name (@ModifyVariable's name, MixinExtras' @Local(name)) that the target no longer
+     * calls so: a renamed parameter is asked for by its new name (26.4's Gui.setScreen(screen) became newScreen, and
+     * Controlling's hook found nothing); any other local whose name is gone is reported. Releases without a local
+     * variable table say nothing.
+     */
+    void localsByName(JarPort.Mod mod, String mixin, String key, List<String> targets, MixinRetargets.Injector inj, GameDiff.RawMeth handler) {
+        if (mod.movedMixins.containsKey(mixin)) {
+            return;
+        }
+        // Each request: the names any of which will do, and whether it is a @Local parameter's (which require does not soften).
+        Map<List<String>, Boolean> asked = asked(mod.bytes.get(mixin), handler, inj.kind().equals(MODIFY_VARIABLE));
+        if (asked.isEmpty()) {
+            return;
+        }
+        List<GameDiff.Meth> before = new ArrayList<>(), now = new ArrayList<>();
+        for (String text : inj.methods()) {
+            List<List<GameDiff.Meth>> into = mod.retargets.containsKey(key + " " + text) ? null : selected(targets, text);
+            if (into == null) {
+                into = fromClass(targets, text);
+            }
+            if (into != null) {
+                before.addAll(into.get(0));
+                now.addAll(into.get(1));
+            }
+        }
+        if (before.size() != now.size() || before.isEmpty()) {
+            return;
+        }
+        GameCode a = port.code(port.a), b = port.code(port.b);
+        asked.forEach((names, sugar) -> {
+            Map<String, String> renamed = new LinkedHashMap<>();
+            String lost = null, where = null;
+            for (int i = 0; i < before.size(); i++) {
+                GameDiff.Meth was = before.get(i), is = now.get(i);
+                Map<String, String[]> old = a == null ? null : a.localNames(was.owner.name, was.name, was.desc);
+                Map<String, String[]> fresh = b == null ? null : b.localNames(is.owner.name, is.name, is.desc);
+                if (old == null || fresh == null || fresh.isEmpty()) {
+                    return;
+                }
+                for (String name : names) {
+                    String[] local = old.get(name);
+                    if (local == null) {
+                        continue;
+                    }
+                    String[] same = fresh.get(name);
+                    if (same != null && same[1].equals(port.desc(local[1]))) {
+                        return;
+                    }
+                    String next = renamedParameter(was, is, Integer.parseInt(local[0]), fresh);
+                    if (next != null) {
+                        renamed.put(name, next);
+                    } else {
+                        lost = name;
+                        where = Exposure.dotted(is.owner.name) + "." + is.name + is.desc;
+                    }
+                }
+            }
+            if (!renamed.isEmpty()) {
+                mod.localNames.computeIfAbsent(key, k -> new HashMap<>()).putAll(renamed);
+            } else if (lost != null) {
+                int require = inj.require()[0] >= 0 ? inj.require()[0] : mod.requires.getOrDefault(mixin, 0);
+                String gone = "local named " + lost + " in " + where + " (in " + Exposure.dotted(mixin) + ")";
+                (sugar || require > 0 ? mod.unlinked : mod.silent).add((sugar || require > 0 ? "mixin local gone: " : "mixin injection finds no place: ") + gone);
+            }
+        });
+    }
+
+    /** The new name of the parameter of was at slot: the same place in an unchanged list, else the one parameter of its type; null when slot is no parameter. */
+    String renamedParameter(GameDiff.Meth was, GameDiff.Meth is, int slot, Map<String, String[]> fresh) {
+        Type[] old = Type.getArgumentTypes(port.desc(was.desc)), next = Type.getArgumentTypes(is.desc);
+        int at = was.isStatic() ? 0 : 1, index = -1;
+        for (int i = 0; i < old.length; at += old[i].getSize(), i++) {
+            if (at == slot) {
+                index = i;
+            }
+        }
+        if (index < 0) {
+            return null;
+        }
+        Type type = old[index];
+        if (!Arrays.equals(old, next)) {
+            if (Collections.frequency(Arrays.asList(old), type) != 1 || Collections.frequency(Arrays.asList(next), type) != 1) {
+                return null;
+            }
+            index = Arrays.asList(next).indexOf(type);
+        }
+        int to = is.isStatic() ? 0 : 1;
+        for (int i = 0; i < index; i++) {
+            to += next[i].getSize();
+        }
+        for (var e : fresh.entrySet()) {
+            if (Integer.parseInt(e.getValue()[0]) == to && e.getValue()[1].equals(type.getDescriptor())) {
+                return e.getKey();
+            }
+        }
+        return null;
+    }
+
+    static Map<List<String>, Boolean> asked(byte[] mixin, GameDiff.RawMeth handler, boolean modifyVariable) {
+        Map<List<String>, Boolean> out = new LinkedHashMap<>();
+        if (mixin == null) {
+            return out;
+        }
+        MixinRetargets.visitHandler(mixin, handler, ClassReader.SKIP_CODE, signature -> new MethodVisitor(Opcodes.ASM9) {
+            @Override
+            public AnnotationVisitor visitAnnotation(String d, boolean visible) {
+                return modifyVariable && d.equals(MODIFY_VARIABLE) ? named(false) : null;
+            }
+
+            @Override
+            public AnnotationVisitor visitParameterAnnotation(int parameter, String d, boolean visible) {
+                return d.equals(MixinRetargets.SUGAR + "Local;") ? named(true) : null;
+            }
+
+            AnnotationVisitor named(boolean sugar) {
+                return new AnnotationVisitor(Opcodes.ASM9) {
+                    @Override
+                    public AnnotationVisitor visitArray(String n) {
+                        if (!"name".equals(n)) {
+                            return null;
+                        }
+                        List<String> names = new ArrayList<>();
+                        return new AnnotationVisitor(Opcodes.ASM9) {
+                            @Override
+                            public void visit(String x, Object v) {
+                                names.add((String) v);
+                            }
+
+                            @Override
+                            public void visitEnd() {
+                                if (!names.isEmpty()) {
+                                    out.put(names, sugar);
+                                }
+                            }
+                        };
+                    }
+                };
+            }
+        });
+        return out;
     }
 
     /**
