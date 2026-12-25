@@ -710,7 +710,9 @@ final class Overrides {
             return false; // the class already has a method with the new signature
         }
         Type result = Type.getReturnType(mapped), wanted = Type.getReturnType(moved[2]);
-        if (!result.equals(wanted) && (wanted.getSort() == Type.VOID || !port.links.usable(result, wanted))) {
+        // The result is made into the new type by its stand-in (bridgeCode), where the new type cannot take it as it is.
+        boolean rewrapped = !result.equals(wanted) && returnFrom(result, wanted) != null;
+        if (!result.equals(wanted) && !rewrapped && (wanted.getSort() == Type.VOID || !port.links.usable(result, wanted))) {
             return false;
         }
         Type[] was = Type.getArgumentTypes(mapped), params = Type.getArgumentTypes(moved[2]);
@@ -721,7 +723,7 @@ final class Overrides {
         // A moved body needs stack map frames to carry over.
         boolean movable = (rc.flags & Opcodes.ACC_INTERFACE) == 0 && (m.flags & Opcodes.ACC_ABSTRACT) == 0 && mod.bytes.get(rc.name) != null
             && (new ClassReader(mod.bytes.get(rc.name)).readShort(6) & 0xFFFF) >= Opcodes.V1_6;
-        if (from != null && movable && (move || needsGiven(mod, rc, m, params, was))) {
+        if (from != null && movable && !rewrapped && (move || needsGiven(mod, rc, m, params, was))) {
             // Each old parameter as it was bridged, the body moved so its calls get what the game passes now.
             mod.bridges.computeIfAbsent(rc.name, k -> new ArrayList<>()).add(new Bridge(moved[1], moved[2], m.name, m.desc, from, m.flags & ~Opcodes.ACC_ABSTRACT, new String[was.length][]));
             return true;
@@ -731,7 +733,7 @@ final class Overrides {
             return true;
         }
         // Parameters that changed type: each old one from a new one, through what the game's own overrides use for it.
-        if (!movable) {
+        if (!movable || rewrapped) {
             return false;
         }
         int[] paired = pair(params, was);
@@ -975,6 +977,11 @@ final class Overrides {
             }
         }, ClassReader.EXPAND_FRAMES);
     }
+    /** The step (a stand-in's from) that makes an override's result of type had into the wanted type (new names), or null. */
+    String returnFrom(Type had, Type wanted) {
+        return had.getSort() != Type.OBJECT || wanted.getSort() != Type.OBJECT ? null : port.standIn.from(wanted.getInternalName(), had.getDescriptor());
+    }
+
     /** The bridge's code: the mod's own method called on this with the arguments it takes, its result returned. */
     void bridgeCode(MethodVisitor mv, String owner, boolean itf, Bridge br) {
         Type[] now = Type.getArgumentTypes(port.oldDesc(br.desc()));
@@ -1003,7 +1010,11 @@ final class Overrides {
             stack += was[j].getSize();
         }
         mv.visitMethodInsn(isStatic ? Opcodes.INVOKESTATIC : itf ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL, owner, br.target(), br.targetDesc(), itf);
-        Type ret = Type.getReturnType(br.targetDesc());
+        Type ret = Type.getReturnType(br.targetDesc()), wanted = Type.getReturnType(br.desc()), had = Type.getType(port.desc(ret.getDescriptor()));
+        String step = had.equals(wanted) ? null : returnFrom(had, wanted);
+        if (step != null) {
+            port.conversions.steps(mv, new String[] { step });
+        }
         mv.visitInsn(ret.getOpcode(Opcodes.IRETURN));
         mv.visitMaxs(Math.max(stack, ret.getSize()), next);
         mv.visitEnd();
