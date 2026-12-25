@@ -464,9 +464,11 @@ final class StartCheck {
             side.failed.putAll(blamed);
             // The game stops at the first mixin Mixin refuses: once that is what stops it, one start that goes on past each
             // names the rest together, where a round each would take a start per jar.
-            if (!surveyed && !side.byMixin.isEmpty() && holding.mods().size() >= SURVEY_FROM) {
-                surveyed = true;
-                survey(owner, pack, side, first, install, starter, holding);
+            if (!surveyed && !side.byMixin.isEmpty()) {
+                // A survey names one jar for each class that fails, so they go on until one names nobody.
+                Boolean named = true;
+                while (named != null && named && holding.mods().size() >= SURVEY_FROM) named = survey(owner, pack, side, first, install, starter, holding);
+                surveyed = named != null;
             }
         }
         last = again(owner, pack, side, first, install, starter, holding, last);
@@ -479,12 +481,11 @@ final class StartCheck {
 
     /**
      * One start in which Mixin goes on past what it refuses, asked only about the mixins: the jars it names are failed.
-     * A class one refused mixin left half made can trip another jar's, so jars refused on a class they share are unsure,
-     * and started again like any jar only near a failure.
+     * Whether it named any; null when it never got as far as the mixins (the loader refused the jars left).
      */
-    static void survey(PackCheck owner, PackCheck.Pack pack, Side side, Path first, Path install, Starter starter, Holding holding) throws Exception {
+    static Boolean survey(PackCheck owner, PackCheck.Pack pack, Side side, Path first, Path install, Starter starter, Holding holding) throws Exception {
         List<PackCheck.Mod> mods = holding.mods();
-        String name = side.name + "-survey";
+        String name = side.name + "-survey-" + side.runs.size();
         Path instance = instance(owner, pack, mods, name, side.name, first, install);
         Launch launch = launch(owner, starter.command(instance, side.name + ",mixins,survey"), instance, name);
         tidy(instance);
@@ -492,20 +493,10 @@ final class StartCheck {
         for (PackCheck.Mod mod : mods) present.add(mod.file());
         Map<String, String> refused = refusedByMixin(owner, launch, present);
         side.runs.add(Json.map("survey", mods.size(), "seconds", launch.seconds(), "log", launch.logFile().toString(), "failed", new ArrayList<>(refused.keySet())));
-        Map<String, Set<String>> classes = new TreeMap<>();
-        for (String jar : refused.keySet()) {
-            for (var event : launch.events()) {
-                Object target = event.get("target");
-                if (target != null && refusedByMixin(owner, new Launch("", List.of(event), launch.logFile(), 0, 0, false), Set.of(jar)).containsKey(jar))
-                    classes.computeIfAbsent(jar, k -> new LinkedHashSet<>()).add(String.valueOf(target).replace('/', '.'));
-            }
-        }
-        for (var one : classes.entrySet()) {
-            if (classes.entrySet().stream().anyMatch(other -> !other.getKey().equals(one.getKey()) && other.getValue().stream().anyMatch(one.getValue()::contains)))
-                side.unsure.add(one.getKey());
-        }
         side.byMixin.addAll(refused.keySet());
         side.failed.putAll(refused);
+        if (launch.events().stream().noneMatch(event -> "done".equals(event.get("event")))) return null;
+        return !refused.isEmpty();
     }
 
     /** Starts that do not depend on each other run side by side, on half the machine's cores (each is a JVM of its own). */
