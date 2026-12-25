@@ -302,16 +302,41 @@ public final class VersionMap {
 
     // ------------------------------------------------------------------ downloads
 
+    /** A published list of releases: it grows with every new one, so a kept copy goes stale. Everything else is one release's file and never changes. */
+    static boolean listing(String name) {
+        return name.endsWith("maven-metadata.xml") || name.endsWith("-meta.xml") || name.equals("version_manifest_v2.json");
+    }
+
     static Path fetch(String url, String name) throws IOException, InterruptedException {
         Path p = cache.resolve(name);
         if (Files.isRegularFile(p)) {
             if (Files.size(p) > 0) {
+                if (!listing(name) || System.currentTimeMillis() - Files.getLastModifiedTime(p).toMillis() < 3_600_000) {
+                    return p;
+                }
+                try {
+                    Path fresh = download(url);
+                    Files.move(fresh, p, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException stale) {
+                    System.err.println("warning: could not refresh " + name + " (" + stale.getMessage() + "); using the copy of "
+                        + Files.getLastModifiedTime(p) + ", which misses releases published since.");
+                }
                 return p;
             }
             // An empty file left by a failed write. Only then: a run beside this one may have just moved its download
             // in, and deleting that broke its reads (a NeoForge map lost lwjgl-opengl to it in a cloud sweep).
             Files.deleteIfExists(p);
         }
+        Path tmp = download(url);
+        try {
+            Files.move(tmp, p);
+        } catch (FileAlreadyExistsException another) {
+            Files.delete(tmp); // a run beside this one fetched the same file first; replacing it could break its reads
+        }
+        return p;
+    }
+
+    private static Path download(String url) throws IOException, InterruptedException {
         Files.createDirectories(cache);
         HttpResponse<byte[]> r;
         try {
@@ -328,12 +353,7 @@ public final class VersionMap {
         }
         Path tmp = Files.createTempFile(cache, "dl", ".part");
         Files.write(tmp, r.body());
-        try {
-            Files.move(tmp, p);
-        } catch (FileAlreadyExistsException another) {
-            Files.delete(tmp); // a run beside this one fetched the same file first; replacing it could break its reads
-        }
-        return p;
+        return tmp;
     }
 
     /** Fabric's maven; a test points it at a server of its own. */

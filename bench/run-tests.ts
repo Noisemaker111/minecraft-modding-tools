@@ -49,7 +49,7 @@ const FIXTURE = "fixtures/prism-lab"; // Prism Lab, the demo mod the mod-project
 export const QUICK = "-XX:TieredStopAtLevel=1";
 const PORT = "tools/port";
 const PORT_WITH = ["tools/cli/Json.java", "tools/cli/Route.java", "tools/cli/Versions.java"];
-const ASM = ["tools/perf/lib/asm-9.9.jar", "tools/perf/lib/asm-commons-9.9.jar"];
+export const ASM = ["tools/perf/lib/asm-9.9.jar", "tools/perf/lib/asm-commons-9.9.jar"];
 const PYTHON_EXE = process.env.PYTHON ?? (WINDOWS ? "python" : "python3");
 
 export type Command = { argv: string[]; env?: Record<string, string>; onSuccess?: () => void };
@@ -281,7 +281,7 @@ function compiledWhyDir(): string | null {
 }
 
 /** Content-addressed compiled porter classes under ~/.mmt/exposure/test-porter/<hash>, shared by jar-port & port-preflight. */
-function compiledPorterStep(home: string): { dir: string; hash: string; step?: Command } {
+export function compiledPorterStep(home: string): { dir: string; hash: string; step?: Command } {
   const sources = porterSources();
   const hash = hashInputs(sources, [String(jdkFeature(home) ?? 25), ...ASM]);
   const dir = join(MMT_HOME, "exposure", "test-porter", hash);

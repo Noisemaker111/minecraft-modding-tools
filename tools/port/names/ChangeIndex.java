@@ -28,9 +28,9 @@ import java.util.zip.*;
  * link nothing, and what no other class claims still reads as a removal plus an addition. 1.14.4 has SRG data too, so 1.12.2 -> 1.14.4 is one SRG step; its Mojang-named side is
  * the neighbouring 1.14.4 -> 1.15 step.
  *
- * Single file plus tools/port/names/VersionMap.java (mapping parsers and the cached downloader), JDK 25:
- *   java tools/port/names/ChangeIndex.java [--out coverage/changes] [--cache .mmt/change-index]
- *                               [--first 1.14.4] [--last 26.3] [--pair A B]...
+ * Compiled with the porter (it shares VersionMap's parsers and downloader), so it does not run as a single source file.
+ * `mmt dev releases` compiles it and adds every release newer than the index. Its arguments:
+ *   ChangeIndex [--out coverage/changes] [--cache .mmt/change-index] [--first 1.14.4] [--last VERSION] [--pair A B]...
  *
  * Without --pair every neighbouring release pair from --first to --last is written, plus
  * versions.json. With --pair only those pairs are written (hub-to-hub hops).
@@ -52,7 +52,7 @@ public final class ChangeIndex {
 				case "--first" -> first = args[++i];
 				case "--last" -> last = args[++i];
 				case "--pair" -> pairs.add(new String[] { args[++i], args[++i] });
-				default -> { System.err.println("usage: java tools/port/names/ChangeIndex.java [--out dir] [--cache dir] [--first v] [--last v] [--pair A B]..."); System.exit(2); }
+				default -> { System.err.println("usage: ChangeIndex [--out dir] [--cache dir] [--first v] [--last v] [--pair A B]..."); System.exit(2); }
 			}
 		}
 		VersionMap.cache = cache.toAbsolutePath();

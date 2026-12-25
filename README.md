@@ -27,7 +27,7 @@ This is **Minecraft Modding Tools**, [Noisemaker111/minecraft-modding-tools](htt
 | --- | --- | --- |
 | **minecraft-modding-tools** (this one, `main`) | Desktop app and `mmt` command line for mod authors and pack owners | Yes: the downloads below |
 | [mc-client-hyper](https://github.com/Noisemaker111/mc-client-hyper) | Client that runs the real `client.jar` without a JVM | No: it does not reach a window |
-| [mc-hyper](https://github.com/Noisemaker111/mc-hyper) | Server without a JVM, private for now | No: headless tests only |
+| [mc-hyper](https://github.com/Noisemaker111/mc-hyper) | Server without a JVM | No: headless tests only |
 
 Live status and gaps for this tool are tracked in **[SCOPE.md](SCOPE.md)**: what works for a user (passed in a real game), what only loads, and what is not built.
 
@@ -43,7 +43,7 @@ Everything runs locally on your machine with no AI or cloud calls, using officia
 
 | Feature | Fabric | NeoForge | Forge | Quilt | Paper |
 |---|---|---|---|---|---|
-| **Port `.jar`** (no source) | 1.14.4 – 26.3 | 1.20.5 – 26.3 | — | — | — |
+| **Port `.jar`** (no source) | 1.14.4 – 26.4.1 | 1.20.5 – 26.4.1 | — | — | — |
 | **Port source folder** | 1.14.4 – 26.3 | 1.14.4 – 26.3 | — | — | Lists edits |
 | **Switch loader** (source) | ↔ NeoForge | ↔ Fabric | — | — | — |
 | **Fix modpacks** | All versions | All versions | All versions | All versions | — |
@@ -52,6 +52,8 @@ Everything runs locally on your machine with no AI or cloud calls, using officia
 | **Find what causes lag** | Yes | Yes | Planned | — | — |
 | **Name a known fix for it** | 14 patterns | 14 patterns | — | — | — |
 | **Fix lag automatically** | Planned | Planned | — | — | — |
+
+**Minecraft 26.4.1 (compiled jars):** ten popular 26.3 mods were moved with `port --jar` and started in the real game. NeoForge: 9 of 10 start on a server, 6 of 10 on a client. Fabric: 5 of 7 server mods start, 3 of 10 on a client. 4 of the 20 jars have nothing left unlinked; the port lists what is left in the others. Starting is not playing: no world or window was opened. Per-mod results are in [`coverage/sweeps/jar.json`](coverage/sweeps/jar.json). Source porting and loader switching have not been run on 26.4 yet.
 
 ## What you can do today
 
@@ -91,7 +93,7 @@ Run `mmt help` for every command and `mmt help <command>` for options.
 
 ## Current limits
 
-- **Compiled `.jar` porting** supports Fabric (1.14.4+) and NeoForge (1.20.5+). Switching loaders (`convert`) takes source folders only. Forge, Quilt, and Paper plugins are not ported or converted yet.
+- **Compiled `.jar` porting** supports Fabric (1.14.4+) and NeoForge (1.20.5+). It reads the release a mod was built for from the jar; a jar that only declares an open range needs `--from`. Switching loaders (`convert`) takes source folders only. Forge, Quilt, and Paper plugins are not ported or converted yet.
 - **Anything that can't be updated automatically is listed clearly** instead of guessed.
 - **Operating systems:** Game checks are proven on Windows and partly on Linux; macOS game checks are not verified yet.
 
@@ -105,7 +107,7 @@ MMT is the one place both sides get their Minecraft knowledge from, so a game or
 - **Does Blood behave like Java?** The [oracle suite](bench/oracle/README.md) runs the same inputs through real Java and through the Blood runtimes and compares the results.
 - **What is left to build, and where did it go wrong?** From a source checkout on Linux, `./mmt gen-bindings` lists every native and graphics or sound call a real client makes and generates the Blood bindings for them, and `./mmt diff-trace` names the first point where Blood behaves differently from Java ([how](bench/oracle/README.md#native-boundary-census-and-divergence-finder)).
 
-From a source checkout, `./mmt dev oracle --help` (`mmt.cmd` on Windows) lists the checks. They need the MC Hyper checkouts beside this one, and the server repository is not public yet. The porting table above is about MMT's own porting and pack tools, not about what Blood can run.
+From a source checkout, `./mmt dev oracle --help` (`mmt.cmd` on Windows) lists the checks. They need the MC Hyper checkouts beside this one. The porting table above is about MMT's own porting and pack tools, not about what Blood can run.
 
 ## More
 

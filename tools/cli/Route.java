@@ -131,6 +131,17 @@ final class Route {
         return null;
     }
 
+    /** Every release mmt's index knows of, indexed or not, oldest first. */
+    static List<String> releases(Path harness) throws IOException {
+        return Json.array(Json.read(index(harness)).get("allVersions")).stream().map(v -> String.valueOf(Json.object(v).get("id"))).toList();
+    }
+
+    /** The newest release the change index links. */
+    static String newest(Path harness) throws IOException {
+        List<Object> versions = Json.array(Json.read(index(harness)).get("versions"));
+        return String.valueOf(Json.object(versions.get(versions.size() - 1)).get("id"));
+    }
+
     /** The route, or null when either release is not in the index (the caller then uses the one-jump map). */
     static Route plan(Path harness, String from, String to) throws IOException {
         Path index = index(harness);

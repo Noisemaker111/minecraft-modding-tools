@@ -1,0 +1,204 @@
+{
+ "about": "mmt port --jar on the published 26.3 builds of ten popular mods (Modrinth, 2026-12-25) moved to 26.4.1, then mmt start-check: the real loader, mixins and start code, with no world or window. 'started' is not 'works in game'. unlinkedBefore is the first sweep, before the 26.3-26.4 stand-ins.",
+ "date": "2026-12-25",
+ "to": "26.4.1",
+ "unlinkedBefore": 299,
+ "unlinked": 243,
+ "fullyLinked": 4,
+ "summary": {
+  "fabric": {
+   "server started": 5,
+   "server tried": 7,
+   "client started": 3,
+   "client tried": 10
+  },
+  "neoforge": {
+   "server started": 9,
+   "server tried": 10,
+   "client started": 6,
+   "client tried": 10
+  }
+ },
+ "jars": [
+  {
+   "mod": "appleskin",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 6,
+   "unlinked": 2,
+   "server": "started",
+   "client": "failed"
+  },
+  {
+   "mod": "appleskin",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 6,
+   "unlinked": 2,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "architectury-api",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 29,
+   "unlinked": 29,
+   "server": "failed",
+   "client": "failed"
+  },
+  {
+   "mod": "architectury-api",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 57,
+   "unlinked": 57,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "cloth-config",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 9,
+   "unlinked": 1,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "cloth-config",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 9,
+   "unlinked": 1,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "clumps",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 0,
+   "unlinked": 0,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "clumps",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 0,
+   "unlinked": 0,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "controlling",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 2,
+   "unlinked": 1,
+   "server": "client-only",
+   "client": "failed"
+  },
+  {
+   "mod": "controlling",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 2,
+   "unlinked": 1,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "ferrite-core",
+   "loader": "fabric",
+   "builtOn": "26.1",
+   "unlinkedBefore": 0,
+   "unlinked": 0,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "ferrite-core",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 0,
+   "unlinked": 0,
+   "server": "started",
+   "client": "started"
+  },
+  {
+   "mod": "jade",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 20,
+   "unlinked": 12,
+   "server": "started",
+   "client": "failed"
+  },
+  {
+   "mod": "jade",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 23,
+   "unlinked": 15,
+   "server": "started",
+   "client": "failed"
+  },
+  {
+   "mod": "lithium",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 10,
+   "unlinked": 10,
+   "server": "failed",
+   "client": "failed"
+  },
+  {
+   "mod": "lithium",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 10,
+   "unlinked": 10,
+   "server": "failed",
+   "client": "failed"
+  },
+  {
+   "mod": "mouse-tweaks",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 3,
+   "unlinked": 3,
+   "server": "client-only",
+   "client": "failed"
+  },
+  {
+   "mod": "mouse-tweaks",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 3,
+   "unlinked": 3,
+   "server": "started",
+   "client": "failed"
+  },
+  {
+   "mod": "sodium",
+   "loader": "fabric",
+   "builtOn": "26.3",
+   "unlinkedBefore": 55,
+   "unlinked": 48,
+   "server": "client-only",
+   "client": "failed"
+  },
+  {
+   "mod": "sodium",
+   "loader": "neoforge",
+   "builtOn": "26.3",
+   "unlinkedBefore": 55,
+   "unlinked": 48,
+   "server": "started",
+   "client": "failed"
+  }
+ ]
+}

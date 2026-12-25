@@ -12,8 +12,8 @@
     { "id": "1.3.2", "released": "2012-08-15", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
     { "id": "1.4.2", "released": "2012-11-24", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
     { "id": "1.4.4", "released": "2012-12-13", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
-    { "id": "1.4.5", "released": "2012-12-19", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
     { "id": "1.4.6", "released": "2012-12-19", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
+    { "id": "1.4.5", "released": "2012-12-19", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
     { "id": "1.4.7", "released": "2012-12-27", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
     { "id": "1.5.1", "released": "2013-03-20", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
     { "id": "1.5.2", "released": "2013-04-25", "status": "blocked", "reason": "No indexed step touches this release. Before 1.14.4 the index measures the hubs 1.7.10, 1.8.9, 1.10.2 and 1.12.2 in MCP names through Forge SRG ids; this release is not one of them." },
@@ -103,6 +103,8 @@
     { "id": "26.1.1", "released": "2026-04-01", "status": "indexed", "names": "official (unobfuscated jar)", "classes": 9272, "methods": 59709, "fields": 21502 },
     { "id": "26.1.2", "released": "2026-04-09", "status": "indexed", "names": "official (unobfuscated jar)", "classes": 9272, "methods": 59709, "fields": 21502 },
     { "id": "26.2", "released": "2026-06-16", "status": "indexed", "names": "official (unobfuscated jar)", "classes": 9501, "methods": 61439, "fields": 22836 },
-    { "id": "26.3", "released": "2026-09-15", "status": "indexed", "names": "official (unobfuscated jar)", "classes": 9868, "methods": 64402, "fields": 23471 }
+    { "id": "26.3", "released": "2026-09-15", "status": "indexed", "names": "official (unobfuscated jar)", "classes": 9868, "methods": 64402, "fields": 23471 },
+    { "id": "26.4", "released": "2026-12-08", "status": "indexed", "names": "official (unobfuscated jar)", "classes": 10227, "methods": 66848, "fields": 24084 },
+    { "id": "26.4.1", "released": "2026-12-17", "status": "indexed", "names": "official (unobfuscated jar)", "classes": 10228, "methods": 66853, "fields": 24087 }
   ]
 }

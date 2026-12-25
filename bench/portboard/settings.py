@@ -11,7 +11,7 @@ HOME = Path(os.environ.get("MMT_EXPOSURE_HOME") or Path(os.path.expanduser("~"))
 # --verify: port every mod and ask Exposure every reference as if nothing were cached, and fail where a cached answer with
 # the same key differs. Main's sweep runs so, with the answers of main's sweep before it, as the check that the cache is exact.
 VERIFY = False
-AGENT = {"User-Agent": "modding-accelerator-exposure/1.0"}
+AGENT = {"User-Agent": "minecraft-modding-tools-exposure/1.0"}
 INDEX = ROOT / "coverage" / "changes" / "index.json"
 PINS = ROOT / "bench" / "exposure" / "mods"
 COUNT = 150

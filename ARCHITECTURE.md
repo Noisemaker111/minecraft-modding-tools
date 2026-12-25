@@ -20,6 +20,7 @@ size: there is no line limit anywhere.
 | A build system or loader a port retargets | the `Target*.java` for it in `tools/cli/target/` | same |
 | A game probe or a version layer of one | its folder under `tools/` (`packcheck/game/VERSION/`, `mixincheck/`, …) | the package ships those folders whole |
 | A self-test suite | a class in `tools/tests/` and one line in `Installation.SUITES` | the package ships each suite and every file it names |
+| A new Minecraft release | `./mmt dev releases` adds its change steps and routes (`coverage/changes/`) | `mmt port` reads releases from the index |
 | A porter test | `tools/tests/JarPort*Test.java` (or `Game*`, `ModNames*`, `SourceAnswers*`) | `bench/run-tests.ts` finds them by name |
 | A scoreboard number or table | the module for it in `bench/portboard/` (`board`, `anyversion`, `gameload`, …) | `bench/exposure.py` holds only the commands |
 | A source checkout developer command | `bench/dev.ts` for routing and short flags, with the work in the tool it calls | `mmt` and `mmt.cmd` dispatch `dev` to Bun before starting Java |

@@ -18,6 +18,7 @@ const aliases = {
   perf: { "-c": "--cmd", "-l": "--list", "-j": "--json" },
   cloud: {},
   rules: {},
+  releases: {},
 };
 type Action = keyof typeof aliases;
 
@@ -29,6 +30,7 @@ Repo checks
       -a/--all  -o/--only SUITES  -b/--base REF  -l/--list
   mmt dev copies [--record]          Check for copied code or record removed copies
   mmt dev rules --only RULE_ID       Exercise port rules against pinned source
+  mmt dev releases [--check]         Add Minecraft releases newer than the change index
 
 Porting
   mmt dev ab -b origin/main -p ${PAIR}
@@ -209,6 +211,7 @@ const scripts = {
   perf: [BUN, "bench/perf.ts"],
   cloud: [BUN, "tools/cloud-run.ts"],
   rules: [PYTHON, "bench/rule_test.py"],
+  releases: [BUN, "bench/releases.ts"],
 };
 
 async function main(argv: string[]): Promise<number> {

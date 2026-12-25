@@ -1,10 +1,10 @@
 # Cross-Repo Oracle & Scanner Deduplication Map
 
-MMT (`modding-accelerator`) is the **single source of truth** for Minecraft version/loader knowledge (`knowledge/*.json`), mod-loader tooling (`port`, `convert`, `pack-check`, `start-check`, `mixin-check`, `perf`), and Java-vs-Blood reference oracles (`bench/oracle/`).
+MMT (`minecraft-modding-tools`) is the **single source of truth** for Minecraft version/loader knowledge (`knowledge/*.json`), mod-loader tooling (`port`, `convert`, `pack-check`, `start-check`, `mixin-check`, `perf`), and Java-vs-Blood reference oracles (`bench/oracle/`).
 
 Over time, duplicate pack scanners, mixin censuses, JAR constant-pool scanners, and parity checkers accumulated across `mc-hyper` and `mc-client-hyper`. This inventory classifies every script across all three repositories so sibling repos can thin down to tiny entrypoints pointing straight at MMT (following the pattern already proven by `mc-hyper/tools/mmt-oracle.ts` and `mc-client-hyper/tools/hyper/oracle.ts`).
 
-## 1. Canonical Owner: `modding-accelerator` (MMT)
+## 1. Canonical Owner: `minecraft-modding-tools` (MMT)
 
 | Tool / Path | Responsibility | Consumers |
 | --- | --- | --- |

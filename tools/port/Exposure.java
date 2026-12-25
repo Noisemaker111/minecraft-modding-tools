@@ -666,6 +666,11 @@ public final class Exposure {
     static Platform neoforge(String version) throws Exception {
         String lv = neoforgeVersion(version);
         if (lv == null) {
+            // 1.20.2 is NeoForge's first release under this name. From there on, no build means a port would link against a
+            // game without NeoForge and call every use of it broken.
+            if (compare(version, "1.20.2") >= 0) {
+                throw new java.io.IOException("NeoForge has published no build for Minecraft " + version + " yet (" + GameDiff.NEOFORGE + "maven-metadata.xml).");
+            }
             return new Platform(null, List.of(), "", Map.of(), null, List.of());
         }
         Path universal = VersionMap.fetch(GameDiff.NEOFORGE + lv + "/neoforge-" + lv + "-universal.jar", "neoforge-" + lv + "-universal.jar");
@@ -1084,7 +1089,7 @@ public final class Exposure {
     /** The cache every run on this machine shares (bench/exposure.py's HOME); the cloud jobs restore parts of it. */
     static final Path HOME = System.getenv("MMT_EXPOSURE_HOME") != null ? Path.of(System.getenv("MMT_EXPOSURE_HOME"))
         : Path.of(System.getProperty("user.home"), ".mmt", "exposure");
-    static final String AGENT = "modding-accelerator-exposure/1.0";
+    static final String AGENT = "minecraft-modding-tools-exposure/1.0";
 
     /** A Fabric API class in a mixin package: Mixin applies it to the game, no mod links against it. */
     static boolean isMixin(byte[] c) {

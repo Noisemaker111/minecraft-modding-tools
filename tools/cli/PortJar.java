@@ -34,11 +34,15 @@ final class PortJar {
         String loader = fabric != null ? "fabric" : "neoforge";
         String from = options.get("from", "");
         if (from.isBlank()) {
-            from = fabric != null ? fabricBuiltFor(fabric) : builtFor(toml);
+            from = builtOn(entry(jar, "META-INF/MANIFEST.MF"));
+        }
+        if (from == null || from.isBlank()) {
+            from = fabric != null ? fabricBuiltFor(fabric) : builtFor(toml, Route.releases(home));
         }
         if (from == null) {
             throw new IllegalArgumentException(
-                jar.getFileName() + " does not say which one Minecraft release it was built for. Add --from VERSION."
+                jar.getFileName() + " does not say which one Minecraft release it was built for: its manifest records none and its "
+                + "metadata allows several. Add --from VERSION."
             );
         }
         String first = fabric != null ? "1.14.4" : "1.20.5";
@@ -62,7 +66,12 @@ final class PortJar {
         Path classes = compile(home, jdk, report);
         String cp = classes + File.pathSeparator + home.resolve("tools/perf/lib/asm-9.9.jar") + File.pathSeparator + home.resolve("tools/perf/lib/asm-commons-9.9.jar");
         Path cache = Path.of(System.getProperty("user.home"), ".mmt", "jar-port");
-        List<String> chain = Route.plan(home, from, to).versions;
+        Route route = Route.plan(home, from, to);
+        if (route == null) {
+            throw new IllegalArgumentException("mmt's change index does not cover Minecraft " + from + " to " + to
+                + ": it covers releases up to " + Route.newest(home) + ". Update mmt for a newer release; snapshots and pre-releases are not ported. Nothing was changed.");
+        }
+        List<String> chain = route.versions;
         Path fixes = home.resolve("knowledge/fixes.json");
         // Where the port stops on the way: each update with stand-ins is crossed on its own (JarPort.hops).
         var planned = Run.command(List.of(jdk.java().toString(), "-cp", cp, "JarPort", "--hops", "--chain", String.join(",", chain), "--fixes", fixes.toString(), "--loader", loader),
@@ -201,8 +210,15 @@ final class PortJar {
 
     static final Pattern MINECRAFT = Pattern.compile("(?s)modId\\s*=\\s*\"minecraft\"[^\\[]*?versionRange\\s*=\\s*\"([^\"]*)\"|versionRange\\s*=\\s*\"([^\"]*)\"[^\\[]*?modId\\s*=\\s*\"minecraft\"");
 
-    /** The one release the metadata's game range names ("[1.21.1]", "[1.21.1,1.21.2)"), or null when it allows several. */
-    static String builtFor(String toml) {
+    /** The release the jar's build recorded in its manifest (Fabric Loom's and NeoForge's build templates do), or null. */
+    static String builtOn(String manifest) {
+        if (manifest == null) return null;
+        Matcher m = Pattern.compile("(?m)^(?:Fabric-Minecraft-Version|Built-On-Minecraft): *(\\d+(?:\\.\\d+)+) *\\r?$").matcher(manifest);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /** The one release the metadata's game range allows ("[1.21.1]", "[26.3, 26.4)") among those that exist, or null when it allows several. */
+    static String builtFor(String toml, List<String> releases) {
         Matcher m = MINECRAFT.matcher(toml);
         if (!m.find()) {
             return null;
@@ -217,11 +233,9 @@ final class PortJar {
         if (high == null) {
             return low;
         }
-        // [1.21.1,1.21.2) is one release; [1.21,1.21.2) is two.
-        String[] l = low.split("\\.");
-        String[] h = high.split("\\.");
-        boolean next = l.length == 3 && h.length == 3 && l[0].equals(h[0]) && l[1].equals(h[1]) && Integer.parseInt(h[2]) == Integer.parseInt(l[2]) + 1;
-        return next ? low : null;
+        // [1.21.1,1.21.2) is one release, [1.21,1.21.2) two: count the releases that exist inside it.
+        List<String> inside = releases.stream().filter(v -> Versions.compare(v, low) >= 0 && Versions.compare(v, high) < 0).toList();
+        return inside.size() == 1 ? inside.get(0) : null;
     }
 
     static String outName(String name, String from, String to) {

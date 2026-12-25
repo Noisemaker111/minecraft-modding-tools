@@ -1,6 +1,6 @@
 # Shared Minecraft Oracle & Blood Tooling Hub
 
-MMT (`modding-accelerator`) is the **single shared home** for Minecraft version/loader knowledge (`knowledge/*.json`), mod-loader tooling, pack/plugin checks, Java reference generation, ordered comparisons, and cross-pack Blood compatibility oracles serving **both** `mc-hyper` (pure-Blood server) and `mc-client-hyper` (pure-Blood client). Both Blood products share one Blood JVM / Mixin / AOT core and own only runtime execution hooks, native window/socket/filesystem boundaries, and protected reference files.
+MMT (`minecraft-modding-tools`) is the **single shared home** for Minecraft version/loader knowledge (`knowledge/*.json`), mod-loader tooling, pack/plugin checks, Java reference generation, ordered comparisons, and cross-pack Blood compatibility oracles serving **both** `mc-hyper` (pure-Blood server) and `mc-client-hyper` (pure-Blood client). Both Blood products share one Blood JVM / Mixin / AOT core and own only runtime execution hooks, native window/socket/filesystem boundaries, and protected reference files.
 
 Keep product commands (`mc-hyper/tools/mmt-oracle.ts`, `mc-client-hyper/tools/hyper/oracle.ts`) as tiny entrypoints delegating straight here. Never duplicate pack scanners, mixin censuses, or reference oracles inside sibling repos — see [DEDUPLICATION_MAP.md](DEDUPLICATION_MAP.md) for the exact cross-repo inventory.
 

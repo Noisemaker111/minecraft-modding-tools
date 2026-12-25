@@ -1,0 +1,27 @@
+{
+  "from": "26.4", "to": "26.4.1",
+  "names": "official",
+  "linked": "by-name",
+  "oldSize": 101159, "broken": 12, "breakingShare": 0.0001,
+  "counts": {"classesAdded": 1, "classesRemoved": 0, "classesRenamed": 0, "methodsAdded": 8, "methodsRemoved": 2, "methodsRenamed": 0, "methodsChanged": 10, "fieldsAdded": 10, "fieldsRemoved": 4, "fieldsRenamed": 1, "fieldsChanged": 0, "classesAddedApi": 1, "methodsChangedApi": 9, "methodsRemovedApi": 2, "methodsAddedApi": 5, "fieldsAddedApi": 4, "fieldsRemovedApi": 1},
+  "classesAdded": ["net.minecraft.util.datafix.fixes.ClearLevelChunkHeightmapsFix"],
+  "classesRemoved": [],
+  "classesRenamed": [],
+  "members": {
+    "com.mojang.realmsclient.client.worldupload.RealmsUploadWorldPacker": {"fieldsRenamed": ["private SIZE_LIMIT:long -> private sizeLimit:long"], "methodsChanged": ["pack(Path,BooleanSupplier)File -> pack(Path,long,BooleanSupplier)File", "private <init>(Path,BooleanSupplier)void -> private <init>(Path,long,BooleanSupplier)void"]},
+    "com.mojang.realmsclient.client.worldupload.RealmsWorldUpload": {"fieldsAdded": ["private LEGACY_SIZE_LIMIT:long", "private allowContentV2Upload:boolean"], "methodsChanged": ["<init>(Path,RealmsSlot,User,long,RealmsWorldUploadStatusTracker)void -> <init>(Path,RealmsSlot,User,long,RealmsWorldUploadStatusTracker,boolean)void"]},
+    "com.mojang.renderpearl.api.device.GpuDebugOptions": {"fieldsRemoved": ["private useLabels:boolean"], "methodsChanged": ["<init>(int,boolean,boolean,boolean,boolean,boolean)void -> <init>(int,boolean,boolean,boolean,boolean)void"], "methodsRemoved": ["useLabels()boolean"]},
+    "com.mojang.renderpearl.backend.opengl.GlDebugLabel": {"methodsChanged": ["create(GLCapabilities,boolean,Set)GlDebugLabel -> create(GLCapabilities,Set)GlDebugLabel"]},
+    "com.mojang.renderpearl.backend.vulkan.VulkanDebug": {"methodsAdded": ["getLastDebugMessages()List"], "methodsChanged": ["create(int,boolean,Set,Set)VulkanDebug -> create(int,Set,Set)VulkanDebug"]},
+    "com.mojang.renderpearl.backend.vulkan.VulkanDebug$Disabled": {"methodsAdded": ["getLastDebugMessages()List"]},
+    "com.mojang.renderpearl.backend.vulkan.VulkanDebug$Enabled": {"fieldsAdded": ["private CIRCULAR_LOG_SIZE:int", "private messageBuffer:Queue"], "fieldsRemoved": ["private wantsDebugLabels:boolean"], "methodsAdded": ["getLastDebugMessages()List"], "methodsChanged": ["<init>(int,boolean)void -> <init>(int)void"]},
+    "com.mojang.renderpearl.backend.vulkan.VulkanInstance": {"methodsChanged": ["<init>(String,int,int,boolean,boolean)void -> <init>(String,int,int,boolean)void"]},
+    "net.minecraft.client.Camera": {"fieldsAdded": ["MAX_FOV:float"]},
+    "net.minecraft.client.main.GameConfig$GameData": {"fieldsRemoved": ["renderDebugLabels:boolean"], "methodsChanged": ["<init>(boolean,String,String,boolean,boolean,boolean,boolean,boolean,PreferredGraphicsApi,boolean)void -> <init>(boolean,String,String,boolean,boolean,boolean,boolean,PreferredGraphicsApi,boolean)void"]},
+    "net.minecraft.network.protocol.common.custom.ModListPayload": {"fieldsAdded": ["MAX_MOD_ID_SIZE:int"]},
+    "net.minecraft.network.protocol.common.custom.PropertyMap": {"fieldsAdded": ["MAX_PROPERTY_ID_SIZE:int", "MAX_PROPERTY_VALUE_SIZE:int"]},
+    "net.minecraft.network.protocol.game.ServerboundSetGameRulePacket$Entry": {"fieldsAdded": ["private gameRule:Holder"], "fieldsRemoved": ["private gameRuleKey:ResourceKey"], "methodsAdded": ["gameRule()Holder"], "methodsChanged": ["<init>(ResourceKey,String)void -> <init>(Holder,String)void"], "methodsRemoved": ["gameRuleKey()ResourceKey"]},
+    "net.minecraft.resources.Identifier": {"methodsAdded": ["streamCodec(int)StreamCodec"]},
+    "net.minecraft.server.network.ClientDebugInfo": {"fieldsAdded": ["private quota:long"], "methodsAdded": ["private estimatedCost(ClientDebugInfo.PropertyKey)long", "private estimatedCost(Identifier)long", "private estimatedCost(String)long"]}
+  }
+}

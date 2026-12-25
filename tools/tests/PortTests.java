@@ -33,6 +33,16 @@ public final class PortTests {
             back.steps().get(0).equals("1.21.6 -> 1.21.5"),
             "a backport walks the same hubs in reverse"
         );
+        List<String> releases = Route.releases(home);
+        check(
+            "26.3".equals(PortJar.builtOn("Manifest-Version: 1.0\r\nFabric-Minecraft-Version: 26.3\r\n")) &&
+            "26.3".equals(PortJar.builtOn("Built-On-Minecraft: 26.3\n")) &&
+            PortJar.builtOn("Implementation-Version: 26.3.5\n") == null &&
+            "26.3".equals(PortJar.builtFor("modId = \"minecraft\"\nversionRange = \"[26.3, 26.4)\"", releases)) &&
+            PortJar.builtFor("modId = \"minecraft\"\nversionRange = \"[26.4, 26.5)\"", releases) == null &&
+            PortJar.builtFor("modId = \"minecraft\"\nversionRange = \"[26.3,)\"", releases) == null,
+            "a jar's source release comes from what its build recorded or a range holding one release, never from a lower bound"
+        );
         Route late = Route.plan(home, "1.21.6", "26.3");
         check(
             late.mappedChain().get(late.mappedChain().size() - 1).equals("1.21.11") &&
