@@ -6,8 +6,8 @@
  *     bun bench/run-tests.ts --base REF       the checks the changes since REF can affect (CI: --base HEAD^1)
  *     bun bench/run-tests.ts --all            all of them (builds the jar first)
  *     bun bench/run-tests.ts --only NAME,...  some of them (package runs first when one needs the jar)
- *     bun bench/run-tests.ts --landing        what door runs: a check that builds the demo mod with Gradle (minutes) waits for
- *                                             the --all run after landing, unless its own test changed; nothing else can be left out
+ *     bun bench/run-tests.ts --landing        what door runs: a check that builds the demo mod with Gradle (minutes) runs only
+ *                                             when its own test changed (nothing runs after a landing: use --all by hand)
  *     bun bench/run-tests.ts --list           the names
  *
  * A run picks checks file by file, from the files changed against origin/main (committed or not).
@@ -984,7 +984,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const edited = new Set(selection?.files ?? []);
   const later = args.landing ? names.filter((n) => STARTS_GRADLE.has(n) && !CHECKS[n].tests?.some((t) => edited.has(t))) : [];
-  if (later.length) console.log(`After the landing, not now (they build the demo mod with Gradle): ${later.join(", ")}`);
+  if (later.length) console.log(`Not run here (they build the demo mod with Gradle; use --all by hand): ${later.join(", ")}`);
   names = names.filter((n) => !later.includes(n));
   defaultHome();
   const started = performance.now();

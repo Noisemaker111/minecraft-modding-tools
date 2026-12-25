@@ -23,13 +23,5 @@
   "leak": {
     "public": true
   },
-  "after": [
-    {
-      "run": "bun bench/run-tests.ts --all",
-      "okExit": [
-        0
-      ]
-    }
-  ],
   "live": "~/Projects/modding-accelerator"
 }

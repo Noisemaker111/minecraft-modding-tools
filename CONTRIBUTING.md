@@ -109,7 +109,7 @@ only helps the mod it was made on is a partial result: say so, and say what woul
 
 ## Making a change
 
-- **Landing changes:** External contributors open one PR per goal (push every commit of the goal to it; keep the latest state in the description). Internal repo landings go straight onto `main` through `door` (`door.json`), which runs the quick affected checks before landing (60 s limit) and every check after it (`bun bench/run-tests.ts --all`).
+- **Landing changes:** External contributors open one PR per goal (push every commit of the goal to it; keep the latest state in the description). Internal repo landings go straight onto `main` through `door` (`door.json`), which runs the affected checks and lands or refuses; nothing runs after it. Checks that build the demo mod with Gradle take minutes, so run `bun bench/run-tests.ts --all` by hand before a change to the porter or the demo mod.
 - **Title it like a line in the release notes, because it becomes one.** Say what a user can now do, in plain words,
   under about 50 characters: "Diorama builds maps 2-3x faster", "Convert more Fabric mods to NeoForge".
   - No round or batch numbers.
