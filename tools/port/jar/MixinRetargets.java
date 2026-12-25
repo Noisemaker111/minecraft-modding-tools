@@ -47,13 +47,13 @@ final class MixinRetargets {
      * fresh: the new parameter (a CallbackInfo, the target now returning nothing) in whose place the body gets a
      * CallbackInfoReturnable made for it, whose cancel is passed on to it when the body returns; -1 for none.
      */
-    record Adapter(String desc, int[] from, int captured, String[][] via, int selfFrom, String[] selfVia, String selfType, int fresh) {
+    record Adapter(String desc, int[] from, int captured, String[][] via, int selfFrom, String[] selfVia, String selfType, int fresh, int[] operation) {
         Adapter(String desc, int[] from, int captured, String[][] via) {
-            this(desc, from, captured, via, -1, null, null, -1);
+            this(desc, from, captured, via, -1, null, null, -1, null);
         }
 
         Adapter(String desc, int[] from, int captured, String[][] via, int selfFrom, String[] selfVia, String selfType) {
-            this(desc, from, captured, via, selfFrom, selfVia, selfType, -1);
+            this(desc, from, captured, via, selfFrom, selfVia, selfType, -1, null);
         }
     }
 
@@ -190,7 +190,8 @@ final class MixinRetargets {
     }
 
     static final String WRAP_CONDITION = "WrapWithCondition;", REDIRECT = "/Redirect;", MODIFY_RECEIVER = "/ModifyReceiver;",
-        MODIFY_VALUE = "/ModifyExpressionValue;", MODIFY_ARG = "/ModifyArg;";
+        MODIFY_VALUE = "/ModifyExpressionValue;", MODIFY_ARG = "/ModifyArg;", WRAP_OPERATION = "/WrapOperation;",
+        OPERATION = "com/llamalad7/mixinextras/injector/wrapoperation/Operation";
 
     /**
      * An injector other than @Inject whose @At names a call that only took other arguments, in a method that kept its
@@ -200,8 +201,9 @@ final class MixinRetargets {
      * argument, found in the new call where its type stands once on each side, the index rewritten; a @Redirect,
      * @WrapWithCondition or @ModifyReceiver takes the receiver and every argument, so it is re-declared with the new
      * arguments and its body gets the old ones from them (convert: a type found once on each side, or a subtype), a
-     * default only where the body never reads one. A @WrapOperation passes the arguments on to the call as an array and
-     * stays reported. The call must be as static as before, and still made where the old method made it (pointsKept).
+     * default only where the body never reads one. A @WrapOperation is re-declared the same way, and the Operation its
+     * body gets passes on only what the new call takes of the old arguments (Split); it stays reported where the new call
+     * takes anything the old one did not give as it was. The call must be as static as before, and still made where the old method made it (pointsKept).
      */
     /** Unique public instance field or public 0-arg instance method on fromOwner returning LtoOwner;, as a conversion step; null if none or ambiguous. */
     String publicBackStep(String fromOwner, String toOwner) {
@@ -306,7 +308,7 @@ final class MixinRetargets {
             if (index >= 0 && fresh != index) {
                 mod.argIndexes.put(key, fresh);
             }
-        } else if (kind.endsWith(REDIRECT) || kind.endsWith(WRAP_CONDITION) || kind.endsWith(MODIFY_RECEIVER)) {
+        } else if (kind.endsWith(REDIRECT) || kind.endsWith(WRAP_CONDITION) || kind.endsWith(MODIFY_RECEIVER) || kind.endsWith(WRAP_OPERATION)) {
             int r = before.isStatic() ? 0 : 1;
             int captured = r + was.length;
             boolean ownerChanged = r == 1 && !at.owner().equals(port.cls(m.group(1)));
@@ -314,7 +316,12 @@ final class MixinRetargets {
                 JarPort.why(key, label + "8 receiver owner changed for @ModifyReceiver");
                 return;
             }
-            Type wantResult = kind.endsWith(REDIRECT) ? wasResult : kind.endsWith(WRAP_CONDITION) ? Type.BOOLEAN_TYPE : null;
+            boolean wraps = kind.endsWith(WRAP_OPERATION);
+            if (wraps && (ownerChanged || !wasResult.equals(nowResult) || hp.length <= captured || !hp[captured].getInternalName().equals(OPERATION))) {
+                JarPort.why(key, label + "8 the wrapped call's receiver or result changed, or the handler takes no Operation after its arguments");
+                return;
+            }
+            Type wantResult = kind.endsWith(REDIRECT) || wraps ? wasResult : kind.endsWith(WRAP_CONDITION) ? Type.BOOLEAN_TYPE : null;
             Type result = Type.getReturnType(port.desc(handler.desc));
             if (hp.length < captured || !Arrays.equals(Arrays.copyOfRange(hp, r, captured), was) || kind.endsWith(REDIRECT) && !wasResult.equals(nowResult)
                 || wantResult != null && !result.equals(wantResult)
@@ -377,7 +384,25 @@ final class MixinRetargets {
             for (int k = 0; k < rest; k++) {
                 desc[r + now.length + k] = hp[captured + k];
             }
-            mod.adapters.put(key, new Adapter(Type.getMethodDescriptor(result, desc), from, captured, via));
+            int[] operation = null;
+            if (wraps) {
+                // Which of the old call's values (receiver first) each of the new call's is.
+                operation = new int[r + now.length];
+                Arrays.fill(operation, -1);
+                for (int k = 0; k < r; k++) {
+                    operation[k] = k;
+                }
+                for (int k = 0; k < was.length; k++) {
+                    if (conv[k] >= 0 && via[r + k] == null) {
+                        operation[r + conv[k]] = r + k;
+                    }
+                }
+                if (Arrays.stream(operation).anyMatch(i -> i < 0)) {
+                    JarPort.why(key, label + "9 the new call takes a value the handler does not have");
+                    return;
+                }
+            }
+            mod.adapters.put(key, new Adapter(Type.getMethodDescriptor(result, desc), from, captured, via, -1, null, null, -1, operation));
         } else {
             JarPort.why(key, label + "0 this injector passes the call's arguments on");
             return;
@@ -1401,14 +1426,14 @@ final class MixinRetargets {
                         .add(new Overrides.Bridge(handler.name, Type.getMethodDescriptor(Type.VOID_TYPE, desc), handler.name, handler.desc, all, handler.flags, Arrays.copyOf(via, captured + rest)));
                 } else {
                     mod.adapters.put(key, new Adapter(Type.getMethodDescriptor(Type.VOID_TYPE, desc), from, captured, via, -1, null, null,
-                        result == RESULT_TO_INFO ? now.length + ci - captured : -1));
+                        result == RESULT_TO_INFO ? now.length + ci - captured : -1, null));
                 }
             } else if (result == RESULT_TO_INFO || result == RESULT_TO_RETURNABLE) {
                 // Only the callback changes type: the handler is re-declared with the one the new target hands it.
                 Type[] desc = Arrays.stream(params).map(t -> Type.getType(port.desc(t.getDescriptor()))).toArray(Type[]::new);
                 desc[ci] = Type.getObjectType(result == RESULT_TO_INFO ? INFO : RETURNABLE);
                 mod.adapters.put(key, new Adapter(Type.getMethodDescriptor(Type.VOID_TYPE, desc), new int[0], 0, new String[0][], -1, null, null,
-                    result == RESULT_TO_INFO ? ci : -1));
+                    result == RESULT_TO_INFO ? ci : -1, null));
             }
             if (result != RESULT_SAME) {
                 mod.change("mixin handler follows its target's new result type");

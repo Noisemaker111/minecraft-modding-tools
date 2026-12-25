@@ -5,17 +5,18 @@ import org.objectweb.asm.*;
 final class Split extends MethodVisitor {
     final JarPort port;
 
-    final MethodVisitor handler;
+    final MethodVisitor handler, narrowed;
     final String owner, name, desc;
     final int access;
     final MixinRetargets.Adapter adapter;
     final boolean itf;
 
-    Split(JarPort port, MethodVisitor handler, MethodVisitor body, String owner, String name, String desc, int access, MixinRetargets.Adapter adapter, boolean itf) {
+    Split(JarPort port, MethodVisitor handler, MethodVisitor body, MethodVisitor narrowed, String owner, String name, String desc, int access, MixinRetargets.Adapter adapter, boolean itf) {
         super(Opcodes.ASM9, body);
         this.port = port;
         this.itf = itf;
         this.handler = handler;
+        this.narrowed = narrowed;
         this.owner = owner;
         this.name = name;
         this.desc = desc;
@@ -106,6 +107,9 @@ final class Split extends MethodVisitor {
                 stack += 4;
             } else {
                 handler.visitVarInsn(now[j].getOpcode(Opcodes.ILOAD), slots[j]);
+                if (narrowed != null && j == now.length - (was.length - adapter.captured())) {
+                    narrow(now[j]);
+                }
             }
             stack += now[j].getSize();
         }
@@ -132,6 +136,43 @@ final class Split extends MethodVisitor {
         handler.visitInsn(Type.getReturnType(desc).getOpcode(Opcodes.IRETURN));
         handler.visitMaxs(stack + Conversions.room(adapter.via()) + (self ? Conversions.room(new String[][] { adapter.selfVia() }) : 0), next + (fresh >= 0 ? 1 : 0));
         handler.visitEnd();
+    }
+
+    static final int NARROWED = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC;
+    static final String NARROWED_DESC = "(L" + MixinRetargets.OPERATION + ";[Ljava/lang/Object;)Ljava/lang/Object;";
+
+    /** Its name: one for each handler, as two of one name may both be re-declared. */
+    static String narrowedName(String name, String desc) {
+        return name + "$mmt$call" + Integer.toHexString(desc.hashCode());
+    }
+
+    /**
+     * The handler's Operation, on the stack, made into one the old body can call as it did: with the old call's values,
+     * of which only those the new call takes are passed on.
+     */
+    void narrow(Type operation) {
+        Type values = Type.getType("([Ljava/lang/Object;)Ljava/lang/Object;");
+        handler.visitInvokeDynamicInsn("call", Type.getMethodDescriptor(operation, operation),
+            new Handle(Opcodes.H_INVOKESTATIC, "java/lang/invoke/LambdaMetafactory", "metafactory",
+                "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;", false),
+            values, new Handle(Opcodes.H_INVOKESTATIC, owner, narrowedName(name, desc), NARROWED_DESC, itf), values);
+        int[] from = adapter.operation();
+        narrowed.visitCode();
+        narrowed.visitVarInsn(Opcodes.ALOAD, 0);
+        narrowed.visitLdcInsn(from.length);
+        narrowed.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+        for (int j = 0; j < from.length; j++) {
+            narrowed.visitInsn(Opcodes.DUP);
+            narrowed.visitLdcInsn(j);
+            narrowed.visitVarInsn(Opcodes.ALOAD, 1);
+            narrowed.visitLdcInsn(from[j]);
+            narrowed.visitInsn(Opcodes.AALOAD);
+            narrowed.visitInsn(Opcodes.AASTORE);
+        }
+        narrowed.visitMethodInsn(Opcodes.INVOKEINTERFACE, MixinRetargets.OPERATION, "call", "([Ljava/lang/Object;)Ljava/lang/Object;", true);
+        narrowed.visitInsn(Opcodes.ARETURN);
+        narrowed.visitMaxs(7, 2);
+        narrowed.visitEnd();
     }
 
     /** The descriptor of a body that takes the object it used as its own first, as a static method. */

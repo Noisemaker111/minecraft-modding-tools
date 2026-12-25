@@ -1,15 +1,15 @@
 {
- "about": "mmt port --jar on the published 26.3 builds of ten popular mods (Modrinth, 2026-12-25) moved to 26.4.1, then mmt start-check: the real loader, mixins and start code, with no world or window. 'started' is not 'works in game'. unlinkedBefore is the first sweep, before the 26.3-26.4 stand-ins. A second pass re-pointed hooks at renamed parameters and began checking hooks in anonymous classes and constructors, which lists 7 breaks the first pass missed.",
+ "about": "mmt port --jar on the published 26.3 builds of ten popular mods (Modrinth, 2026-12-25) moved to 26.4.1, then mmt start-check: the real loader, mixins and start code, with no world or window. 'started' is not 'works in game'. unlinkedBefore is the first sweep, before the 26.3-26.4 stand-ins. A second pass re-pointed hooks at renamed parameters and began checking hooks in anonymous classes and constructors, which lists 7 breaks the first pass missed. A third pass followed overrides 26.4 dropped from a class to the change above it, re-declared @WrapOperation hooks whose call lost arguments, and added stand-ins for the registrations 26.4 moved into client registries.",
  "date": "2026-12-25",
  "to": "26.4.1",
  "unlinkedBefore": 299,
- "unlinked": 250,
- "fullyLinked": 4,
+ "unlinked": 233,
+ "fullyLinked": 8,
  "summary": {
   "fabric": {
    "server started": 5,
    "server tried": 7,
-   "client started": 4,
+   "client started": 5,
    "client tried": 10
   },
   "neoforge": {
@@ -25,16 +25,16 @@
    "loader": "fabric",
    "builtOn": "26.3",
    "unlinkedBefore": 6,
-   "unlinked": 2,
+   "unlinked": 0,
    "server": "started",
-   "client": "failed"
+   "client": "started"
   },
   {
    "mod": "appleskin",
    "loader": "neoforge",
    "builtOn": "26.3",
    "unlinkedBefore": 6,
-   "unlinked": 2,
+   "unlinked": 0,
    "server": "started",
    "client": "started"
   },
@@ -43,7 +43,7 @@
    "loader": "fabric",
    "builtOn": "26.3",
    "unlinkedBefore": 29,
-   "unlinked": 30,
+   "unlinked": 26,
    "server": "failed",
    "client": "failed"
   },
@@ -52,7 +52,7 @@
    "loader": "neoforge",
    "builtOn": "26.3",
    "unlinkedBefore": 57,
-   "unlinked": 57,
+   "unlinked": 56,
    "server": "started",
    "client": "started"
   },
@@ -97,7 +97,7 @@
    "loader": "fabric",
    "builtOn": "26.3",
    "unlinkedBefore": 2,
-   "unlinked": 1,
+   "unlinked": 0,
    "server": "client-only",
    "client": "started"
   },
@@ -106,7 +106,7 @@
    "loader": "neoforge",
    "builtOn": "26.3",
    "unlinkedBefore": 2,
-   "unlinked": 1,
+   "unlinked": 0,
    "server": "started",
    "client": "started"
   },
@@ -187,7 +187,7 @@
    "loader": "fabric",
    "builtOn": "26.3",
    "unlinkedBefore": 55,
-   "unlinked": 48,
+   "unlinked": 45,
    "server": "client-only",
    "client": "failed"
   },
@@ -196,7 +196,7 @@
    "loader": "neoforge",
    "builtOn": "26.3",
    "unlinkedBefore": 55,
-   "unlinked": 48,
+   "unlinked": 45,
    "server": "started",
    "client": "failed"
   }

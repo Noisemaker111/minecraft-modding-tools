@@ -288,6 +288,50 @@ public final class JarPort {
         }
     }
 
+    /**
+     * An override the new release dropped leaves its class inheriting a method that changed higher up (26.4's
+     * KeyBindsScreen no longer overrides extractRenderState, and Screen's now takes the graphics alone): the route map
+     * records the change at the class that declares it, so the class that dropped its own follows the nearest such one.
+     */
+    static void inheritedMoves(GameDiff.Snap a, GameDiff.Snap b, Exposure.Route route) {
+        Set<String> moved = new HashSet<>();
+        for (String key : route.methods.keySet()) {
+            moved.add(key.substring(key.lastIndexOf('.', key.indexOf('(')) + 1));
+        }
+        Map<String, String[]> inherited = new HashMap<>();
+        for (GameDiff.Cls c : a.classes.values()) {
+            for (var m : c.methods.entrySet()) {
+                String signature = m.getKey();
+                if (!moved.contains(signature) || route.methods.containsKey(c.name + "." + signature) || m.getValue().isStatic()
+                    || (m.getValue().flags & Opcodes.ACC_PRIVATE) != 0 || signature.startsWith("<")) {
+                    continue;
+                }
+                GameDiff.Cls now = b.classes.get(route.cls(c.name));
+                if (now == null || now.methods.containsKey(m.getValue().name + route.desc(m.getValue().desc))) {
+                    continue;
+                }
+                Deque<String> todo = new ArrayDeque<>();
+                Set<String> seen = new HashSet<>();
+                for (GameDiff.Cls k = c; k != null; k = todo.isEmpty() ? null : a.classes.get(todo.poll())) {
+                    String[] entry = k == c ? null : route.methods.get(k.name + "." + signature);
+                    if (entry != null) {
+                        inherited.put(c.name + "." + signature, new String[] { null, entry[1], entry[2] });
+                        break;
+                    }
+                    if (k.sup != null && seen.add(k.sup)) {
+                        todo.add(k.sup);
+                    }
+                    for (String i : k.ifaces) {
+                        if (seen.add(i)) {
+                            todo.add(i);
+                        }
+                    }
+                }
+            }
+        }
+        route.methods.putAll(inherited);
+    }
+
     /** a and b are the old and the new release (with their loader); map is GameDiff's route map between them. */
     JarPort(GameDiff.Snap a, GameDiff.Snap b, Path map) throws IOException {
         this.a = a;
@@ -297,6 +341,7 @@ public final class JarPort {
         loaderTo = b.loaderVersion;
         Map<String, Object> raw = Json.read(map);
         route = Exposure.Route.of(raw);
+        inheritedMoves(a, b, route);
         // A library the new release no longer lists may still be there at run time (the loader brings ASM, for one): only
         // what changed inside a library both releases list is checked. A class gone from a library the new release still
         // lists is gone at run time (1.20.5's DataFixerUpper dropped DataResult.PartialResult).
@@ -4216,7 +4261,9 @@ public final class JarPort {
                     boolean handed = adapter.selfFrom() >= 0;
                     // A body handed the object it used as its own keeps its code and locals as a static method's.
                     MethodVisitor code = super.visitMethod(handed ? body | Opcodes.ACC_STATIC : body, name + "$mmt", handed ? Split.bodyDesc(adapter, desc) : desc, handed ? null : originalSignature, exceptions);
-                    mv = new Split(JarPort.this, mv, staticized ? new Staticize(code) : code, self[0], name, desc, access, adapter, mod.selfInterface);
+                    // Where the body's Operation passes on less than it did, the method that does that (Split.visitEnd).
+                    MethodVisitor narrowed = adapter.operation() == null ? null : super.visitMethod(Split.NARROWED, Split.narrowedName(name, desc), Split.NARROWED_DESC, null, null);
+                    mv = new Split(JarPort.this, mv, staticized ? new Staticize(code) : code, narrowed, self[0], name, desc, access, adapter, mod.selfInterface);
                     mod.change("mixin handler re-declared for its target's new parameters");
                 }
                 String test = mv == null || standIn.narrowed.isEmpty() || name.startsWith("<") || !desc.endsWith(")V") ? null : standIn.narrowed.get(Type.getArgumentTypes(desc).length == 0 ? "" : lastParam(desc));
