@@ -37,8 +37,13 @@ def keyed_at(kind, key):
     (folder / "used").write_text(str(os.getpid()))
     if fresh:
         for old in base.iterdir():
-            used = old / "used"
-            if old != folder and settings.KEY.match(old.name) and used.is_file() and time.time() - used.stat().st_mtime > 86400:
+            if old == folder or not settings.KEY.match(old.name):
+                continue
+            try:
+                stale = time.time() - (old / "used").stat().st_mtime > 86400
+            except FileNotFoundError:  # no run marked it, or a run beside this one is removing it
+                continue
+            if stale:
                 shutil.rmtree(old, ignore_errors=True)
     return folder
 

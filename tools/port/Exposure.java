@@ -427,7 +427,7 @@ public final class Exposure {
     /** Compact binary persistence for declaration-only release snapshots (data-shape redesign for fast startup). */
     static final class SnapCache {
         static final int MAGIC = 0x4D4D5453; // "MMTS"
-        static final int SCHEMA = 1;
+        static final int SCHEMA = 2;
 
         static Path fileFor(String version, String loader, String vj) throws Exception {
             java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
@@ -510,6 +510,8 @@ public final class Exposure {
                         int constIdx = in.readInt();
                         GameDiff.Fld fld = new GameDiff.Fld(c, fn, fd, ff);
                         fld.constant = constIdx < 0 ? null : pool[constIdx];
+                        int idIdx = in.readInt();
+                        fld.regId = idIdx < 0 ? null : pool[idIdx];
                         c.fields.put(fn, fld);
                     }
                     s.classes.put(name, c);
@@ -571,6 +573,7 @@ public final class Exposure {
                     pool.id(f.name);
                     pool.id(f.desc);
                     pool.id(f.constant);
+                    pool.id(f.regId);
                 }
             }
             for (GameDiff.Classes.LibraryEntries le : libs) {
@@ -606,6 +609,7 @@ public final class Exposure {
                         out.writeInt(pool.id(f.desc));
                         out.writeInt(f.flags);
                         out.writeInt(pool.id(f.constant));
+                        out.writeInt(pool.id(f.regId));
                     }
                 }
                 out.writeInt(libs.size());

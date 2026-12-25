@@ -15,6 +15,7 @@ final class Sites extends MethodVisitor {
     private RuleAnswers ruleAnswers;
     private MovedBodies movedBodies;
     private LambdaSites lambdaSites;
+    private RemovedFields removedFields;
     final JarPort port;
 
     final JarPort.Mod mod;
@@ -98,6 +99,10 @@ final class Sites extends MethodVisitor {
 
     MovedBodies movedBodies() {
         return movedBodies != null ? movedBodies : (movedBodies = new MovedBodies(this));
+    }
+
+    RemovedFields removedFields() {
+        return removedFields != null ? removedFields : (removedFields = new RemovedFields(this));
     }
 
     LambdaSites lambdaSites() {
@@ -231,6 +236,9 @@ final class Sites extends MethodVisitor {
                 }
             }
             if (read && retypedValues().retyped(opcode, owner, name, desc, decl)) {
+                return;
+            }
+            if (read && (opcode == Opcodes.GETSTATIC ? removedFields().registered(decl.owner(), name, desc) : removedFields().getter(owner, decl.owner(), name, desc))) {
                 return;
             }
             // The JVM finds a field by name and type: a reference of another type than the old release's field did not
@@ -960,6 +968,10 @@ final class Sites extends MethodVisitor {
     }
 
     /** MethodVisitor's own visitFieldInsn, for the code of this class that lives in its parts. */
+    void emitLdcInsn(Object value) {
+        super.visitLdcInsn(value);
+    }
+
     void emitFieldInsn(int arg0, String arg1, String arg2, String arg3) {
         super.visitFieldInsn(arg0, arg1, arg2, arg3);
     }

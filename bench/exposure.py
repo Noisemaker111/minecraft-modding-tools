@@ -10,7 +10,7 @@
     python bench/exposure.py fetch --loader neoforge|fabric --version 1.21.1 [--repin]
     python bench/exposure.py pin [--loader neoforge|fabric] [--version 1.21.1] [--repin]
     python bench/exposure.py load --loader neoforge --from 1.21.1 --to 1.21.2 [--mods SLUG,...] [--save] [--out FILE]
-    python bench/exposure.py start-check --loader neoforge --from 1.21.1 --to 1.21.2 [--mods SLUG,...] [--against LOAD.json] [--out FILE]
+    python bench/exposure.py start-check --loader neoforge --from 1.21.1 --to 1.21.2 [--every] [--mods SLUG,...] [--against LOAD.json] [--out FILE]
     python bench/exposure.py load-plan neoforge:1.21.1:1.21.2,fabric:1.21.1
     python bench/exposure.py steps [--from 1.14.4] [--to 26.3]
 
@@ -177,6 +177,7 @@ def main():
             j.add_argument("--mods", help="only these mods (Modrinth slugs, comma-separated), with the libraries they need")
         if name == "start-check":
             j.add_argument("--against", type=Path, help="a game proof of the same update (a load receipt): print how the verdicts agree")
+            j.add_argument("--every", action="store_true", help="start the mods with references left unlinked too, not only those that link")
     cp = sub.add_parser("check-plan", help="what a pull request's port check runs, as JSON {jobs, why} (port-check.yml's matrix)")
     cp.add_argument("--changed", type=Path, required=True, help="a file listing the files the pull request changed, one a line")
     cp.add_argument("--body", type=Path, help="a file with the pull request's description")
@@ -249,7 +250,7 @@ def main():
     elif a.command == "load":
         gameload.load(a.loader, a.frm, a.to, a.save, [m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, a.out)
     elif a.command == "start-check":
-        summary = gameload.load(a.loader, a.frm, a.to, False, [m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, a.out, game=False)
+        summary = gameload.load(a.loader, a.frm, a.to, False, [m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, a.out, game=False, every=a.every)
         if a.against:
             print("\n".join(startcheck.agreement_lines(startcheck.agreement_of(json.loads(a.against.read_text(encoding="utf-8")), summary))))
     elif a.command == "load-plan":

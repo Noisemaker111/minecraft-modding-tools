@@ -855,8 +855,9 @@ public final class GameDiff {
             Optional<CodeModel> body = code ? mm.code() : Optional.empty();
             m.hasCode = code ? body.isPresent() : mm.findAttribute(Attributes.code()).isPresent();
             if (body.isPresent()) {
-                boolean clinit = m.name.equals("<clinit>");
-                List<String> pending = new ArrayList<>();
+                if (m.name.equals("<clinit>")) {
+                    registrations(rc, body.get());
+                }
                 String previous = null;
                 for (CodeElement el : body.get()) {
                     if (el instanceof Instruction ins) {
@@ -867,24 +868,31 @@ public final class GameDiff {
                             rc.stringPairs.add(new String[] { previous, text });
                         }
                         previous = text;
-                        if (!clinit) {
-                            continue;
-                        }
-                        // The ids a static field is registered under: strings loaded since the previous putstatic.
-                        if (text != null) {
-                            pending.add(text);
-                        } else if (ins instanceof FieldInstruction fi && ins.opcode() == Opcode.PUTSTATIC) {
-                            if (fi.owner().asInternalName().equals(rc.name) && !pending.isEmpty()) {
-                                rc.fieldIds.putIfAbsent(fi.name().stringValue(), List.copyOf(pending));
-                            }
-                            pending.clear();
-                        }
                     }
                 }
+            }
+            // A release read without code still says what each constant is registered under.
+            if (!code && m.name.equals("<clinit>")) {
+                mm.code().ifPresent(initializer -> registrations(rc, initializer));
             }
             rc.methods.put(m.name + m.desc, m);
         }
         return rc;
+    }
+
+    /** The strings a static initializer loads before each of its own fields is stored (RawCls.fieldIds). */
+    static void registrations(RawCls rc, CodeModel initializer) {
+        List<String> pending = new ArrayList<>();
+        for (CodeElement el : initializer) {
+            if (el instanceof ConstantInstruction ci && ci.constantValue() instanceof String text) {
+                pending.add(text);
+            } else if (el instanceof FieldInstruction fi && fi.opcode() == Opcode.PUTSTATIC) {
+                if (fi.owner().asInternalName().equals(rc.name) && !pending.isEmpty()) {
+                    rc.fieldIds.putIfAbsent(fi.name().stringValue(), List.copyOf(pending));
+                }
+                pending.clear();
+            }
+        }
     }
 
     static void instruction(String self, RawMeth m, Instruction ins) {
