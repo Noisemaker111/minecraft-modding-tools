@@ -200,5 +200,194 @@
    "server": "started",
    "client": "failed"
   }
- ]
+ ],
+ "secondSample": {
+  "about": "The next twelve most downloaded Modrinth mods with 26.3 builds (2026-12-25; needing no library beyond Fabric API and Cloth Config), moved to 26.4.1 and start-checked the same way. It found two general gaps, both fixed: the slot constructor's new section parameter, and a static @Invoker of a removed method left pointing at nothing. What still fails: GeckoLib (26.4 rewrote the texture manager), ImmediatelyFast (renderer rewrite), Not Enough Animations (a renamed arm-render method that also gained a parameter).",
+  "unlinked": 195,
+  "fullyLinked": 5,
+  "summary": {
+   "fabric": {
+    "server started": 9,
+    "server tried": 9,
+    "client started": 9,
+    "client tried": 12
+   },
+   "neoforge": {
+    "server started": 8,
+    "server tried": 9,
+    "client started": 6,
+    "client tried": 9
+   }
+  },
+  "jars": [
+   {
+    "mod": "entityculling",
+    "loader": "fabric",
+    "version": "1.12.3",
+    "unlinked": 0,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "entityculling",
+    "loader": "neoforge",
+    "version": "1.12.3",
+    "unlinked": 0,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "immediatelyfast",
+    "loader": "fabric",
+    "version": "1.17.2+26.3-fabric",
+    "unlinked": 25,
+    "server": "client-only",
+    "client": "failed"
+   },
+   {
+    "mod": "immediatelyfast",
+    "loader": "neoforge",
+    "version": "1.17.2+26.3-neoforge",
+    "unlinked": 25,
+    "server": "failed",
+    "client": "failed"
+   },
+   {
+    "mod": "yacl",
+    "loader": "fabric",
+    "version": "3.9.12+26.3-fabric",
+    "unlinked": 7,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "yacl",
+    "loader": "neoforge",
+    "version": "3.9.12+26.3-neoforge",
+    "unlinked": 7,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "fabric-language-kotlin",
+    "loader": "fabric",
+    "version": "1.14.4+kotlin.2.5.0",
+    "unlinked": 0,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "xaeros-minimap",
+    "loader": "fabric",
+    "version": "fabric-26.3-26.6.3",
+    "unlinked": 21,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "xaeros-minimap",
+    "loader": "neoforge",
+    "version": "neoforge-26.3-26.6.3",
+    "unlinked": 21,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "entitytexturefeatures",
+    "loader": "fabric",
+    "version": "7.2.11-fabric-26.3",
+    "unlinked": 11,
+    "server": "client-only",
+    "client": "started"
+   },
+   {
+    "mod": "entitytexturefeatures",
+    "loader": "neoforge",
+    "version": "7.2.11-neoforge-26.3",
+    "unlinked": 10,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "xaeros-world-map",
+    "loader": "fabric",
+    "version": "fabric-26.3-1.47.3",
+    "unlinked": 12,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "xaeros-world-map",
+    "loader": "neoforge",
+    "version": "neoforge-26.3-1.47.3",
+    "unlinked": 12,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "not-enough-animations",
+    "loader": "fabric",
+    "version": "1.12.8",
+    "unlinked": 1,
+    "server": "started",
+    "client": "failed"
+   },
+   {
+    "mod": "not-enough-animations",
+    "loader": "neoforge",
+    "version": "1.12.8",
+    "unlinked": 1,
+    "server": "started",
+    "client": "failed"
+   },
+   {
+    "mod": "3dskinlayers",
+    "loader": "fabric",
+    "version": "1.12.0",
+    "unlinked": 2,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "3dskinlayers",
+    "loader": "neoforge",
+    "version": "1.12.0",
+    "unlinked": 2,
+    "server": "started",
+    "client": "started"
+   },
+   {
+    "mod": "continuity",
+    "loader": "fabric",
+    "version": "3.0.1+26.3",
+    "unlinked": 0,
+    "server": "client-only",
+    "client": "started"
+   },
+   {
+    "mod": "geckolib",
+    "loader": "fabric",
+    "version": "5.5.7",
+    "unlinked": 19,
+    "server": "started",
+    "client": "failed"
+   },
+   {
+    "mod": "geckolib",
+    "loader": "neoforge",
+    "version": "5.5.7",
+    "unlinked": 19,
+    "server": "started",
+    "client": "failed"
+   },
+   {
+    "mod": "placeholder-api",
+    "loader": "fabric",
+    "version": "3.2.0+26.3",
+    "unlinked": 0,
+    "server": "started",
+    "client": "started"
+   }
+  ]
+ }
 }
