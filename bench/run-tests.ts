@@ -6,7 +6,8 @@
  *     bun bench/run-tests.ts --base REF       the checks the changes since REF can affect (CI: --base HEAD^1)
  *     bun bench/run-tests.ts --all            all of them (builds the jar first)
  *     bun bench/run-tests.ts --only NAME,...  some of them (package runs first when one needs the jar)
- *     bun bench/run-tests.ts --skip NAME,...  leave some out: door.json skips the slow ones at landing, --all runs them after
+ *     bun bench/run-tests.ts --landing        what door runs: a check that builds the demo mod with Gradle (minutes) waits for
+ *                                             the --all run after landing, unless its own test changed; nothing else can be left out
  *     bun bench/run-tests.ts --list           the names
  *
  * A run picks checks file by file, from the files changed against origin/main (committed or not).
@@ -926,12 +927,12 @@ export async function runAll(names: string[], plan: Plan, fromSource: boolean, p
 }
 
 export async function main(argv: string[]): Promise<number> {
-  const args = { only: "", skip: "", all: false, base: "", list: false };
+  const args = { only: "", landing: false, all: false, base: "", list: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--only") args.only = argv[++i] ?? "";
     else if (a === "--base") args.base = argv[++i] ?? "";
-    else if (a === "--skip") args.skip = argv[++i] ?? "";
+    else if (a === "--landing") args.landing = true;
     else if (a === "--all") args.all = true;
     else if (a === "--list") args.list = true;
     else if (a === "-h" || a === "--help") {
@@ -981,15 +982,10 @@ export async function main(argv: string[]): Promise<number> {
     for (const why of plan.why.slice(0, 12)) console.log(`  ${why}`);
     if (plan.why.length > 12) console.log(`  ... and ${plan.why.length - 12} more`);
   }
-  const skipped = args.skip.split(",").map((s) => s.trim()).filter(Boolean);
-  const unknownSkip = skipped.filter((w) => !(w in CHECKS));
-  if (unknownSkip.length) {
-    console.error(`No check ${unknownSkip.join(", ")}. Checks: ${Object.keys(CHECKS).join(", ")}`);
-    return 2;
-  }
-  const left = names.filter((n) => skipped.includes(n));
-  if (left.length) console.log(`Left for after the landing (--all runs them): ${left.join(", ")}`);
-  names = names.filter((n) => !skipped.includes(n));
+  const edited = new Set(selection?.files ?? []);
+  const later = args.landing ? names.filter((n) => STARTS_GRADLE.has(n) && !CHECKS[n].tests?.some((t) => edited.has(t))) : [];
+  if (later.length) console.log(`After the landing, not now (they build the demo mod with Gradle): ${later.join(", ")}`);
+  names = names.filter((n) => !later.includes(n));
   defaultHome();
   const started = performance.now();
   const runId = `dev-test-${Date.now().toString(36)}-${process.pid}`;
