@@ -59,6 +59,7 @@ failed start drops the mod its log names and starts again. It reports each mod's
 side, and any mod that loaded on the server and failed in the client.
 
 start-check --type TEXT starts only the mods the last jars run found TEXT unlinked or uncalled in: one fix's mods.
+start-check --shard K/N takes the Kth of N equal parts, in its own folder: a whole sweep as short runs.
 
 start-check is the answer with no game: the same ported jars, in the same pack load would start, go through mmt
 start-check (the loader's own launch in one cold JVM a side, ended where the game would open its world or window), and
@@ -180,6 +181,7 @@ def main():
         if name == "start-check":
             j.add_argument("--against", type=Path, help="a game proof of the same update (a load receipt): print how the verdicts agree")
             j.add_argument("--every", action="store_true", help="start the mods with references left unlinked too, not only those that link")
+            j.add_argument("--shard", help="K/N: only the Kth of N equal parts of the mods, in a folder of its own (a whole sweep in short runs)")
             j.add_argument("--type", dest="kind", help="start only the mods whose last jars run left something unlinked or uncalled that holds this text "
                            "(one fix's mods, in place of all of them); implies --every")
     cp = sub.add_parser("check-plan", help="what a pull request's port check runs, as JSON {jobs, why} (port-check.yml's matrix)")
@@ -255,7 +257,8 @@ def main():
         gameload.load(a.loader, a.frm, a.to, a.save, [m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, a.out)
     elif a.command == "start-check":
         summary = gameload.load(a.loader, a.frm, a.to, False, [m.strip() for m in a.mods.split(",") if m.strip()] if a.mods else None, a.out, game=False,
-                                every=a.every or bool(a.kind), kind=a.kind)
+                                every=a.every or bool(a.kind), kind=a.kind,
+                                shard=tuple(map(int, a.shard.split("/"))) if a.shard else None)
         if a.against:
             print("\n".join(startcheck.agreement_lines(startcheck.agreement_of(json.loads(a.against.read_text(encoding="utf-8")), summary))))
     elif a.command == "load-plan":

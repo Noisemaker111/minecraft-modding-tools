@@ -449,7 +449,7 @@ def proof_report(work, mods):
     return whole
 
 
-def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck.run, every=False, kind=None):
+def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck.run, every=False, kind=None, shard=None):
     """The mods the jar scoreboard says link, ported as jars and started on a real server of the new release with the library
     mods they need (choose), then in a real client of it (client_starts), with both verdicts side by side. mods: only these
     (Modrinth slugs), with the libraries they need.
@@ -479,6 +479,8 @@ def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck
             raise SystemExit(f"--type {kind}: the last jars run left nothing unlinked or uncalled that holds it")
         print(f"--type {kind}: {len(mods)} mods: {', '.join(mods)}")
     linked = [m["mod"] for m in rows if "error" not in m and (every or not m["unlinked"])]
+    if shard:
+        linked = sorted(linked)[shard[0] - 1::shard[1]]
     skipped = {}
     if mods:
         linked, skipped = only_mods(linked, json.loads((settings.PINS / f"{loader}-{frm}.json").read_text(encoding="utf-8"))["mods"], mods)
@@ -488,7 +490,8 @@ def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck
     # and the platform's copy for the new release is the one players run. Other mods start with the mods and libraries
     # they need.
     pins = json.loads((settings.PINS / f"{loader}-{frm}.json").read_text(encoding="utf-8"))["mods"]
-    pack = settings.ROOT / ".runs" / "exposure" / f"load-{loader}-{frm}-{to}"
+    # A shard has a folder of its own, so two shards can run side by side.
+    pack = settings.ROOT / ".runs" / "exposure" / f"load-{loader}-{frm}-{to}{f'-shard{shard[0]}' if shard else ''}"
     if pack.exists():
         shutil.rmtree(pack)
     # What a mod needs is read from its ported jar, the one the game is given: the port renames the platform modules it
@@ -506,7 +509,7 @@ def load(loader, frm, to, save, mods=None, out=None, game=True, check=startcheck
     left = {**skipped, **left}
     # What the run was asked to prove: every mod that links, or these slugs; compare_loads reads a mod main started and
     # this run did not as a regression only inside it.
-    scope = sorted(mods) if mods else "all"
+    scope = sorted(mods) if mods else f"shard {shard[0]}/{shard[1]}" if shard else "all"
     if not chosen:
         # Nothing to start (no asked mod links, or none has what it needs): the receipt says why each mod was not started,
         # and the run fails, so a proof that started no game never passes for one that did.
