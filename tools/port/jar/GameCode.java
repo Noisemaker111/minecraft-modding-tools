@@ -600,6 +600,51 @@ final class GameCode {
         return seen ? out : null;
     }
 
+    /**
+     * {owner, name, desc} (this release's names) of the static call whose result every return of a method gives straight
+     * back; null unless there is one call and every return is of it, or the method is not in the jar.
+     */
+    String[] returnedThrough(String owner, String name, String desc) {
+        Set<String> calls = new HashSet<>();
+        String[] last = { null };
+        boolean seen = read(owner, name, desc, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES, (access, first) -> new MethodVisitor(Opcodes.ASM9) {
+            @Override
+            public void visitMethodInsn(int op, String o, String n, String d, boolean itf) {
+                last[0] = op == Opcodes.INVOKESTATIC ? names.cls(o) + " " + names.method(o, n, d) + " " + names.desc(d) : null;
+            }
+
+            @Override
+            public void visitInsn(int op) {
+                if (op >= Opcodes.IRETURN && op <= Opcodes.RETURN) {
+                    calls.add(String.valueOf(last[0]));
+                }
+                last[0] = null;
+            }
+
+            @Override
+            public void visitVarInsn(int op, int v) {
+                last[0] = null;
+            }
+
+            @Override
+            public void visitTypeInsn(int op, String type) {
+                last[0] = null;
+            }
+
+            @Override
+            public void visitFieldInsn(int op, String o, String n, String d) {
+                last[0] = null;
+            }
+
+            @Override
+            public void visitLdcInsn(Object value) {
+                last[0] = null;
+            }
+        });
+        String one = calls.size() == 1 ? calls.iterator().next() : null;
+        return !seen || one == null || one.equals("null") ? null : one.split(" ");
+    }
+
     Set<Integer> localStores(String owner, String name, String desc) {
         Set<Integer> out = new HashSet<>();
         boolean seen = read(owner, name, desc, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES, (access, first) -> new MethodVisitor(Opcodes.ASM9) {

@@ -156,6 +156,7 @@ public final class JarPort {
         final Map<String, List<EventBuses.Listener>> split; // mixed subscriber -> its mod-bus listeners, moved to a companion
         final Map<String, byte[]> bytes; // class -> its bytes as read, for what a method body reads
         final Map<String, MixinRetargets.Injector> injectors; // mixin class.handler+desc -> its @Inject, @Redirect...
+        final Map<String, MixinRetargets.Injector> wraps; // mixin class.handler+desc -> its @WrapMethod's methods
         Map<String, String> retargets = new HashMap<>(); // class.handler+desc + " " + annotation string -> what is written instead
         Map<String, String[]> points = new HashMap<>(); // class.handler+desc + " " + an @At's value, target and ordinal -> those written instead
         Map<String, Map<String, String>> localNames = new HashMap<>(); // class.handler+desc -> a local's old name -> its new one
@@ -202,6 +203,7 @@ public final class JarPort {
             this.split = new HashMap<>();
             this.bytes = new HashMap<>();
             this.injectors = new HashMap<>();
+            this.wraps = new HashMap<>();
             this.references = new HashMap<>();
             this.grants = new TreeSet<>();
             this.kept = new HashSet<>();
@@ -233,6 +235,7 @@ public final class JarPort {
             this.split = base.split;
             this.bytes = base.bytes;
             this.injectors = base.injectors;
+            this.wraps = base.wraps;
             this.requires = base.requires;
             this.foreign = base.foreign;
             this.modAnnotated = base.modAnnotated;
@@ -2951,6 +2954,7 @@ public final class JarPort {
         mod.subscriberValues.putAll(firstMod.subscriberValues);
         mod.listenerMethods.putAll(firstMod.listenerMethods);
         mod.injectors.putAll(firstMod.injectors);
+        mod.wraps.putAll(firstMod.wraps);
         mod.retargets.putAll(firstMod.retargets);
         mod.points.putAll(firstMod.points);
         mod.localNames.putAll(firstMod.localNames);
@@ -3245,6 +3249,11 @@ public final class JarPort {
                             }
                             if (annotation.equals(MixinMembers.SHADOW) || annotation.equals(MixinMembers.OVERWRITE)) {
                                 mod.shadowMethods.add(rc.name + "." + name + desc);
+                            }
+                            if (annotation.equals(MixinRetargets.WRAP_METHOD)) {
+                                MixinRetargets.Injector inj = new MixinRetargets.Injector(annotation, new ArrayList<>(), new ArrayList<>(), new int[] { -1 }, new int[] { -1, -1, -1 }, new boolean[1], new boolean[1]);
+                                mod.wraps.put(rc.name + "." + name + desc, inj);
+                                return MixinRetargets.injection(inj, null);
                             }
                             if (MixinRetargets.INJECTORS.contains(annotation)) {
                                 MixinRetargets.Injector inj = new MixinRetargets.Injector(annotation, new ArrayList<>(), new ArrayList<>(), new int[] { -1 }, new int[] { -1, -1, -1 }, new boolean[1], new boolean[1]);
@@ -3658,6 +3667,7 @@ public final class JarPort {
         src.listeners.forEach((k, v) -> target.listeners.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
         src.listenerMethods.forEach((k, v) -> target.listenerMethods.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
         target.injectors.putAll(src.injectors);
+        target.wraps.putAll(src.wraps);
         target.accessors.putAll(src.accessors);
     }
 
@@ -3772,6 +3782,9 @@ public final class JarPort {
                     mixinMembers.accessor(mod, rc.name, targets, m, mod.accessors.get(key));
                 } else if (!m.name.startsWith("<")) {
                     mixinMembers.shadowMethod(mod, rc.name, targets, m.name, m.desc, m.flags);
+                }
+                if (mod.wraps.containsKey(key)) {
+                    mixinRetargets.wrapConsumer(mod, key, targets, m, mod.wraps.get(key).methods());
                 }
                 MixinRetargets.Injector inj = mod.injectors.get(key);
                 if (inj != null && inj.kind().equals(MixinRetargets.INJECT)) {
@@ -4270,7 +4283,8 @@ public final class JarPort {
                     // A body handed the object it used as its own keeps its code and locals as a static method's.
                     MethodVisitor code = super.visitMethod(handed ? body | Opcodes.ACC_STATIC : body, name + "$mmt", handed ? Split.bodyDesc(adapter, desc) : desc, handed ? null : originalSignature, exceptions);
                     // Where the body's Operation passes on less than it did, the method that does that (Split.visitEnd).
-                    MethodVisitor narrowed = adapter.operation() == null ? null : super.visitMethod(Split.NARROWED, Split.narrowedName(name, desc), Split.NARROWED_DESC, null, null);
+                    MethodVisitor narrowed = adapter.operation() == null && adapter.consumed() == null ? null
+                        : super.visitMethod(Split.NARROWED, Split.narrowedName(name, desc), adapter.consumed() == null ? Split.NARROWED_DESC : Split.givenDesc(desc), null, null);
                     mv = new Split(JarPort.this, mv, staticized ? new Staticize(code) : code, narrowed, self[0], name, desc, access, adapter, mod.selfInterface);
                     mod.change("mixin handler re-declared for its target's new parameters");
                 }

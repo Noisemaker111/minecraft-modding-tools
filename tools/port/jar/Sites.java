@@ -142,6 +142,22 @@ final class Sites extends MethodVisitor {
                 }
             };
         }
+        MixinRetargets.Adapter adapter = desc.equals(MixinRetargets.WRAP_METHOD) ? mod.adapters.get(key) : null;
+        if (adapter != null && adapter.consumed() != null) {
+            // The wrap of a moved method is written as a wrap of the call its result goes into (wrapConsumer).
+            AnnotationVisitor wrap = super.visitAnnotation("Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;", true);
+            AnnotationVisitor method = wrap.visitArray("method");
+            method.visit(null, adapter.consumed().method());
+            method.visitEnd();
+            AnnotationVisitor ats = wrap.visitArray("at");
+            AnnotationVisitor at = ats.visitAnnotation(null, MixinRetargets.AT);
+            at.visit("value", "INVOKE");
+            at.visit("target", adapter.consumed().target());
+            at.visitEnd();
+            ats.visitEnd();
+            wrap.visitEnd();
+            return null;
+        }
         return port.mixinMembers.mixinStrings(mod, targets, av, key);
     }
 
