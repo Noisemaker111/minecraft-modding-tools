@@ -4,7 +4,7 @@
 
 Minecraft Modding Tools (MMT) helps authors port mods, switch loaders and test what actually happens in game. Pack maintainers can diagnose a broken installation, check a proposed repair and find what makes a pack slow.
 
-MMT is also the shared Minecraft knowledge base and Java comparison suite for [MC Hyper](#mmt-in-mc-hyper), a server and client being written in Blood.
+MMT is also the home of the mod-loader tooling for [MC Hyper](#mmt-in-mc-hyper), both of its doors.
 
 <p align="center">
   <a href="https://github.com/Noisemaker111/minecraft-modding-tools/releases/latest/download/mmt-desktop.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download_for_Windows-.exe-5d9c3f?style=for-the-badge"></a>
@@ -26,10 +26,10 @@ This is **Minecraft Modding Tools**, [Noisemaker111/minecraft-modding-tools](htt
 | Repository | What it is | Can you use it? |
 | --- | --- | --- |
 | **minecraft-modding-tools** (this one, `main`) | Desktop app and `mmt` command line for mod authors and pack owners | Yes: the downloads below |
-| [mc-client-hyper](https://github.com/Noisemaker111/mc-client-hyper) | Client that runs the real `client.jar` without a JVM | No: it does not reach a window |
-| [mc-hyper](https://github.com/Noisemaker111/mc-hyper) | Server without a JVM | No: headless tests only |
+| [mc-client-hyper](https://github.com/Noisemaker111/mc-client-hyper) | MC Hyper's pure-Blood client; it belongs in the MC Hyper repo | No verified score yet |
+| [mc-hyper](https://github.com/Noisemaker111/mc-hyper) | MC Hyper: the drop-in and the Blood server | No verified score yet |
 
-Live status and gaps for this tool are tracked in **[SCOPE.md](SCOPE.md)**: what works for a user (passed in a real game), what only loads, and what is not built.
+What this tool's own checks show is in **[SCOPE.md](SCOPE.md)**: what works for a user (passed in a real game), what only loads, and what is not built. No locked scorer covers it.
 
 ## Download
 
@@ -99,7 +99,19 @@ Run `mmt help` for every command and `mmt help <command>` for options.
 
 ## MMT in MC Hyper
 
-MC Hyper is a Minecraft server and client being written in [Blood](https://github.com/anomalyco/blood) to run real game and mod JARs without a JVM. **It is early work: neither side can run a modpack you could play yet.** The client's progress is public in [mc-client-hyper](https://github.com/Noisemaker111/mc-client-hyper).
+MC Hyper's goals:
+
+- **Drop-in speed.** Put one thing into any existing modpack, client or server, any loader, any version, and it runs much faster because of Blood. Nothing else changes for the player. This is one of Jon's core ideas.
+- **A Blood server.** Any mod, plugin, loader and version, and any client version can join it.
+- **A Blood client.** Looks exactly like real Minecraft and beats Java on real FPS.
+- Minecraft Modding Tools is the home of the mod-loader tooling. Client and server live in one MC Hyper repo.
+
+Mods are Java. There is one Blood engine, and mods reach it two ways, both built now:
+
+- **Door one, the drop-in.** The pack keeps real Java, so every mod keeps working. The drop-in swaps Minecraft's heavy systems for the Blood engine.
+- **Door two, no Java at all.** The pack's Java is converted to native code once at install, mixins are woven beforehand, and the result is linked onto the same engine.
+
+**Score:** drop-in, server and client each have no verified score yet. None of them can run a modpack you could play.
 
 MMT is the one place both sides get their Minecraft knowledge from, so a game or loader rule is recorded once:
 
