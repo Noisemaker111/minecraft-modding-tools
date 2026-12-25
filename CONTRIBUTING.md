@@ -54,9 +54,8 @@ and every new session started from it. These four steps keep that from happening
 
 1. **Pick a goal and its step.** Take the goal's `doing` step, or its first `next`. A step names its finish line
    before the work starts: one number, the value that ends it, and the result that would prove the method wrong. A
-   step is a line of work (the learner, stand-ins, mixins), not one type of break. For external contributors, keep a
-   goal on one branch and one PR (pushing with `git pull --rebase` rather than opening a PR per step); internal
-   work lands directly on `main` through `door`.
+   step is a line of work (the learner, stand-ins, mixins), not one type of break. Keep a
+   goal on one branch and one PR (pushing with `git pull --rebase` rather than opening a PR per step).
 2. **Follow the goal's workflow.** Each kind of work has one written workflow, and it is the current method:
 
    | Work | Workflow | Whole-goal number |
@@ -77,8 +76,8 @@ and every new session started from it. These four steps keep that from happening
    is the unit of work, checked in minutes without porting or converting a mod; the sweep over our own corpus is
    the proof at the end of a PR, never what chooses the work. The third hand fix of the same kind still means stop
    and find what produces them.
-4. **Land it when the goal is proven.** Land internal commits directly on `main` through `door` (or merge the goal's
-   PR when CI is green for external contributions). Mark each finished step done in its file
+4. **Land it when the goal is proven.** Merge the goal's
+   PR when CI is green. Mark each finished step done in its file
    (`python bench/record.py step ID done`), record the number, name the next step, and update the workflow if the method
    changed, so `main` always holds the current method.
 
@@ -109,7 +108,7 @@ only helps the mod it was made on is a partial result: say so, and say what woul
 
 ## Making a change
 
-- **Landing changes:** External contributors open one PR per goal (push every commit of the goal to it; keep the latest state in the description). Internal repo landings go straight onto `main` through `door` (`door.json`), which runs the affected checks and lands or refuses; nothing runs after it. Checks that build the demo mod with Gradle take minutes, so run `bun bench/run-tests.ts --all` by hand before a change to the porter or the demo mod.
+- **Landing changes:** Open one PR per goal (push every commit of the goal to it; keep the latest state in the description). The pull request's checks run what the change affects, and nothing runs after the merge. Checks that build the demo mod with Gradle take minutes, so run `bun bench/run-tests.ts --all` by hand before a change to the porter or the demo mod.
 - **Title it like a line in the release notes, because it becomes one.** Say what a user can now do, in plain words,
   under about 50 characters: "Diorama builds maps 2-3x faster", "Convert more Fabric mods to NeoForge".
   - No round or batch numbers.
