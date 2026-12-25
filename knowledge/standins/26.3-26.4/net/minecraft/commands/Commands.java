@@ -21,38 +21,41 @@ import net.minecraft.commands.arguments.StringArgument;
  */
 public final class Commands {
     public static RequiredArgumentBuilder argument(String name, ArgumentType type) {
-        return net.minecraft.commands.Commands.argument(name, games(type));
+        return net.minecraft.commands.Commands.argument(name, Games.of(type));
     }
 
-    private static ArgumentType games(ArgumentType type) {
-        if (type instanceof BoolArgumentType) {
-            return BooleanArgument.bool();
+    /** The game's own type for one of brigadier's; any other type as it came. */
+    public static final class Games {
+        public static ArgumentType of(ArgumentType type) {
+            if (type instanceof BoolArgumentType) {
+                return BooleanArgument.bool();
+            }
+            if (type instanceof StringArgumentType) {
+                StringArgumentType.StringType kind = ((StringArgumentType) type).getType();
+                return kind == StringArgumentType.StringType.SINGLE_WORD ? StringArgument.word()
+                    : kind == StringArgumentType.StringType.GREEDY_PHRASE ? StringArgument.greedyString() : StringArgument.string();
+            }
+            if (type instanceof IntegerArgumentType) {
+                IntegerArgumentType of = (IntegerArgumentType) type;
+                int min = of.getMinimum(), max = of.getMaximum();
+                return max != Integer.MAX_VALUE ? IntegerArgument.integer(min, max) : min != Integer.MIN_VALUE ? IntegerArgument.integer(min) : IntegerArgument.integer();
+            }
+            if (type instanceof LongArgumentType) {
+                LongArgumentType of = (LongArgumentType) type;
+                long min = of.getMinimum(), max = of.getMaximum();
+                return max != Long.MAX_VALUE ? LongArgument.longArg(min, max) : min != Long.MIN_VALUE ? LongArgument.longArg(min) : LongArgument.longArg();
+            }
+            if (type instanceof FloatArgumentType) {
+                FloatArgumentType of = (FloatArgumentType) type;
+                float min = of.getMinimum(), max = of.getMaximum();
+                return max != Float.MAX_VALUE ? FloatArgument.floatArg(min, max) : min != -Float.MAX_VALUE ? FloatArgument.floatArg(min) : FloatArgument.floatArg();
+            }
+            if (type instanceof DoubleArgumentType) {
+                DoubleArgumentType of = (DoubleArgumentType) type;
+                double min = of.getMinimum(), max = of.getMaximum();
+                return max != Double.MAX_VALUE ? DoubleArgument.doubleArg(min, max) : min != -Double.MAX_VALUE ? DoubleArgument.doubleArg(min) : DoubleArgument.doubleArg();
+            }
+            return type;
         }
-        if (type instanceof StringArgumentType) {
-            StringArgumentType.StringType kind = ((StringArgumentType) type).getType();
-            return kind == StringArgumentType.StringType.SINGLE_WORD ? StringArgument.word()
-                : kind == StringArgumentType.StringType.GREEDY_PHRASE ? StringArgument.greedyString() : StringArgument.string();
-        }
-        if (type instanceof IntegerArgumentType) {
-            IntegerArgumentType of = (IntegerArgumentType) type;
-            int min = of.getMinimum(), max = of.getMaximum();
-            return max != Integer.MAX_VALUE ? IntegerArgument.integer(min, max) : min != Integer.MIN_VALUE ? IntegerArgument.integer(min) : IntegerArgument.integer();
-        }
-        if (type instanceof LongArgumentType) {
-            LongArgumentType of = (LongArgumentType) type;
-            long min = of.getMinimum(), max = of.getMaximum();
-            return max != Long.MAX_VALUE ? LongArgument.longArg(min, max) : min != Long.MIN_VALUE ? LongArgument.longArg(min) : LongArgument.longArg();
-        }
-        if (type instanceof FloatArgumentType) {
-            FloatArgumentType of = (FloatArgumentType) type;
-            float min = of.getMinimum(), max = of.getMaximum();
-            return max != Float.MAX_VALUE ? FloatArgument.floatArg(min, max) : min != -Float.MAX_VALUE ? FloatArgument.floatArg(min) : FloatArgument.floatArg();
-        }
-        if (type instanceof DoubleArgumentType) {
-            DoubleArgumentType of = (DoubleArgumentType) type;
-            double min = of.getMinimum(), max = of.getMaximum();
-            return max != Double.MAX_VALUE ? DoubleArgument.doubleArg(min, max) : min != -Double.MAX_VALUE ? DoubleArgument.doubleArg(min) : DoubleArgument.doubleArg();
-        }
-        return type;
     }
 }
