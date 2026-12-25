@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.regex.*;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.zip.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.commons.ClassRemapper;
@@ -307,6 +309,8 @@ final class StandinClasses {
      *   R name(Owner self, A...)   the old instance method Owner.name(A...)R      (a field: T name(Owner self), void name(Owner, T))
      *   R name(A...)               the old static method, or static field read
      *   Owner init(A...)           the old constructor Owner(A...)
+     *   T last(A...)               the value for the parameter T the constructor Owner(A...) gained at its end, in
+     *                              new Owner(A...) and in a subclass's super(A...) alike
      * A stand-in whose old class the new release no longer has stands in for the class itself: references to the class
      * are moved to it. A port that uses a stand-in carries its classes (bundle), so a later update ports them as mod code.
      */
@@ -376,6 +380,9 @@ final class StandinClasses {
                 String all = "(" + String.join("", Arrays.stream(params).map(Type::getDescriptor).toList()) + ")";
                 String target = Exposure.dotted(name) + "." + n;
                 StringBuilder args = new StringBuilder();
+                if (n.equals("last") && lastArgument(old, now, params, ret, target)) {
+                    continue;
+                }
                 String member = null, matched = null, found;
                 boolean receiver = false;
                 if (n.equals("init") && ret.getSort() == Type.OBJECT && (found = oldMember(old, "<init>", false, all + "V")) != null) {
@@ -420,6 +427,20 @@ final class StandinClasses {
                 }
             }
         }
+    }
+
+    /** Adds the rule a stand-in's last(A...) gives: the old Owner(A...) is Owner(A..., last(A...)). False when it answers none. */
+    boolean lastArgument(String old, String now, Type[] params, Type ret, String target) {
+        String all = "(" + String.join("", Arrays.stream(params).map(Type::getDescriptor).toList());
+        String found = oldMember(old, "<init>", false, all + ")V");
+        GameDiff.Cls made = port.b.classes.get(now);
+        if (found == null || made == null || !made.methods.containsKey("<init>" + all + ret.getDescriptor() + ")V")) {
+            return false;
+        }
+        String args = IntStream.rangeClosed(1, params.length).mapToObj(i -> "$" + i).collect(Collectors.joining(", "));
+        port.fixes.computeIfAbsent(old, k -> new ArrayList<>()).add(0, new JarPort.Fix("standin " + Exposure.dotted(old) + ".<init>",
+            Pattern.compile("<init>"), found.substring(0, found.indexOf(')') + 1), "new " + Exposure.dotted(now) + "(" + args + ", " + target + "(" + args + "))"));
+        return true;
     }
 
     /**

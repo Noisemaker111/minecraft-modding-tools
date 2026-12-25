@@ -261,10 +261,15 @@ final class Sites extends MethodVisitor {
 
     @Override
     public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
-        String[] invoked = opcode == Opcodes.INVOKEINTERFACE && !mod.invokers.isEmpty() ? mod.invokers.get(owner + "." + name + desc) : null;
+        String[] invoked = (opcode == Opcodes.INVOKEINTERFACE || opcode == Opcodes.INVOKESTATIC) && !mod.invokers.isEmpty()
+            ? mod.invokers.get(owner + "." + name + desc) : null;
         if (invoked != null) {
             touch();
-            invoke(invoked);
+            if (opcode == Opcodes.INVOKESTATIC) {
+                visitMethodInsn(opcode, invoked[0], invoked[1], invoked[2], false);
+            } else {
+                invoke(invoked);
+            }
             return;
         }
         fresh = false;
