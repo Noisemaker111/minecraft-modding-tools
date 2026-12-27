@@ -22,7 +22,8 @@ jobs:
   linux:
     name: ${{ github.event.pull_request.draft && 'draft, linux not run' || 'linux' }}
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
+    # arm64: 4 whole cores (x64's 4 are 2 with hyper-threading); the checks are CPU-bound. Windows covers x64.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 8
     steps:
       # Full history on push so --base github.event.before always resolves across multi-commit pushes.
@@ -47,8 +48,8 @@ jobs:
             ~/.gradle/jdks
             ~/.mmt/jdks
             ~/.mmt/test-libs
-          key: ci-${{ runner.os }}-${{ hashFiles('fixtures/prism-lab/build.gradle', 'fixtures/prism-lab/settings.gradle', 'fixtures/prism-lab/gradle.properties', 'fixtures/prism-lab/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: ci-${{ runner.os }}-
+          key: ci-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('fixtures/prism-lab/build.gradle', 'fixtures/prism-lab/settings.gradle', 'fixtures/prism-lab/gradle.properties', 'fixtures/prism-lab/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: ci-${{ runner.os }}-${{ runner.arch }}-
       - name: Offline checks
         run: bun bench/run-tests.ts ${{ github.event_name == 'pull_request' && '--base HEAD^1' || (github.event_name == 'push' && format('--base {0}', github.event.before) || '--all') }}
       - name: Stop Gradle before the cache save

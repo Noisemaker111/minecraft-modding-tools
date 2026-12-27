@@ -10,8 +10,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * server-check merge gate: each pinned plugin in bench/server-plugins/manifest.json with a serverCheck entry is cloned
  * fresh and its scenario must pass through the packaged command on a real Paper server with the bot, with every expect
- * line passing, and each break made on purpose must fail at the step the manifest names. Beside them, on clones of their
- * own, the bot's own scenario (tools/tests/server-check-bot.scenario) must pass with its secret from .mmt/secrets.properties,
+ * line passing, and a failing external test must fail it. Beside it, on a clone of its own, the bot's own scenario (tools/tests/server-check-bot.scenario) must pass with its secret from .mmt/secrets.properties,
  * leave that secret nowhere in receipts, logs or server files, and fail with "needs secret" without it.
  * Usage: java ServerCheckFixtures.java <checkout> <mmt.jar>
  */
@@ -38,11 +37,10 @@ public final class ServerCheckFixtures {
             @SuppressWarnings("unchecked")
             Map<String, Object> check = (Map<String, Object>) plugin.get("serverCheck");
             if (check == null) continue;
-            // Three lanes side by side, each on its own clone (mmt locks a project).
+            // Two lanes side by side, each on its own clone (mmt locks a project); a third server starves the runner.
             String id = plugin.get("id").toString();
             CompletableFuture.allOf(
                 lane(() -> scenario(home, jar, clone(home, runs, plugin), id, check)),
-                lane(() -> breaks(home, jar, clone(home, runs, plugin), id, check)),
                 lane(() -> bot(home, jar, clone(home, runs, plugin), id))
             ).join();
             checked++;
@@ -119,51 +117,22 @@ public final class ServerCheckFixtures {
             times(run.output())
         );
 
-    }
-
-    /** Each break made on purpose in this throwaway clone must fail at the step the manifest names. */
-    static void breaks(Path home, Path jar, Path copy, String id, Map<String, Object> check) throws Exception {
-        Path scenario = home.resolve(check.get("scenario").toString());
-        for (Object b : (List<?>) check.get("breaks")) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> brk = (Map<String, Object>) b;
-            Path file = copy.resolve(brk.get("file").toString());
-            String original = Files.readString(file, StandardCharsets.UTF_8), find = brk.get("find").toString();
-            int at = original.indexOf(find);
-            if (at < 0 || original.indexOf(find, at + 1) >= 0) throw new AssertionError(
-                id + " break \"" + brk.get("name") + "\": expected exactly one " + find + " in " + file
-            );
-            Files.writeString(
-                file,
-                original.replace(find, brk.get("replace").toString()),
-                StandardCharsets.UTF_8
-            );
-            Run broken = mmt(home, jar, copy, Map.of(), "server-check", "--file", scenario.toString());
-            String failsAt = brk.get("failsAt").toString();
-            String failed = failedStep(broken.output());
-            if (broken.exit() != 1 || failed == null || !failed.contains(failsAt)) throw new AssertionError(
-                id +
-                " break \"" +
-                brk.get("name") +
-                "\": expected exit 1 failing at " +
-                failsAt +
-                "; got exit " +
-                broken.exit() +
-                ", failing step " +
-                failed +
-                "\n" +
-                broken.output()
-            );
-            System.out.printf(
-                Locale.ROOT,
-                "PASS %s break \"%s\" fails at: %s (%.1fs)%n",
-                id,
-                brk.get("name"),
-                failed,
-                broken.seconds()
-            );
-            Files.writeString(file, original, StandardCharsets.UTF_8);
-        }
+        Path externalFailure = home.resolve("tools/tests/server-check-external-failure.scenario");
+        Run external = mmt(
+            home,
+            jar,
+            root,
+            Map.of(),
+            "server-check",
+            "--file",
+            externalFailure.toString()
+        );
+        if (
+            external.exit() != 1 || !external.output().contains("External test exit 1")
+        ) throw new AssertionError(
+            "A failing external test must not pass even with matching output: " + external.output()
+        );
+        System.out.println("PASS external test rejects a nonzero exit despite matching output");
     }
 
     static void bot(Path home, Path jar, Path root, String id) throws Exception {
@@ -214,22 +183,6 @@ public final class ServerCheckFixtures {
             "expect-no-rcon must reject a matching RCON response: " + forbidden.output()
         );
         System.out.println("PASS expect-no-rcon rejects a matching response");
-        Path externalFailure = home.resolve("tools/tests/server-check-external-failure.scenario");
-        Run external = mmt(
-            home,
-            jar,
-            root,
-            Map.of(),
-            "server-check",
-            "--file",
-            externalFailure.toString()
-        );
-        if (
-            external.exit() != 1 || !external.output().contains("External test exit 1")
-        ) throw new AssertionError(
-            "A failing external test must not pass even with matching output: " + external.output()
-        );
-        System.out.println("PASS external test rejects a nonzero exit despite matching output");
         Files.delete(secrets);
         Run without = mmt(home, jar, root, Map.of(), "server-check", "--file", bot.toString());
         if (

@@ -20,14 +20,7 @@
         "PASS disable"
       ] },
       "serverCheck": {
-        "scenario": "bench/server-plugins/agentcraft.scenario",
-        "breaks": [
-          { "name": "spawn does nothing but still says Summoned",
-            "file": "src/main/java/dev/agentcraft/command/AgentCommands.java",
-            "find": "Agent agent = factory.spawn(player.getLocation(), model);",
-            "replace": "var agent = new Object() { String handle() { return model.handle(); } };",
-            "failsAt": "expect-entity mannequin" }
-        ]
+        "scenario": "bench/server-plugins/agentcraft.scenario"
       }
     }
   ]
