@@ -116,8 +116,7 @@ jobs:
           retention-days: 7
   server-check:
     if: ${{ !github.event.pull_request.draft }}
-    # arm64: 4 whole cores (x64's 4 are 2 with hyper-threading), and two Paper servers need them.
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -139,8 +138,8 @@ jobs:
             ~/.mmt/jdks
             ~/.mmt/servers
             ~/.mmt/tools
-          key: server-check-${{ runner.arch }}-${{ hashFiles('bench/server-plugins/manifest.json', 'knowledge/mcprotocollib.json', 'knowledge/viaproxy.json') }}
-          restore-keys: server-check-${{ runner.arch }}-
+          key: server-check-${{ hashFiles('bench/server-plugins/manifest.json', 'knowledge/mcprotocollib.json', 'knowledge/viaproxy.json') }}
+          restore-keys: server-check-
       - run: java tools/cli/Bootstrap.java . package --json
       - name: Plugins on a real Paper server through mmt
         run: java tools/tests/ServerCheckFixtures.java . build/distributions/mmt.jar
