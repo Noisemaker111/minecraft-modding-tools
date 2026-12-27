@@ -19,7 +19,7 @@
  *   bench/test_record.py), and a python test also runs for the bench modules it imports and the paths they name;
  * - the porter's sources run the porter's tests and self-test's port suites; any other code the jar carries runs the
  *   jar's checks and every self-test suite, and the checks that cost a Gradle build only when it is on their path
- *   (Check.area); a change to this runner runs every check;
+ *   (Check.area); a change to this runner runs every check, with fast as its one Gradle build;
  * - a file nothing reads (a doc) runs nothing, and the run says so.
  * When no code the jar carries changed, self-test runs from the checkout (tools/cli/Bootstrap.java, as ./mmt does)
  * instead of building the jar first. Before (bench/run_tests.py) a check ran when any file of its whole lane changed, so
@@ -607,7 +607,13 @@ const javaClass = (path: string) => basename(path, ".java");
 
 /** The checks of names that changed files can affect, file by file. */
 export function affected(changed: string[], names: string[]): Plan {
-  if (changed.some((f) => RUNNER.includes(f))) return { ...everything(names), why: [`${changed.find((f) => RUNNER.includes(f))} decides what runs: every check`] };
+  const runner = changed.find((f) => RUNNER.includes(f));
+  if (runner) {
+    // Every check the runner could have broken, with one Gradle build (fast: the fixture copy, the lanes, the daemon
+    // stop). The other Gradle checks each start one test file; all of them at once took over 3 minutes.
+    const kept = names.filter((n) => n === "fast" || !CHECKS[n].area);
+    return { ...everything(kept), why: [`${runner} decides what runs: every check, with fast as its one Gradle build`] };
+  }
   const plan = emptyPlan();
   const suiteOf = new Map([...suites()].map(([name, main]) => [`tools/tests/${main}.java`, name]));
   const porterTests = new Set(jarPortTests());

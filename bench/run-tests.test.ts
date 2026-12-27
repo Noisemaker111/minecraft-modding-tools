@@ -108,10 +108,10 @@ test("any stand-in edit runs jar-port without triggering jar-wide Gradle/package
   expect(selfTestFromSource([unnamed, "knowledge/fixes.json"], both)).toBe(true);
 });
 
-test("a change to how checks are picked or run runs every check", () => {
+test("a change to how checks are picked or run runs every check, with one Gradle build", () => {
   for (const runner of RUNNER) {
     const plan = affected([runner], names);
-    expect([...plan.checks].sort()).toEqual([...names].sort());
+    expect([...plan.checks].sort()).toEqual(names.filter((n) => n === "fast" || !CHECKS[n].area).sort());
     expect(plan.suites).toBe("all");
   }
 });
