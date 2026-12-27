@@ -81,10 +81,14 @@ test("other code the jar carries runs every suite, and only the jar checks it ca
 });
 
 test("a change on the Gradle path runs the checks that build through it", () => {
-  for (const file of ["tools/cli/Build.java", "fixtures/prism-lab/build.gradle"]) {
-    const plan = affected([file], names);
-    for (const n of ["fast", "fastlane-isolation", "port-plan", "build-setup"]) expect(plan.checks.has(n)).toBe(true);
-  }
+  const demo = affected(["fixtures/prism-lab/build.gradle"], names);
+  for (const n of ["fast", "fastlane-isolation", "port-plan", "build-setup"]) expect(demo.checks.has(n)).toBe(true);
+  const build = affected(["tools/cli/Build.java"], names);
+  for (const n of ["fast", "fastlane-isolation", "build-setup"]) expect(build.checks.has(n)).toBe(true);
+  // Dispatch and launchers: proven on the plain Gradle projects, without the demo mod's Minecraft.
+  const dispatch = affected(["tools/cli/Mmt.java"], names);
+  expect(dispatch.checks.has("fastlane-isolation") && dispatch.checks.has("build-setup")).toBe(true);
+  expect(dispatch.checks.has("fast")).toBe(false);
   const fast = affected(["tools/cli/FastLane.java"], names);
   expect(fast.checks.has("fast") && fast.checks.has("fastlane-isolation")).toBe(true);
   expect(fast.checks.has("port-plan") || fast.checks.has("build-setup")).toBe(false);

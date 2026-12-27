@@ -227,10 +227,13 @@ type Check = {
   reads?: (changed: string[]) => string[];
 };
 
-/** What every Gradle build through mmt goes through: the launchers, dispatch, JDKs, the project model and the demo mod. */
-const BUILD_PATH = ["mmt(\\.cmd)?$", "tools/launcher/", "tools/bootstrap-jre", "fixtures/prism-lab/",
-  "tools/cli/(Bootstrap|Mmt|Support|Build|Run|Runtimes|JdkDownloads|GradleWrapper|JavaTools|ProjectModel|ProjectLock|Json)\\.java$", "tools/cli/gradle\\."];
-const area = (...more: string[]) => new RegExp(`^(${[...BUILD_PATH, ...more].join("|")})`);
+/** The code a mod project's build goes through: the project model, Gradle and the demo mod. GENERIC is what every
+ * command starts through (launchers, dispatch, JDKs): a break there shows on any Gradle build, so fastlane-isolation's
+ * plain project and build-setup prove it without also building the demo mod's Minecraft. */
+const BUILD_PATH = ["fixtures/prism-lab/", "tools/cli/(Build|ProjectModel|GradleWrapper)\\.java$", "tools/cli/gradle\\."];
+const GENERIC = ["mmt(\\.cmd)?$", "tools/launcher/", "tools/bootstrap-jre",
+  "tools/cli/(Bootstrap|Mmt|Support|Run|Runtimes|JdkDownloads|JavaTools|ProjectLock|Json)\\.java$"];
+const area = (...paths: string[]) => new RegExp(`^(${paths.join("|")})`);
 const AGENT = /^(tools\/agent\/|tools\/cli\/(Bootstrap|Mmt|Game|Runtimes|Run)\.java$|tools\/perf\/lib\/asm|fixtures\/prism-lab\/)/;
 
 /** The checks that can answer differently on Windows: the .cmd launcher, the extracted ZIP, and the two agents injected
@@ -335,8 +338,8 @@ export const CHECKS: Record<string, Check> = {
       return [{ argv: java([...start, "self-test", "--root", ".", ...only]), env: selfTestEnv }];
     },
   },
-  fast: { jar: true, area: area("tools/cli/(FastLane|TestResults)\\.java$"), steps: onFixture("fast", (root) => java(["-jar", JAR, "fast", "--root", root, "--json"])) },
-  "port-plan": { jar: true, area: area("tools/cli/(PortPlan|LibraryPort)\\.java$"), tests: ["tools/tests/PortPlanCacheTest.java"], steps: onFixture("port-plan", (root) => java(["tools/tests/PortPlanCacheTest.java", root, JAR])) },
+  fast: { jar: true, area: area(...BUILD_PATH, "tools/cli/(FastLane|TestResults)\\.java$"), steps: onFixture("fast", (root) => java(["-jar", JAR, "fast", "--root", root, "--json"])) },
+  "port-plan": { jar: true, area: area("fixtures/prism-lab/", "tools/cli/(PortPlan|LibraryPort)\\.java$"), tests: ["tools/tests/PortPlanCacheTest.java"], steps: onFixture("port-plan", (root) => java(["tools/tests/PortPlanCacheTest.java", root, JAR])) },
   "legacy-agent": {
     jar: true,
     area: AGENT,
@@ -353,8 +356,8 @@ export const CHECKS: Record<string, Check> = {
       return [{ argv: java(["tools/tests/LegacyAgentPropertiesTest.java"]), env }];
     },
   },
-  "fastlane-isolation": { jar: true, area: area("tools/cli/(FastLane|TestResults)\\.java$"), tests: ["tools/tests/FastLaneIsolationTest.java"], steps: async () => [{ argv: java(["tools/tests/FastLaneIsolationTest.java", ".", JAR]) }] },
-  "build-setup": { jar: true, area: area("tools/cli/BuildSecrets\\.java$"), tests: ["tools/tests/BuildSetupTest.java"], steps: async () => [{ argv: java(["tools/tests/BuildSetupTest.java", ".", JAR]) }] },
+  "fastlane-isolation": { jar: true, area: area(...BUILD_PATH, ...GENERIC, "tools/cli/(FastLane|TestResults)\\.java$"), tests: ["tools/tests/FastLaneIsolationTest.java"], steps: async () => [{ argv: java(["tools/tests/FastLaneIsolationTest.java", ".", JAR]) }] },
+  "build-setup": { jar: true, area: area(...BUILD_PATH, ...GENERIC, "tools/cli/BuildSecrets\\.java$"), tests: ["tools/tests/BuildSetupTest.java"], steps: async () => [{ argv: java(["tools/tests/BuildSetupTest.java", ".", JAR]) }] },
   "jar-port": {
     jar: false,
     tests: ["tools/tests/TestMains.java"],
@@ -388,7 +391,7 @@ export const CHECKS: Record<string, Check> = {
     },
   },
   fingerprint: { jar: true, area: /^tools\/cli\/(Fingerprint|Bootstrap|Mmt)/, tests: ["bench/test_fingerprint.py"], steps: async () => [{ argv: [PYTHON_EXE, "bench/test_fingerprint.py", JAR] }] },
-  "runtime-natives": { jar: true, area: area(), systems: ["posix"], tests: ["tools/tests/RuntimeNativesTest.java"], steps: async () => [{ argv: java(["tools/tests/RuntimeNativesTest.java", ".", JAR]) }] },
+  "runtime-natives": { jar: true, area: area(...BUILD_PATH), systems: ["posix"], tests: ["tools/tests/RuntimeNativesTest.java"], steps: async () => [{ argv: java(["tools/tests/RuntimeNativesTest.java", ".", JAR]) }] },
   "hidden-window": { jar: true, area: AGENT, systems: ["nt"], tests: ["tools/tests/BackgroundWindowsTest.java"], steps: onFixture("hidden-window", (root) => java(["tools/tests/BackgroundWindowsTest.java", root, JAR])) },
   python: {
     jar: false,

@@ -10,8 +10,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * server-check merge gate: each pinned plugin in bench/server-plugins/manifest.json with a serverCheck entry is cloned
  * fresh and its scenario must pass through the packaged command on a real Paper server with the bot, with every expect
- * line passing, then each break made on purpose must fail at the step the manifest names. Beside it, on a second clone,
- * the bot's own scenario (tools/tests/server-check-bot.scenario) must pass with its secret from .mmt/secrets.properties,
+ * line passing, and each break made on purpose must fail at the step the manifest names. Beside them, on clones of their
+ * own, the bot's own scenario (tools/tests/server-check-bot.scenario) must pass with its secret from .mmt/secrets.properties,
  * leave that secret nowhere in receipts, logs or server files, and fail with "needs secret" without it.
  * Usage: java ServerCheckFixtures.java <checkout> <mmt.jar>
  */
@@ -38,22 +38,33 @@ public final class ServerCheckFixtures {
             @SuppressWarnings("unchecked")
             Map<String, Object> check = (Map<String, Object>) plugin.get("serverCheck");
             if (check == null) continue;
-            // Two servers side by side, each on its own clone (mmt locks a project).
-            var bot = CompletableFuture.runAsync(() -> {
-                try {
-                    bot(home, jar, clone(home, runs, plugin), plugin.get("id").toString());
-                } catch (Exception e) {
-                    throw new CompletionException(e);
-                }
-            });
-            scenario(home, jar, clone(home, runs, plugin), plugin.get("id").toString(), check);
-            bot.join();
+            // Three lanes side by side, each on its own clone (mmt locks a project).
+            String id = plugin.get("id").toString();
+            CompletableFuture.allOf(
+                lane(() -> scenario(home, jar, clone(home, runs, plugin), id, check)),
+                lane(() -> breaks(home, jar, clone(home, runs, plugin), id, check)),
+                lane(() -> bot(home, jar, clone(home, runs, plugin), id))
+            ).join();
             checked++;
         }
         if (checked == 0) throw new AssertionError(
             "bench/server-plugins/manifest.json has no plugin with a serverCheck entry"
         );
         System.out.println("PASS server-check fixtures");
+    }
+
+    interface Lane {
+        void run() throws Exception;
+    }
+
+    static CompletableFuture<Void> lane(Lane lane) {
+        return CompletableFuture.runAsync(() -> {
+            try {
+                lane.run();
+            } catch (Exception e) {
+                throw new CompletionException(e);
+            }
+        }, task -> new Thread(task).start());
     }
 
     static Path clone(Path home, Path runs, Map<String, Object> plugin) throws Exception {
@@ -108,9 +119,11 @@ public final class ServerCheckFixtures {
             times(run.output())
         );
 
-        // Each break made on purpose in a throwaway copy must fail at the step the manifest names.
-        Path copy = Files.createTempDirectory(root.getParent(), id + "-broken-").resolve(id);
-        copyTree(root, copy);
+    }
+
+    /** Each break made on purpose in this throwaway clone must fail at the step the manifest names. */
+    static void breaks(Path home, Path jar, Path copy, String id, Map<String, Object> check) throws Exception {
+        Path scenario = home.resolve(check.get("scenario").toString());
         for (Object b : (List<?>) check.get("breaks")) {
             @SuppressWarnings("unchecked")
             Map<String, Object> brk = (Map<String, Object>) b;
@@ -259,21 +272,6 @@ public final class ServerCheckFixtures {
         if (at < 0) return "";
         int end = output.indexOf('.', output.indexOf("scenario", at));
         return output.substring(at + 7, end < 0 ? Math.min(output.length(), at + 80) : end);
-    }
-
-    static void copyTree(Path from, Path to) throws IOException {
-        try (var walk = Files.walk(from)) {
-            for (Path p : walk.toList()) {
-                Path rel = from.relativize(p);
-                if (
-                    rel.getNameCount() > 0 &&
-                    Set.of(".git", ".gradle", "build", ".mmt", ".runs").contains(rel.getName(0).toString())
-                ) continue;
-                Path target = to.resolve(rel.toString());
-                if (Files.isDirectory(p)) Files.createDirectories(target);
-                else Files.copy(p, target, StandardCopyOption.COPY_ATTRIBUTES);
-            }
-        }
     }
 
     static Run mmt(Path home, Path jar, Path root, Map<String, String> env, String... args) throws Exception {
