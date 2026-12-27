@@ -8,6 +8,7 @@
  *     bun bench/run-tests.ts --only NAME,...  some of them (package runs first when one needs the jar)
  *     bun bench/run-tests.ts --landing        what door runs: a check that builds the demo mod with Gradle (minutes) runs only
  *                                             when its own test changed (nothing runs after a landing: use --all by hand)
+ *     bun bench/run-tests.ts --windows        only the checks that can answer differently on Windows (CI's Windows job)
  *     bun bench/run-tests.ts --list           the names
  *
  * A run picks checks file by file, from the files changed against origin/main (committed or not).
@@ -16,8 +17,9 @@
  *   suite, or the check whose command names it; a helper test class runs the tests that name it;
  * - a data file runs the tests that name its path (knowledge/fixes.json: self-test's rules and port-repair suites, and
  *   bench/test_record.py), and a python test also runs for the bench modules it imports and the paths they name;
- * - the porter's sources run the porter's tests and self-test's port suites; any other code the jar carries runs every
- *   check of the jar; a change to this runner runs every check;
+ * - the porter's sources run the porter's tests and self-test's port suites; any other code the jar carries runs the
+ *   jar's checks and every self-test suite, and the checks that cost a Gradle build only when it is on their path
+ *   (Check.area); a change to this runner runs every check;
  * - a file nothing reads (a doc) runs nothing, and the run says so.
  * When no code the jar carries changed, self-test runs from the checkout (tools/cli/Bootstrap.java, as ./mmt does)
  * instead of building the jar first. Before (bench/run_tests.py) a check ran when any file of its whole lane changed, so
@@ -218,9 +220,22 @@ type Check = {
   steps: (plan: Plan, fromSource: boolean) => Promise<Step[]>;
   /** The test sources it runs, so a change to one runs it. */
   tests?: string[];
+  /** Set on a check that costs a Gradle build or more: the code it exercises. Other code the jar carries cannot change
+   * what it sees, so only a match runs it (package compiles the whole jar and self-test runs every suite either way). */
+  area?: RegExp;
   /** Files it compiles or reads itself; a check without reads uses the jar, and runs for any change the jar carries. */
   reads?: (changed: string[]) => string[];
 };
+
+/** What every Gradle build through mmt goes through: the launchers, dispatch, JDKs, the project model and the demo mod. */
+const BUILD_PATH = ["mmt(\\.cmd)?$", "tools/launcher/", "tools/bootstrap-jre", "fixtures/prism-lab/",
+  "tools/cli/(Bootstrap|Mmt|Support|Build|Run|Runtimes|JdkDownloads|GradleWrapper|JavaTools|ProjectModel|ProjectLock|Json)\\.java$", "tools/cli/gradle\\."];
+const area = (...more: string[]) => new RegExp(`^(${[...BUILD_PATH, ...more].join("|")})`);
+const AGENT = /^(tools\/agent\/|tools\/cli\/(Bootstrap|Mmt|Game|Runtimes|Run)\.java$|tools\/perf\/lib\/asm|fixtures\/prism-lab\/)/;
+
+/** The checks that can answer differently on Windows: the .cmd launcher, the extracted ZIP, and the two agents injected
+ * into a game. CI's Windows job runs these (--windows); its Linux job runs every other check. */
+export const WINDOWS_CHECKS = ["package", "zip", "launcher", "legacy-agent", "hidden-window"];
 
 const MMT_HOME = join(homedir(), ".mmt");
 
@@ -320,24 +335,26 @@ export const CHECKS: Record<string, Check> = {
       return [{ argv: java([...start, "self-test", "--root", ".", ...only]), env: selfTestEnv }];
     },
   },
-  fast: { jar: true, steps: onFixture("fast", (root) => java(["-jar", JAR, "fast", "--root", root, "--json"])) },
-  "port-plan": { jar: true, tests: ["tools/tests/PortPlanCacheTest.java"], steps: onFixture("port-plan", (root) => java(["tools/tests/PortPlanCacheTest.java", root, JAR])) },
+  fast: { jar: true, area: area("tools/cli/(FastLane|TestResults)\\.java$"), steps: onFixture("fast", (root) => java(["-jar", JAR, "fast", "--root", root, "--json"])) },
+  "port-plan": { jar: true, area: area("tools/cli/(PortPlan|LibraryPort)\\.java$"), tests: ["tools/tests/PortPlanCacheTest.java"], steps: onFixture("port-plan", (root) => java(["tools/tests/PortPlanCacheTest.java", root, JAR])) },
   "legacy-agent": {
     jar: true,
+    area: AGENT,
     systems: ["nt"],
     tests: ["tools/tests/LegacyAgentPropertiesTest.java"],
-    // Windows: the legacy launch agent in JAVA_TOOL_OPTIONS keeps system properties strings, and Gradle still runs.
+    // Windows: the legacy launch agent in JAVA_TOOL_OPTIONS keeps every system property a string (Gradle fails on one
+    // that is not, which is how this broke; the property check says so in a second, so no Gradle build runs here).
     steps: async () => {
       const root = fixture("legacy-agent");
       const prepared = Bun.spawnSync(java(["-jar", JAR, "legacy-agent", "--root", root, "--json"]), { cwd: ROOT, stdout: "pipe" });
       const lines = prepared.stdout.toString().trim().split(/\r?\n/);
       const agent = JSON.parse(lines[lines.length - 1]).result.agent;
       const env = { JAVA_TOOL_OPTIONS: `"-javaagent:${agent}=legacy" -Dmmt.background=true -Dmmt.quiet=true` };
-      return [{ argv: java(["tools/tests/LegacyAgentPropertiesTest.java"]), env }, { argv: java(["-jar", JAR, "fast", "--root", root, "--refresh", "--json"]), env }];
+      return [{ argv: java(["tools/tests/LegacyAgentPropertiesTest.java"]), env }];
     },
   },
-  "fastlane-isolation": { jar: true, tests: ["tools/tests/FastLaneIsolationTest.java"], steps: async () => [{ argv: java(["tools/tests/FastLaneIsolationTest.java", ".", JAR]) }] },
-  "build-setup": { jar: true, tests: ["tools/tests/BuildSetupTest.java"], steps: async () => [{ argv: java(["tools/tests/BuildSetupTest.java", ".", JAR]) }] },
+  "fastlane-isolation": { jar: true, area: area("tools/cli/(FastLane|TestResults)\\.java$"), tests: ["tools/tests/FastLaneIsolationTest.java"], steps: async () => [{ argv: java(["tools/tests/FastLaneIsolationTest.java", ".", JAR]) }] },
+  "build-setup": { jar: true, area: area("tools/cli/BuildSecrets\\.java$"), tests: ["tools/tests/BuildSetupTest.java"], steps: async () => [{ argv: java(["tools/tests/BuildSetupTest.java", ".", JAR]) }] },
   "jar-port": {
     jar: false,
     tests: ["tools/tests/TestMains.java"],
@@ -370,9 +387,9 @@ export const CHECKS: Record<string, Check> = {
       return steps;
     },
   },
-  fingerprint: { jar: true, tests: ["bench/test_fingerprint.py"], steps: async () => [{ argv: [PYTHON_EXE, "bench/test_fingerprint.py", JAR] }] },
-  "runtime-natives": { jar: true, systems: ["posix"], tests: ["tools/tests/RuntimeNativesTest.java"], steps: async () => [{ argv: java(["tools/tests/RuntimeNativesTest.java", ".", JAR]) }] },
-  "hidden-window": { jar: true, tests: ["tools/tests/BackgroundWindowsTest.java"], steps: onFixture("hidden-window", (root) => java(["tools/tests/BackgroundWindowsTest.java", root, JAR])) },
+  fingerprint: { jar: true, area: /^tools\/cli\/(Fingerprint|Bootstrap|Mmt)/, tests: ["bench/test_fingerprint.py"], steps: async () => [{ argv: [PYTHON_EXE, "bench/test_fingerprint.py", JAR] }] },
+  "runtime-natives": { jar: true, area: area(), systems: ["posix"], tests: ["tools/tests/RuntimeNativesTest.java"], steps: async () => [{ argv: java(["tools/tests/RuntimeNativesTest.java", ".", JAR]) }] },
+  "hidden-window": { jar: true, area: AGENT, systems: ["nt"], tests: ["tools/tests/BackgroundWindowsTest.java"], steps: onFixture("hidden-window", (root) => java(["tools/tests/BackgroundWindowsTest.java", root, JAR])) },
   python: {
     jar: false,
     steps: async (plan) => {
@@ -593,8 +610,8 @@ export function affected(changed: string[], names: string[]): Plan {
   const porterTests = new Set(jarPortTests());
   let testTexts: Map<string, string> | undefined;
   const javaTests = () => testTexts ??= new Map(walk("tools/tests", (p) => p.endsWith(".java")).map((p) => [p, read(p)]));
-  const jarWide = () => {
-    for (const n of names) if (CHECKS[n].jar && !CHECKS[n].reads) plan.checks.add(n);
+  const jarWide = (file: string) => {
+    for (const n of names) if (CHECKS[n].jar && !CHECKS[n].reads && (CHECKS[n].area?.test(file) ?? true)) plan.checks.add(n);
     plan.suites = "all";
   };
   const reads = names.flatMap((n) => {
@@ -681,8 +698,8 @@ export function affected(changed: string[], names: string[]): Plan {
         continue;
       }
     }
-    jarWide();
-    plan.why.push(`${f}: code or data the jar carries, which no test names: every check of the jar`);
+    jarWide(f);
+    plan.why.push(`${f}: code or data the jar carries, which no test names: the jar's checks that reach it`);
   }
   if (plan.python === "all" || plan.python.size) plan.checks.add("python");
   for (const n of [...plan.checks]) if (!names.includes(n)) plan.checks.delete(n);
@@ -927,7 +944,7 @@ export async function runAll(names: string[], plan: Plan, fromSource: boolean, p
 }
 
 export async function main(argv: string[]): Promise<number> {
-  const args = { only: "", landing: false, all: false, base: "", list: false };
+  const args = { only: "", landing: false, all: false, base: "", list: false, windows: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--only") args.only = argv[++i] ?? "";
@@ -935,6 +952,7 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--landing") args.landing = true;
     else if (a === "--all") args.all = true;
     else if (a === "--list") args.list = true;
+    else if (a === "--windows") args.windows = true;
     else if (a === "-h" || a === "--help") {
       console.log(readFileSync(import.meta.path, "utf8").match(/\/\*\*([\s\S]*?)\*\//)![1].replace(/^ \* ?/gm, ""));
       return 0;
@@ -945,6 +963,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const here = WINDOWS ? "nt" : "posix";
   let names = Object.entries(CHECKS).filter(([, c]) => !c.systems || c.systems.includes(here)).map(([n]) => n);
+  if (args.windows) names = names.filter((n) => WINDOWS_CHECKS.includes(n));
   if (args.list) {
     console.log(names.join("\n"));
     return 0;

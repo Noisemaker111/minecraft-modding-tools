@@ -4,8 +4,8 @@ name: Integration
 # job; a push to a ready pull request starts them again):
 # - plugins: pinned server plugins on fresh clones through the packaged command (fast, jar, plugin-check on MockBukkit,
 #   each break made on purpose; tools/tests/ServerPluginFixtures.java).
-# - server-check: plugins on a real headless Paper server with a bot player, one part per job (scenario, bot, breaks;
-#   tools/tests/ServerCheckFixtures.java).
+# - server-check: plugins on a real headless Paper server with a bot player, the plugin's scenario and the bot's own
+#   side by side in one job (tools/tests/ServerCheckFixtures.java).
 # - stonecutter: three representative Stonecutter nodes set up and compiled through mmt; every node runs on
 #   demand in stonecutter-nodes.yml.
 # Not on a merge to main: main takes only pull requests that are up to date with it, so the merged tree is the tree the
@@ -24,6 +24,12 @@ on:
       - 'tools/cli/**'
       # mmt why only reads logs: no job here runs it, and portable.yml's package and self-test (WhyTest) build and test it.
       - '!tools/cli/Why.java'
+      # Nor do they run the profiler, pack, converter or fingerprint commands (CI's self-test and package do).
+      - '!tools/cli/Perf*.java'
+      - '!tools/cli/Pack*.java'
+      - '!tools/cli/Convert.java'
+      - '!tools/cli/convert/**'
+      - '!tools/cli/Fingerprint*.java'
       - 'tools/servercheck/**'
       - 'tools/plugincheck/**'
       - 'tools/tests/Server*'
@@ -42,6 +48,12 @@ on:
       - 'tools/cli/**'
       # mmt why only reads logs: no job here runs it, and portable.yml's package and self-test (WhyTest) build and test it.
       - '!tools/cli/Why.java'
+      # Nor do they run the profiler, pack, converter or fingerprint commands (CI's self-test and package do).
+      - '!tools/cli/Perf*.java'
+      - '!tools/cli/Pack*.java'
+      - '!tools/cli/Convert.java'
+      - '!tools/cli/convert/**'
+      - '!tools/cli/Fingerprint*.java'
       - 'tools/servercheck/**'
       - 'tools/plugincheck/**'
       - 'tools/tests/Server*'
@@ -103,14 +115,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   server-check:
-    name: server-check (${{ matrix.part }})
     if: ${{ !github.event.pull_request.draft }}
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [scenario, bot, breaks]
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -131,11 +138,11 @@ jobs:
             ~/.mmt/jdks
             ~/.mmt/servers
             ~/.mmt/tools
-          key: server-check-${{ matrix.part }}-${{ hashFiles('bench/server-plugins/manifest.json', 'knowledge/mcprotocollib.json', 'knowledge/viaproxy.json') }}
-          restore-keys: server-check-${{ matrix.part }}-
+          key: server-check-${{ hashFiles('bench/server-plugins/manifest.json', 'knowledge/mcprotocollib.json', 'knowledge/viaproxy.json') }}
+          restore-keys: server-check-
       - run: java tools/cli/Bootstrap.java . package --json
       - name: Plugins on a real Paper server through mmt
-        run: java tools/tests/ServerCheckFixtures.java . build/distributions/mmt.jar "${{ matrix.part }}"
+        run: java tools/tests/ServerCheckFixtures.java . build/distributions/mmt.jar
       - name: Save caches (main only)
         if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -152,7 +159,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: server-check-${{ matrix.part }}-runs
+          name: server-check-runs
           path: .runs
           include-hidden-files: true
           if-no-files-found: ignore

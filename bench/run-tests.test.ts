@@ -71,11 +71,23 @@ test("the porter's sources run its tests and self-test's port suites, from the j
   expect(selfTestFromSource(["tools/port/jar/JarPort.java"], plan)).toBe(false);
 });
 
-test("other code the jar carries runs every check of the jar and every suite", () => {
+test("other code the jar carries runs every suite, and only the jar checks it can reach", () => {
   const plan = affected(["tools/cli/StartCheck.java"], names);
-  for (const n of jarWide) expect(plan.checks.has(n)).toBe(true);
+  for (const n of jarWide) expect(plan.checks.has(n)).toBe(!CHECKS[n].area);
+  for (const n of ["fast", "fastlane-isolation", "port-plan", "build-setup"]) expect(plan.checks.has(n)).toBe(false);
+  expect(plan.checks.has("self-test") && plan.checks.has("zip")).toBe(true);
   expect(plan.suites).toBe("all");
   expect(selfTestFromSource(["tools/cli/StartCheck.java"], plan)).toBe(false);
+});
+
+test("a change on the Gradle path runs the checks that build through it", () => {
+  for (const file of ["tools/cli/Build.java", "fixtures/prism-lab/build.gradle"]) {
+    const plan = affected([file], names);
+    for (const n of ["fast", "fastlane-isolation", "port-plan", "build-setup"]) expect(plan.checks.has(n)).toBe(true);
+  }
+  const fast = affected(["tools/cli/FastLane.java"], names);
+  expect(fast.checks.has("fast") && fast.checks.has("fastlane-isolation")).toBe(true);
+  expect(fast.checks.has("port-plan") || fast.checks.has("build-setup")).toBe(false);
 });
 
 test("any stand-in edit runs jar-port without triggering jar-wide Gradle/package checks", () => {

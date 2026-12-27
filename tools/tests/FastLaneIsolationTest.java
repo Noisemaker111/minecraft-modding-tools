@@ -3,6 +3,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -57,6 +59,14 @@ public final class FastLaneIsolationTest {
         Files.writeString(b, test("fromB", true));
 
         require(run(home, jar, root), 0, 2, 0, "cold, both modules");
+        // The first run unpacked Gradle (two at once fail unpacking it); the plain project now builds beside the rest.
+        var beside = CompletableFuture.runAsync(() -> {
+            try {
+                plain(home, jar, runs);
+            } catch (Exception e) {
+                throw new CompletionException(e);
+            }
+        });
         require(run(home, jar, root), 0, 2, 0, "warm, both modules");
         Files.writeString(b, test("fromB", false));
         require(run(home, jar, root), 1, 2, 1, "module B failure remains visible");
@@ -64,7 +74,7 @@ public final class FastLaneIsolationTest {
         require(run(home, jar, root), 0, 2, 0, "restored module B");
         System.out.println("PASS FastLane module isolation");
         discard(home, jar, root);
-        plain(home, jar, runs);
+        beside.join();
     }
 
     /** No Minecraft on the test classpath: untagged tests run on the Gradle and the reuse path; zero tests is explained. */
