@@ -71,11 +71,27 @@ test("the porter's sources run its tests and self-test's port suites, from the j
   expect(selfTestFromSource(["tools/port/jar/JarPort.java"], plan)).toBe(false);
 });
 
-test("other code the jar carries runs every check of the jar and every suite", () => {
+test("other code the jar carries runs every suite, and only the jar checks it can reach", () => {
   const plan = affected(["tools/cli/StartCheck.java"], names);
-  for (const n of jarWide) expect(plan.checks.has(n)).toBe(true);
+  for (const n of jarWide) expect(plan.checks.has(n)).toBe(!CHECKS[n].area);
+  for (const n of ["fast", "fastlane-isolation", "port-plan", "build-setup"]) expect(plan.checks.has(n)).toBe(false);
+  expect(plan.checks.has("self-test") && plan.checks.has("zip")).toBe(true);
   expect(plan.suites).toBe("all");
   expect(selfTestFromSource(["tools/cli/StartCheck.java"], plan)).toBe(false);
+});
+
+test("a change on the Gradle path runs the checks that build through it", () => {
+  const demo = affected(["fixtures/prism-lab/build.gradle"], names);
+  for (const n of ["fast", "fastlane-isolation", "port-plan", "build-setup"]) expect(demo.checks.has(n)).toBe(true);
+  const build = affected(["tools/cli/Build.java"], names);
+  for (const n of ["fast", "fastlane-isolation", "build-setup"]) expect(build.checks.has(n)).toBe(true);
+  // Dispatch and launchers: proven on the plain Gradle projects, without the demo mod's Minecraft.
+  const dispatch = affected(["tools/cli/Mmt.java"], names);
+  expect(dispatch.checks.has("fastlane-isolation") && dispatch.checks.has("build-setup")).toBe(true);
+  expect(dispatch.checks.has("fast")).toBe(false);
+  const fast = affected(["tools/cli/FastLane.java"], names);
+  expect(fast.checks.has("fast") && fast.checks.has("fastlane-isolation")).toBe(true);
+  expect(fast.checks.has("port-plan") || fast.checks.has("build-setup")).toBe(false);
 });
 
 test("any stand-in edit runs jar-port without triggering jar-wide Gradle/package checks", () => {
@@ -92,10 +108,10 @@ test("any stand-in edit runs jar-port without triggering jar-wide Gradle/package
   expect(selfTestFromSource([unnamed, "knowledge/fixes.json"], both)).toBe(true);
 });
 
-test("a change to how checks are picked or run runs every check", () => {
+test("a change to how checks are picked or run runs every check, with one Gradle build", () => {
   for (const runner of RUNNER) {
     const plan = affected([runner], names);
-    expect([...plan.checks].sort()).toEqual([...names].sort());
+    expect([...plan.checks].sort()).toEqual(names.filter((n) => n === "fast" || !CHECKS[n].area).sort());
     expect(plan.suites).toBe("all");
   }
 });

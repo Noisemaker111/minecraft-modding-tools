@@ -1,6 +1,6 @@
 name: CI
-# Checks every push to main (direct trunk-based commits) and every ready pull request: bun bench/run-tests.ts on Linux
-# and Windows. The list of checks lives in bench/run-tests.ts, not here. Server, plugin and Stonecutter checks are in
+# Checks every push to main (direct trunk-based commits) and every ready pull request: bun bench/run-tests.ts on Linux,
+# and on Windows only the checks that can answer differently there (--windows). The list of checks lives in bench/run-tests.ts, not here. Server, plugin and Stonecutter checks are in
 # integration.yml; heavy jobs (pack sweep, port board, perf A/B) are dispatched from cloud-*.yml with tools/cloud-run.
 # No macOS: the code is not macOS-specific and its JFR sampling flaked (29 of 69 runs).
 #
@@ -107,7 +107,7 @@ jobs:
           restore-keys: ci-${{ runner.os }}-
       - name: Offline checks
         working-directory: portable workspace
-        run: bun bench/run-tests.ts ${{ github.event_name == 'pull_request' && '--base HEAD^1' || (github.event_name == 'push' && format('--base {0}', github.event.before) || '--all') }}
+        run: bun bench/run-tests.ts --windows ${{ github.event_name == 'pull_request' && '--base HEAD^1' || (github.event_name == 'push' && format('--base {0}', github.event.before) || '--all') }}
       - name: Stop Java so Windows can read its cache locks
         if: success() && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         shell: pwsh

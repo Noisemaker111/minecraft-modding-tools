@@ -127,7 +127,8 @@ only helps the mod it was made on is a partial result: say so, and say what woul
 - Keep tests few and meaningful: each proves something users depend on and fails on a wrong answer.
 - Prove each commit on your machine with `bun bench/run-tests.ts`, which runs the checks your changed files can affect,
   file by file (a rule edit: its checks in seconds). A draft's pushes start no CI; a ready pull request's checks
-  (Linux, Windows, and the server checks when their code changed) run the same picks on GitHub. Nobody watches them
+  (Linux; on Windows only what can answer differently there; the server checks when their code changed) run the same
+  picks on GitHub. Nobody watches them
   (`gh run watch`, sleeps, polls). A failed job is re-run alone (`gh run rerun RUN --failed`) once; failing twice, it
   is real.
 - A setup or tooling trap you solved goes in `KNOWN_ISSUES.md`.
